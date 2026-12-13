@@ -10,12 +10,14 @@ import Keycards from "./Keycards";
 type Stats = {
   totalRooms: number; occupied: number; available: number;
   checkingOut: number; arrival: number; outOfOrder: number;
-  byType: { name: string; rate: number; total: number; occupied: number; available: number }[];
+  byType: { name: string; rate: number; total: number; occupied: number; available: number; checkingOut: number; outOfOrder: number }[];
 };
 type Memo = { id: number; body: string; author: string; createdAt: string };
 
 const LIVE_TABS = ["Dashboard", "Bookings", "Rooms", "Reservations", "Guests", "Chart", "Keycards"];
 const TABS = [...LIVE_TABS, "Payments", "Organisation", "Accounting", "Administration"];
+
+const money = (v: number) => v.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function Dashboard({ hotelName, onLogout }: { hotelName: string; onLogout: () => void }) {
   const [tab, setTab] = useState("Dashboard");
@@ -48,12 +50,12 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
   };
 
   const tiles = [
-    { label: "Total Rooms", value: stats?.totalRooms ?? 0 },
-    { label: "Occupied", value: stats?.occupied ?? 0 },
-    { label: "Available", value: stats?.available ?? 0 },
-    { label: "Checking Out", value: stats?.checkingOut ?? 0 },
-    { label: "Arrival", value: stats?.arrival ?? 0 },
-    { label: "Out of Order", value: stats?.outOfOrder ?? 0 }
+    { label: "Total Rooms", value: stats?.totalRooms ?? 0, cls: "t-teal" },
+    { label: "Occupied", value: stats?.occupied ?? 0, cls: "t-green" },
+    { label: "Available", value: stats?.available ?? 0, cls: "t-blue" },
+    { label: "Checking Out", value: stats?.checkingOut ?? 0, cls: "t-red" },
+    { label: "Arrival", value: stats?.arrival ?? 0, cls: "t-amber" },
+    { label: "Out of Order", value: stats?.outOfOrder ?? 0, cls: "t-ink" }
   ];
 
   return (
@@ -78,7 +80,7 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
           <section className="tiles">
             {tiles.map(t => (
               <div className="tile" key={t.label}>
-                <div className="tile-value">{t.value}</div>
+                <div className={`tile-value ${t.cls}`}>{t.value}</div>
                 <div className="tile-label">{t.label}</div>
               </div>
             ))}
@@ -88,10 +90,10 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
             <div className="panel">
               <h3>Rooms by type</h3>
               <table className="data">
-                <thead><tr><th>Type</th><th>Total</th><th>Occupied</th><th>Available</th></tr></thead>
+                <thead><tr><th>Type</th><th>Total</th><th>Occupied</th><th>Available</th><th>Checking Out</th><th>Out of Order</th></tr></thead>
                 <tbody>
                   {(stats?.byType ?? []).map((r, i) => (
-                    <tr key={i}><td>{r.name}</td><td>{r.total}</td><td>{r.occupied}</td><td>{r.available}</td></tr>
+                    <tr key={i}><td>{r.name}</td><td>{r.total}</td><td>{r.occupied}</td><td>{r.available}</td><td>{r.checkingOut}</td><td>{r.outOfOrder}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -107,6 +109,17 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
               <div className="date-panel">
                 <div className="date-line">{dateLine}</div>
                 <div className="clock">{clock.toLocaleTimeString("en-GB")}</div>
+              </div>
+              <div className="rate-card">
+                <h3>Room Rate</h3>
+                {(stats?.byType ?? []).map(r => (
+                  <div className="rate-row" key={r.name}><span>{r.name}</span><b>₦{money(r.rate)}</b></div>
+                ))}
+                <div className="hint rate-note">Including VAT</div>
+              </div>
+              <div className="quick-actions">
+                <button onClick={() => setTab("Bookings")}>+ Booking</button>
+                <button onClick={() => setTab("Reservations")}>+ Reservation</button>
               </div>
               <h3>Memo</h3>
               <div className="memo-box">

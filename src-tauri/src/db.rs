@@ -230,6 +230,15 @@ pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    let today = chrono::Local::now().date_naive().to_string();
+    let (checking_out, arrival): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM bookings WHERE status='checked_in' AND check_out = ?1),
+                    (SELECT COUNT(*) FROM bookings WHERE status='reserved' AND check_in = ?1)",
+            params![today],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
     let (total, occupied, available, ooo) = conn
         .query_row(
             "SELECT COUNT(*),
@@ -253,19 +262,26 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
         .prepare(
             "SELECT t.name, t.rate, COUNT(r.id),
                     COALESCE(SUM(CASE WHEN r.state='occupied' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state='available' THEN 1 ELSE 0 END), 0)
+                    COALESCE(SUM(CASE WHEN r.state='available' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN r.state='out_of_order' THEN 1 ELSE 0 END), 0),
+                    (SELECT COUNT(*) FROM booking_rooms br
+                       JOIN bookings b ON b.id = br.booking_id
+                       JOIN rooms r2 ON r2.id = br.room_id
+                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1)
              FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id
              GROUP BY t.id ORDER BY t.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map(params![today], |r| {
             Ok(json!({
                 "name": r.get::<_, String>(0)?,
                 "rate": r.get::<_, f64>(1)?,
                 "total": r.get::<_, i64>(2)?,
                 "occupied": r.get::<_, i64>(3)?,
-                "available": r.get::<_, i64>(4)?
+                "available": r.get::<_, i64>(4)?,
+                "outOfOrder": r.get::<_, i64>(5)?,
+                "checkingOut": r.get::<_, i64>(6)?
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -274,7 +290,7 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(json!({
         "totalRooms": total, "occupied": occupied, "available": available,
-        "checkingOut": 0, "arrival": 0, "outOfOrder": ooo,
+        "checkingOut": checking_out, "arrival": arrival, "outOfOrder": ooo,
         "byType": by_type
     }))
 }
