@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { completeSetup, LAUNDRY_SEED, LOCK_VENDORS, VERSION_LABEL } from "../api";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
+import { PRESETS, applyTheme, contrast, type Palette } from "../theme";
 
-const STEPS = ["Hotel identity", "Features", "Rooms", "Laundry", "Staff", "Finish"];
+const STEPS = ["Hotel identity", "Colours", "Features", "Rooms", "Laundry", "Staff", "Finish"];
 
 type RoomType = { name: string; rate: string };
 type RoomRow = { number: string; typeName: string };
@@ -34,12 +35,19 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Developer" }]);
 
+  const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
+  const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
+  useEffect(() => { if (step === 1) applyTheme(palette, "system"); }, [step]); // live preview on the Colours step
+  const ink = contrast(palette.brand, "#FFFFFF") >= contrast(palette.brand, "#111111") ? "#FFFFFF" : "#111111";
+  const contrastRatio = contrast(palette.brand, ink);
+  const contrastOk = contrastRatio >= 4.5;
+
   const validate = (): string => {
     if (step === 0 && !hotelName.trim()) return "The hotel name is required.";
-    if (step === 1 && features.smartDoors && (!lockVendor || lockVendor === "manual"))
+    if (step === 2 && features.smartDoors && (!lockVendor || lockVendor === "manual"))
       return "Smart cards are enabled, so pick the lock vendor this hotel uses. Hotels without smart keys can leave smart cards unticked.";
-    if (step === 2 && rooms.length === 0) return "Add at least one room.";
-    if (step === 4) {
+    if (step === 3 && rooms.length === 0) return "Add at least one room.";
+    if (step === 5) {
       const first = staff[0];
       if (!first.username.trim() || !first.password.trim()) return "The first account needs a username and password.";
     }
@@ -50,7 +58,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     const e = validate();
     if (e) { setError(e); return; }
     setError("");
-    if (step === 3 && !features.laundry) { setStep(4); return; }
+    if (step === 4 && !features.laundry) { setStep(5); return; }
     setStep(step + 1);
   };
   const back = () => { setError(""); setStep(step - 1); };
@@ -61,7 +69,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     setSaving(true);
     try {
       await completeSetup({
-        profile: { hotelName, tagline, address, phone, email },
+        profile: { hotelName, tagline, address, phone, email, paletteBrand: palette.brand, paletteAccent: palette.accent },
         features,
         lockVendor: features.smartDoors ? lockVendor : "manual",
         roomTypes: roomTypes.filter(t => t.name.trim()).map(t => ({ name: t.name.trim(), rateKobo: toKobo(t.rate || "0") })),
@@ -78,39 +86,39 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="flex min-h-screen">
-      <aside className="hidden w-80 shrink-0 flex-col bg-brand-900 p-8 text-cream-100 md:flex">
+      <aside className="hidden w-80 shrink-0 flex-col bg-brand-hover p-8 text-brand-ink md:flex">
         <div className="flex items-center gap-3">
           <img src="/macsuite-logo-s.png" alt="MacSuite logo" className="h-11 w-11" />
           <div>
             <div className="text-base font-semibold">MacSuite</div>
-            <div className="text-[11px] text-cream-100/60">{VERSION_LABEL}</div>
+            <div className="text-[11px] text-brand-ink/60">{VERSION_LABEL}</div>
           </div>
         </div>
         <ol className="mt-10 space-y-1">
           {STEPS.map((label, i) => (
             <li key={label} className={cn(
               "flex items-center gap-3 rounded-[var(--radius-control)] px-3 py-2 text-sm",
-              i === step ? "bg-cream-50 font-semibold text-brand-900" : i < step ? "text-cream-100/80" : "text-cream-100/45"
+              i === step ? "bg-surface-2 font-semibold text-brand-text" : i < step ? "text-brand-ink/80" : "text-brand-ink/45"
             )}>
               <span className={cn("flex h-6 w-6 items-center justify-center rounded-full text-xs",
-                i === step ? "bg-brand-700 text-cream-50" : i < step ? "bg-ok/70 text-white" : "bg-white/10")}>
+                i === step ? "bg-brand text-brand-ink" : i < step ? "bg-ok text-brand-ink" : "bg-surface/10")}>
                 {i < step ? "✓" : i + 1}
               </span>
               {label}
             </li>
           ))}
         </ol>
-        <div className="mt-auto text-xs leading-5 text-cream-100/50">
+        <div className="mt-auto text-xs leading-5 text-brand-ink/50">
           Setup runs once on the server PC. Terminals inherit everything you choose here.
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto bg-cream-50 p-8 lg:p-12">
+      <main className="flex-1 overflow-y-auto bg-surface-2 p-8 lg:p-12">
         <div className="mx-auto max-w-2xl">
           {step === 0 && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Hotel identity</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">This branding carries into the login portal, every document and report.</p>
+              <h2 className="text-2xl font-semibold text-text">Hotel identity</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">This branding carries into the login portal, every document and report.</p>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Hotel name"><Input value={hotelName} onChange={e => setHotelName(e.target.value)} placeholder="e.g. Cactus Hotel Gombe" /></Field>
                 <Field label="Tagline"><Input value={tagline} onChange={e => setTagline(e.target.value)} placeholder="Comfort, redefined" /></Field>
@@ -123,26 +131,71 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
           {step === 1 && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Features for this hotel</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">Accommodation is always on. Anything left unticked never appears in the app.</p>
+              <h2 className="text-2xl font-semibold text-text">Colours</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Pick this hotel's palette. Everything in the app derives from these two colours, and the preview here is live. The swatches show the chosen values themselves; that is the picker's job, not a component colour.</p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {Object.entries(PRESETS).map(([key, p]) => (
+                  <button key={key} type="button" onClick={() => setPalette(p)}
+                    className={cn("rounded-[var(--radius-card)] border-2 p-3 text-left",
+                      palette.brand.toLowerCase() === p.brand.toLowerCase() && palette.accent.toLowerCase() === p.accent.toLowerCase()
+                        ? "border-brand" : "border-border bg-surface hover:border-brand/40")}>
+                    <span className="flex gap-1.5">
+                      <span className="h-9 w-9 rounded-[var(--radius-sm)]" style={{ background: p.brand }} />
+                      <span className="h-9 w-9 rounded-[var(--radius-sm)]" style={{ background: p.accent }} />
+                    </span>
+                    <span className="mt-2 block text-sm font-medium capitalize text-text">{key}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-6 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <label className="flex items-center gap-2 text-sm text-muted">
+                    Brand colour
+                    <input type="color" value={palette.brand} onChange={(e) => setPalette({ ...palette, brand: e.target.value })}
+                      className="h-8 w-12 cursor-pointer rounded-[var(--radius-sm)] border border-border bg-surface" />
+                  </label>
+                  <label className="flex items-center gap-2 text-sm text-muted">
+                    Accent colour
+                    <input type="color" value={palette.accent} onChange={(e) => setPalette({ ...palette, accent: e.target.value })}
+                      className="h-8 w-12 cursor-pointer rounded-[var(--radius-sm)] border border-border bg-surface" />
+                  </label>
+                  <Button variant="primary" size="sm">Preview button</Button>
+                </div>
+                <div className="mt-3 flex items-center gap-2 text-xs">
+                  <span className={cn("rounded-[var(--radius-pill)] border px-2.5 py-0.5 font-medium",
+                    contrastOk ? "border-ok/30 bg-ok/10 text-ok" : "border-danger/30 bg-danger/10 text-danger")}>
+                    {contrastOk ? "Passes AA" : "Below AA"}
+                  </span>
+                  <span className="text-muted">
+                    Button text contrast {contrastRatio.toFixed(2)}:1{contrastOk ? "" : " — lighten or darken the brand colour"}
+                  </span>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {step === 2 && (
+            <section>
+              <h2 className="text-2xl font-semibold text-text">Features for this hotel</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Accommodation is always on. Anything left unticked never appears in the app.</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="flex items-center gap-3 rounded-[var(--radius-control)] border border-line bg-cream-100 px-4 py-3 text-sm opacity-60">
+                <label className="flex items-center gap-3 rounded-[var(--radius-control)] border border-border bg-surface px-4 py-3 text-sm opacity-60">
                   <input type="checkbox" checked disabled /> Accommodation (core)
                 </label>
                 {([["restaurant", "Restaurant / bar"], ["laundry", "Laundry"], ["accounting", "Accounting"], ["smartDoors", "Smart doors / keycards"], ["mailer", "Mailer"]] as const).map(([k, label]) => (
-                  <label key={k} className="flex items-center gap-3 rounded-[var(--radius-control)] border border-line bg-cream-100 px-4 py-3 text-sm hover:bg-brand-100/40">
+                  <label key={k} className="flex items-center gap-3 rounded-[var(--radius-control)] border border-border bg-surface px-4 py-3 text-sm hover:bg-brand-soft">
                     <input type="checkbox" checked={features[k]} onChange={e => setFeatures({ ...features, [k]: e.target.checked })} /> {label}
                   </label>
                 ))}
               </div>
               {features.smartDoors && (
-                <div className="mt-4 rounded-[var(--radius-card)] border border-line bg-cream-100 p-4">
+                <div className="mt-4 rounded-[var(--radius-card)] border border-border bg-surface p-4">
                   <Field label="Lock vendor (the SDK adapter this hotel uses)">
                     <Select value={lockVendor} onChange={e => setLockVendor(e.target.value)}>
                       {LOCK_VENDORS.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
                     </Select>
                   </Field>
-                  <p className="mt-2 text-xs leading-5 text-ink-600">
+                  <p className="mt-2 text-xs leading-5 text-muted">
                     With smart keys, check-in completes only after the key activates, and the key stops working at checkout time. Manual-key hotels check in without an activation step.
                   </p>
                 </div>
@@ -150,11 +203,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {step === 2 && (
+          {step === 3 && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Rooms</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">Define the room types with their VAT-inclusive rates, then list the rooms.</p>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Room types</h3>
+              <h2 className="text-2xl font-semibold text-text">Rooms</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Define the room types with their VAT-inclusive rates, then list the rooms.</p>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Room types</h3>
               <div className="space-y-2">
                 {roomTypes.map((t, i) => (
                   <div className="flex gap-2" key={i}>
@@ -166,7 +219,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                 <Button variant="ghost" onClick={() => setRoomTypes([...roomTypes, { name: "", rate: "" }])}>+ Room type</Button>
               </div>
 
-              <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-ink-600">Rooms</h3>
+              <h3 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
               <div className="space-y-2">
                 {rooms.map((r, i) => (
                   <div className="flex gap-2" key={i}>
@@ -182,10 +235,10 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {step === 3 && features.laundry && (
+          {step === 4 && features.laundry && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Laundry starter catalogue</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">Seeded with common items and services. Adjust the rates now or later; the hotel can add its own items anytime.</p>
+              <h2 className="text-2xl font-semibold text-text">Laundry starter catalogue</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Seeded with common items and services. Adjust the rates now or later; the hotel can add its own items anytime.</p>
               <div className="space-y-2">
                 {laundryItems.map((it, i) => (
                   <div className="flex gap-2" key={i}>
@@ -198,10 +251,10 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {step === 4 && (
+          {step === 5 && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Staff accounts</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">The first account is the developer/administrator login. Passwords are stored salted and hashed.</p>
+              <h2 className="text-2xl font-semibold text-text">Staff accounts</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">The first account is the developer/administrator login. Passwords are stored salted and hashed.</p>
               <div className="space-y-2">
                 {staff.map((s, i) => (
                   <div className="flex flex-wrap gap-2" key={i}>
@@ -219,11 +272,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {step === 5 && (
+          {step === 6 && (
             <section>
-              <h2 className="text-2xl font-semibold text-ink-900">Ready</h2>
-              <p className="mt-1 mb-6 text-sm text-ink-600">Review the summary, then finish. You can re-run this wizard from Administration later.</p>
-              <div className="divide-y divide-line rounded-[var(--radius-card)] border border-line bg-cream-100">
+              <h2 className="text-2xl font-semibold text-text">Ready</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Review the summary, then finish. You can re-run this wizard from Administration later.</p>
+              <div className="divide-y divide-border rounded-[var(--radius-card)] border border-border bg-surface">
                 {([
                   ["Hotel", hotelName],
                   ["Features", ["restaurant", "laundry", "accounting", "smartDoors", "mailer"].filter(f => features[f]).map(f => ({ restaurant: "Restaurant / bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors / keycards", mailer: "Mailer" }[f])).join(", ") || "Accommodation only"],
@@ -234,7 +287,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                   ["Laundry", features.laundry ? `${laundryItems.length} seeded items` : "not selected"]
                 ] as const).map(([k, v]) => (
                   <div key={k} className="flex items-start justify-between gap-6 px-4 py-3 text-sm">
-                    <span className="shrink-0 text-ink-600">{k}</span><span className="text-right font-medium text-ink-900">{v}</span>
+                    <span className="shrink-0 text-muted">{k}</span><span className="text-right font-medium text-text">{v}</span>
                   </div>
                 ))}
               </div>
@@ -243,11 +296,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {error && step !== 5 && <p className="mt-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+          {error && step !== 6 && <p className="mt-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-          <div className="mt-8 flex justify-between border-t border-line pt-5">
+          <div className="mt-8 flex justify-between border-t border-border pt-5">
             {step > 0 ? <Button variant="ghost" onClick={back}>Back</Button> : <span />}
-            {step < 5 && <Button onClick={next}>Continue</Button>}
+            {step < 6 && <Button onClick={next}>Continue</Button>}
           </div>
         </div>
       </main>

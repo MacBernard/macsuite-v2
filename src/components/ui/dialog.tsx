@@ -18,19 +18,19 @@ export function Drawer({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-brand-900/45" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-brand-hover/60" />
         <DialogPrimitive.Content
           className={cn(
-            "fixed inset-y-0 right-0 z-50 w-full overflow-y-auto bg-cream-50 p-6 shadow-2xl focus:outline-none",
+            "fixed inset-y-0 right-0 z-50 w-full overflow-y-auto bg-surface-2 p-6 shadow-2xl focus:outline-none",
             width
           )}
         >
           <div className="mb-5 flex items-start justify-between gap-4">
             <div>
-              <DialogPrimitive.Title className="text-lg font-semibold text-ink-900">{title}</DialogPrimitive.Title>
-              {subtitle && <DialogPrimitive.Description className="mt-0.5 text-sm text-ink-600">{subtitle}</DialogPrimitive.Description>}
+              <DialogPrimitive.Title className="text-lg font-semibold text-text">{title}</DialogPrimitive.Title>
+              {subtitle && <DialogPrimitive.Description className="mt-0.5 text-sm text-muted">{subtitle}</DialogPrimitive.Description>}
             </div>
-            <DialogPrimitive.Close className="rounded-[var(--radius-control)] border border-line bg-white p-1.5 text-ink-600 hover:text-ink-900" aria-label="Close">
+            <DialogPrimitive.Close className="rounded-[var(--radius-control)] border border-border bg-surface p-1.5 text-muted hover:text-text" aria-label="Close">
               <X size={16} />
             </DialogPrimitive.Close>
           </div>

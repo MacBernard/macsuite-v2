@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, profileGet, VERSION_LABEL } from "./api";
+import { getState, profileGet, prefsGet, prefsSet, VERSION_LABEL } from "./api";
+import { applyTheme, type Mode } from "./theme";
 import Login from "./screens/Login";
 import SetupWizard from "./screens/SetupWizard";
 import RackView from "./screens/RackView";
@@ -32,6 +33,15 @@ export default function App() {
   const [quickBook, setQuickBook] = useState(false);
   const [bookingPrefill, setBookingPrefill] = useState<NewBookingPrefill | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [mode, setModeState] = useState<Mode>("system");
+
+  const paletteOf = (p: any) => ({ brand: p?.paletteBrand ?? "#1E5B3F", accent: p?.paletteAccent ?? "#B8892B" });
+
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    applyTheme(paletteOf(profile), m);
+    if (user) prefsSet(user, "mode", m).catch(() => {});
+  };
 
   useEffect(() => {
     (async () => {
@@ -41,19 +51,31 @@ export default function App() {
     })();
   }, []);
 
-  // Once the hotel profile exists, its colours re-theme the whole shell.
+  // Once the hotel profile exists, its palette re-themes the whole shell; the
+  // user's light/dark choice comes from user_prefs (server-stored, per user).
   useEffect(() => {
     if (phase !== "app") return;
     (async () => {
       const p: any = await profileGet();
       setProfile(p);
       setHotelName(p.hotelName);
-      const r = document.documentElement.style;
-      if (p.themePrimary) r.setProperty("--color-brand-700", p.themePrimary);
-      if (p.themeAccent) r.setProperty("--color-warn", p.themeAccent);
-      if (p.themeCream) r.setProperty("--color-cream-50", p.themeCream);
+      const prefs: any = await prefsGet(user || "bernard");
+      setModeState(((prefs.mode as Mode) || "system") as Mode);
     })();
-  }, [phase]);
+  }, [phase, user]);
+
+  useEffect(() => {
+    if (phase !== "app") return;
+    applyTheme(paletteOf(profile), mode);
+  }, [phase, profile, mode]);
+
+  useEffect(() => {
+    if (phase !== "app" || mode !== "system") return;
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyTheme(paletteOf(profile), "system");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [phase, mode, profile]);
 
   const features: Record<string, boolean> = profile?.features ?? {};
 
@@ -73,27 +95,28 @@ export default function App() {
   }, [features.smartDoors]);
 
   if (phase === "loading") {
-    return <div className="grid h-screen place-items-center bg-brand-900 text-cream-100"><div className="text-sm text-cream-100/70">Starting MacSuite…</div></div>;
+    return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
   }
   if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
-  if (phase === "login") return <Login onSignedIn={(h, r) => { setHotelName(h); setRole(r); setUser("bernard"); setPhase("app"); }} />;
+  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];
 
   return (
-    <div className="flex h-screen overflow-hidden bg-brand-800">
+    <div className="flex h-screen overflow-hidden bg-brand-hover">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
-        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features} />
+        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features}
+        mode={mode} onMode={setMode} />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-4 border-b border-line bg-cream-50 px-6 py-3">
+        <header className="flex items-center gap-4 border-b border-border bg-surface-2 px-6 py-3">
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold text-ink-900">{title}</h1>
-            <p className="truncate text-xs text-ink-600">{subtitle}</p>
+            <h1 className="truncate text-lg font-semibold text-text">{title}</h1>
+            <p className="truncate text-xs text-muted">{subtitle}</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>
-            <span className="hidden text-[11px] uppercase tracking-wider text-ink-600 md:inline">{role} · {VERSION_LABEL}</span>
+            <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{role} · {VERSION_LABEL}</span>
           </div>
         </header>
 
@@ -109,7 +132,7 @@ export default function App() {
           {nav === "keycards" && features.smartDoors && <Keycards />}
         </main>
 
-        <footer className="border-t border-line bg-cream-50 px-6 py-2 text-center text-[11px] text-ink-600">
+        <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">
           Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL}
         </footer>
       </div>

@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "2";
+pub const SCHEMA_VERSION: &str = "3";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 pub fn now_utc() -> String {
@@ -71,6 +71,14 @@ fn schema_sql() -> String {
     "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
+CREATE TABLE IF NOT EXISTS user_prefs (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT,
+  PRIMARY KEY (user_id, key)
+);
+
 CREATE TABLE IF NOT EXISTS hotel_profile (
   id TEXT PRIMARY KEY,
   hotel_name TEXT NOT NULL,
@@ -78,9 +86,8 @@ CREATE TABLE IF NOT EXISTS hotel_profile (
   address TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
-  theme_primary TEXT NOT NULL DEFAULT '#1F3B2C',
-  theme_accent TEXT NOT NULL DEFAULT '#C98A1B',
-  theme_cream TEXT NOT NULL DEFAULT '#F7F4EB',
+  palette_brand TEXT NOT NULL DEFAULT '#1E5B3F',
+  palette_accent TEXT NOT NULL DEFAULT '#B8892B',
   vat_rate REAL NOT NULL DEFAULT 0.075,
   discount_basis TEXT NOT NULL DEFAULT 'per_night',
   currency TEXT NOT NULL DEFAULT 'NGN',
@@ -236,6 +243,8 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let address = profile["address"].as_str().unwrap_or("");
     let phone = profile["phone"].as_str().unwrap_or("");
     let email = profile["email"].as_str().unwrap_or("");
+    let palette_brand = profile["paletteBrand"].as_str().unwrap_or("#1E5B3F").to_string();
+    let palette_accent = profile["paletteAccent"].as_str().unwrap_or("#B8892B").to_string();
     let features = payload["features"].clone();
     let mut lock_vendor = payload["lockVendor"].as_str().unwrap_or("").to_string();
     let smart = features["smartDoors"].as_bool().unwrap_or(false);
@@ -251,10 +260,10 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9, ?10)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, features=?7, lock_vendor=?8, setup_complete=1, updated_at=?9",
-        params![pid, name, tagline, address, phone, email, features.to_string(), lock_vendor, now, node],
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, palette_brand, palette_accent, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, palette_brand=?7, palette_accent=?8, features=?9, lock_vendor=?10, setup_complete=1, updated_at=?11",
+        params![pid, name, tagline, address, phone, email, palette_brand, palette_accent, features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
 
@@ -336,14 +345,14 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
 pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT s.role, s.password_hash, p.hotel_name FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
+        "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
         params![username],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
     );
     match row {
-        Ok((role, hash, hotel)) => {
+        Ok((role, hash, hotel, pbrand, paccent)) => {
             if verify_and_upgrade(&conn, &password, &username, &hash) {
-                Ok(json!({ "ok": true, "role": role, "hotel_name": hotel }))
+                Ok(json!({ "ok": true, "role": role, "hotel_name": hotel, "paletteBrand": pbrand, "paletteAccent": paccent }))
             } else {
                 Ok(json!({ "ok": false, "error": "Incorrect username or password" }))
             }
@@ -356,21 +365,48 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, theme_primary, theme_accent, theme_cream, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, palette_brand, palette_accent, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
                 "hotelName": r.get::<_, String>(0)?,
                 "tagline": r.get::<_, String>(1)?,
-                "themePrimary": r.get::<_, String>(2)?,
-                "themeAccent": r.get::<_, String>(3)?,
-                "themeCream": r.get::<_, String>(4)?,
-                "features": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!({})),
-                "checkoutTime": r.get::<_, String>(6)?
+                "paletteBrand": r.get::<_, String>(2)?,
+                "paletteAccent": r.get::<_, String>(3)?,
+                "features": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!({})),
+                "checkoutTime": r.get::<_, String>(5)?
             }))
         },
     );
     row.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn prefs_get(db: tauri::State<Db>, username: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let mode: String = conn
+        .query_row(
+            "SELECT value FROM user_prefs WHERE user_id = ?1 AND key = 'mode'",
+            params![username],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|_| "system".to_string());
+    Ok(json!({ "mode": mode }))
+}
+
+#[tauri::command]
+pub fn prefs_set(db: tauri::State<Db>, username: String, key: String, value: String) -> CmdResult<Value> {
+    if key != "mode" || !["light", "dark", "system"].contains(&value.as_str()) {
+        return Err("Unsupported preference".into());
+    }
+    let mut conn = db.0.lock().unwrap();
+    conn.execute(
+        "INSERT INTO user_prefs (user_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(user_id, key) DO UPDATE SET value = ?3, updated_at = ?4",
+        params![username, key, value, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]

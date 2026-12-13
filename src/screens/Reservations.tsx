@@ -41,11 +41,11 @@ export default function Reservations() {
         </thead>
         <tbody>
           {table.getRowModel().rows.map(row => (
-            <tr key={row.id} className="hover:bg-brand-100/50">
+            <tr key={row.id} className="hover:bg-brand-soft">
               {row.getVisibleCells().map(c => <Td key={c.id} className="tnum">{flexRender(c.column.columnDef.cell, c.getContext())}</Td>)}
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-ink-600">No upcoming reservations.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-muted">No upcoming reservations.</td></tr>}
         </tbody>
       </DataTable>
     </div>

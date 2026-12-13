@@ -15,7 +15,7 @@ type Keycard = { id: string; bookingId: string; roomId: string; cardCode: string
 
 const state = {
   profile: {
-    hotelName: "Cactus Hotel · Gombe", tagline: "", themePrimary: "#1F3B2C", themeAccent: "#C98A1B", themeCream: "#F7F4EB",
+    hotelName: "Cactus Hotel · Gombe", tagline: "", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
     features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: true },
     lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00", setupComplete: 1
   },
@@ -112,18 +112,27 @@ function issueCards(tx: { bookingId: string; rooms: string[] }) {
 
 export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
   switch (cmd) {
-    case "setup_get_state":
-      return { setup_complete: true, hotel_name: state.profile.hotelName } as any;
+    case "setup_get_state": {
+      const forceSetup = typeof location !== "undefined" && location.search.includes("setup=1");
+      return { setup_complete: !forceSetup, hotel_name: state.profile.hotelName } as any;
+    }
+
+    case "prefs_get":
+      return { mode: (state as any).uiMode ?? "system" } as any;
+
+    case "prefs_set":
+      (state as any).uiMode = args.value;
+      return { ok: true } as any;
 
     case "profile_get":
       return {
         hotelName: state.profile.hotelName, tagline: state.profile.tagline,
-        themePrimary: state.profile.themePrimary, themeAccent: state.profile.themeAccent,
-        themeCream: state.profile.themeCream, features: state.profile.features, version: state.profile.version
+        paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent,
+        features: state.profile.features, version: state.profile.version
       } as any;
 
     case "login":
-      if (args.username.trim().toLowerCase() === "bernard") return { ok: true, role: "Developer", hotel_name: state.profile.hotelName } as any;
+      if (args.username.trim().toLowerCase() === "bernard") return { ok: true, role: "Developer", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as any;
       return { ok: false, error: "Incorrect username or password" } as any;
 
     case "dashboard_stats": {

@@ -1,49 +1,87 @@
 @import "@fontsource-variable/inter";
 @import "tailwindcss";
 
-/* MacSuite v2 design tokens (docs/DESIGN_SYSTEM.md).
-   These become real CSS custom properties, so the setup wizard can
-   re-theme a client profile at runtime by overriding the same names. */
-@theme {
-  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+/* MacSuite theme tokens. Components may ONLY use these variables, never raw hex.
+   A client supplies just --brand and --accent; every other shade is derived.
+   (tokens.css by Benedict, adopted verbatim as the single colour source.) */
+:root {
+  /* set per client by applyTheme() */
+  --brand: #1E5B3F;
+  --accent: #B8892B;
+  --brand-ink: #FFFFFF;            /* text on brand buttons, chosen by contrast */
 
-  --color-brand-900: #12281E;
-  --color-brand-800: #0E1F17;
-  --color-brand-700: #1F3B2C;
-  --color-brand-500: #2E5A43;
-  --color-brand-100: #E8F0EA;
-  --color-cream-50: #F7F4EB;
-  --color-cream-100: #FDFCF9;
+  /* neutrals (light) */
+  --bg: #F6F7F6;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1EF;
+  --border: #E0E5E2;
+  --text: #16201B;
+  --text-muted: #5F6E66;
+  --brand-text: var(--brand);       /* brand-coloured text and icons */
 
-  --color-ink-900: #1A1F1B;
-  --color-ink-600: #5B6B60;
-  --color-line: #DDE5DE;
+  /* derived from brand and accent */
+  --brand-hover: color-mix(in srgb, var(--brand) 86%, black);
+  --brand-soft: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --focus-ring: color-mix(in srgb, var(--brand) 45%, transparent);
 
-  --color-danger: #B3261E;
-  --color-warn: #C98A1B;
-  --color-ok: #1F6F3D;
-  --color-ooo: #9AA5A0;
+  /* status colours are fixed on purpose: a client's brand colour can never
+     make "occupied" look like an error */
+  --ok: #1F7A45;  --warn: #B7791F;  --danger: #B3261E;
+  --s-occupied: #2F6FB0;  --s-reserved: #C98A1B;
+  --s-available: var(--surface);  --s-ooo: #8A948F;
 
-  --radius-card: 8px;
-  --radius-control: 6px;
+  --radius: 8px;  --radius-sm: 6px;
+  --font: "Inter Variable", Inter, "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+:root[data-mode="dark"] {
+  --bg: #0F1512;  --surface: #17201B;  --surface-2: #1E2923;  --border: #2A3731;
+  --text: #E8EEEA;  --text-muted: #93A39A;
+  --brand-text: color-mix(in srgb, var(--brand) 60%, white);
+  --ok: #4CC38A;  --warn: #E0A83A;  --danger: #F2766E;
+  --s-occupied: #6AA7E6;  --s-reserved: #E0A83A;  --s-ooo: #6F7B75;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--text); font-family: var(--font); }
+
+/* Tailwind utilities reach colour only through the token variables above. */
+@theme inline {
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-text: var(--brand-text);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-accent-soft: var(--accent-soft);
+  --color-focus: var(--focus-ring);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-occupied: var(--s-occupied);
+  --color-reserved: var(--s-reserved);
+  --color-ooo: var(--s-ooo);
+  --radius-card: var(--radius);
+  --radius-control: var(--radius-sm);
   --radius-pill: 999px;
 }
 
 html, body, #root { height: 100%; }
-
-body {
-  margin: 0;
-  font-family: var(--font-sans);
-  background: var(--color-brand-800);
-  color: var(--color-ink-900);
-  -webkit-font-smoothing: antialiased;
-}
+body { margin: 0; -webkit-font-smoothing: antialiased; }
 
 /* Numeric data aligns tabularly in dense tables */
 .tnum { font-variant-numeric: tabular-nums; }
 
 /* Focus ring for keyboard-first operation */
 *:focus-visible {
-  outline: 2px solid var(--color-brand-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

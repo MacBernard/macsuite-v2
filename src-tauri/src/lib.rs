@@ -19,6 +19,8 @@ pub fn run() {
             db::setup_complete,
             db::login,
             db::profile_get,
+            db::prefs_get,
+            db::prefs_set,
             db::dashboard_stats,
             db::rooms_list,
             db::room_types_list,

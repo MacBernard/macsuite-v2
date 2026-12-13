@@ -7,11 +7,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-brand-700 text-cream-50 hover:bg-brand-500 shadow-sm",
-        ghost: "bg-transparent text-ink-900 hover:bg-brand-100 border border-line",
-        "ghost-dark": "bg-transparent text-cream-100 hover:bg-white/10 border border-white/20",
-        danger: "bg-danger text-white hover:opacity-90",
-        link: "text-brand-700 underline-offset-2 hover:underline"
+        primary: "bg-brand text-brand-ink hover:bg-brand-hover shadow-sm",
+        ghost: "bg-transparent text-text hover:bg-brand-soft border border-border",
+        "ghost-dark": "bg-transparent text-brand-ink hover:bg-surface/10 border border-brand-ink/20",
+        danger: "bg-danger text-brand-ink hover:opacity-90",
+        link: "text-brand-text underline-offset-2 hover:underline"
       },
       size: {
         sm: "h-7 px-2.5 text-xs",

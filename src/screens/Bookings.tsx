@@ -89,10 +89,10 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <div className="flex rounded-[var(--radius-control)] border border-line bg-cream-100 p-0.5">
+        <div className="flex rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
           {[["", "All"], ["reserved", "Reserved"], ["checked_in", "In house"], ["checked_out", "Departed"]].map(([v, l]) => (
             <button key={v} onClick={() => setStatus(v)}
-              className={cn("rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium", status === v ? "bg-brand-700 text-cream-50" : "text-ink-600 hover:bg-brand-100")}>
+              className={cn("rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium", status === v ? "bg-brand text-brand-ink" : "text-muted hover:bg-brand-soft")}>
               {l}
             </button>
           ))}
@@ -118,14 +118,14 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
         </thead>
         <tbody>
           {table.getRowModel().rows.map(row => (
-            <tr key={row.id} className="cursor-pointer hover:bg-brand-100/50" onClick={() => open(row.original.id)}>
+            <tr key={row.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => open(row.original.id)}>
               {row.getVisibleCells().map(cell => (
                 <Td key={cell.id} className="tnum">{flexRender(cell.column.columnDef.cell, cell.getContext())}</Td>
               ))}
             </tr>
           ))}
           {table.getRowModel().rows.length === 0 && (
-            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-ink-600">No bookings here yet. New booking puts one in.</td></tr>
+            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No bookings here yet. New booking puts one in.</td></tr>
           )}
         </tbody>
       </DataTable>
@@ -159,7 +159,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Rooms</h3>
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
       <DataTable className="mb-5">
         <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th></tr></thead>
         <tbody>{(b.rooms || []).map((r: any, i: number) => (
@@ -167,7 +167,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
         ))}</tbody>
       </DataTable>
 
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
       <DataTable className="mb-2">
         <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night net</Th><Th className="text-right">VAT 7.5%</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
         <tbody>{(b.bill?.lines || []).map((l: any, i: number) => (
@@ -182,13 +182,13 @@ function BookingDetail({ detail, error, onClose, onAct }: {
         ))}</tbody>
       </DataTable>
       <div className="mb-5 flex items-center justify-end gap-4 text-sm">
-        <span className="text-ink-600">TRC (Total Room Charges)</span>
-        <span className="tnum text-base font-semibold text-brand-700">{naira(b.bill?.trc ?? 0)}</span>
+        <span className="text-muted">TRC (Total Room Charges)</span>
+        <span className="tnum text-base font-semibold text-brand-text">{naira(b.bill?.trc ?? 0)}</span>
       </div>
 
       {(b.keycards || []).length > 0 && (
         <>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Keycards</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Keycards</h3>
           <DataTable className="mb-5">
             <thead><tr><Th>Room</Th><Th>Card</Th><Th>Status</Th><Th>Issued</Th><Th>Expires</Th><Th>Deactivated</Th></tr></thead>
             <tbody>{b.keycards.map((k: any) => (
@@ -204,7 +204,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
         </>
       )}
 
-      <div className="flex gap-2 border-t border-line pt-4">
+      <div className="flex gap-2 border-t border-border pt-4">
         {b.status === "reserved" && (
           <>
             <Button onClick={() => onAct(() => bookingCheckIn(b.id))}>Check in</Button>
@@ -313,11 +313,11 @@ export function NewBooking({ prefill, onClose, onSaved }: {
           <div className="mt-2 flex flex-wrap gap-2">
             {guestHits.map(g => (
               <button key={g.id} onClick={() => setGuestId(g.id)}
-                className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", guestId === g.id ? "border-brand-700 bg-brand-700 text-cream-50" : "border-line bg-white hover:bg-brand-100")}>
+                className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", guestId === g.id ? "border-brand bg-brand text-brand-ink" : "border-border bg-surface hover:bg-brand-soft")}>
                 {g.fullName}{g.phone ? ` · ${g.phone}` : ""}
               </button>
             ))}
-            {guestQ.trim().length >= 2 && guestHits.length === 0 && <span className="text-xs text-ink-600">No match yet.</span>}
+            {guestQ.trim().length >= 2 && guestHits.length === 0 && <span className="text-xs text-muted">No match yet.</span>}
           </div>
         </div>
       ) : (
@@ -336,15 +336,15 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         <Field label="Check out"><Input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>
       </div>
 
-      <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-ink-600">Pick rooms</h3>
+      <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-muted">Pick rooms</h3>
       <div className="flex flex-wrap gap-2">
         {selectable.map(r => (
           <button key={r.id} onClick={() => toggleRoom(r)}
-            className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", picked[r.id] !== undefined ? "border-brand-700 bg-brand-700 text-cream-50" : "border-line bg-white hover:bg-brand-100")}>
+            className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", picked[r.id] !== undefined ? "border-brand bg-brand text-brand-ink" : "border-border bg-surface hover:bg-brand-soft")}>
             {r.number} · {r.type} · {naira(r.rate)}
           </button>
         ))}
-        {selectable.length === 0 && <span className="text-xs text-ink-600">No rooms free. Free one up in Rooms first.</span>}
+        {selectable.length === 0 && <span className="text-xs text-muted">No rooms free. Free one up in Rooms first.</span>}
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-4">
@@ -352,9 +352,9 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         <Field label="Notes"><Input value={notes} onChange={e => setNotes(e.target.value)} /></Field>
       </div>
 
-      <div className="mt-5 flex items-center justify-between border-t border-line pt-4">
-        <div className="text-sm text-ink-600">
-          {nights} night{nights === 1 ? "" : "s"} · <span className="tnum font-semibold text-ink-900">{naira(pickedTotal)}</span> estimated TRC
+      <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
+        <div className="text-sm text-muted">
+          {nights} night{nights === 1 ? "" : "s"} · <span className="tnum font-semibold text-text">{naira(pickedTotal)}</span> estimated TRC
         </div>
         <Button size="lg" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save booking"}</Button>
       </div>

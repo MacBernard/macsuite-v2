@@ -30,7 +30,7 @@ export default function Keycards() {
         <thead><tr><Th>Booking</Th><Th>Room</Th><Th>Card</Th><Th>Status</Th><Th>Issued</Th><Th>Expires</Th><Th>Deactivated</Th><Th /></tr></thead>
         <tbody>
           {rows.map(k => (
-            <tr key={k.id} className="hover:bg-brand-100/50">
+            <tr key={k.id} className="hover:bg-brand-soft">
               <Td>{k.bookingCode}</Td><Td>{k.room}</Td><Td className="tnum">{k.cardCode}</Td>
               <Td><Badge tone={k.status === "active" ? "active" : "inactive"}>{k.status}</Badge></Td>
               <Td className="tnum">{fmt(k.issuedAt)}</Td>
@@ -40,7 +40,7 @@ export default function Keycards() {
             </tr>
           ))}
           {rows.length === 0 && (
-            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-ink-600">No keycards yet. Cards appear when a smart-key hotel checks guests in; manual-key hotels never see this list.</td></tr>
+            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No keycards yet. Cards appear when a smart-key hotel checks guests in; manual-key hotels never see this list.</td></tr>
           )}
         </tbody>
       </DataTable>

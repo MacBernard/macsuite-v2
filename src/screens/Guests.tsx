@@ -61,11 +61,11 @@ export default function Guests() {
         </thead>
         <tbody>
           {table.getRowModel().rows.map(row => (
-            <tr key={row.id} className="hover:bg-brand-100/50">
+            <tr key={row.id} className="hover:bg-brand-soft">
               {row.getVisibleCells().map(c => <Td key={c.id}>{String(c.getValue() ?? "")}</Td>)}
             </tr>
           ))}
-          {table.getRowModel().rows.length === 0 && <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-ink-600">No guests found.</td></tr>}
+          {table.getRowModel().rows.length === 0 && <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-muted">No guests found.</td></tr>}
         </tbody>
       </DataTable>
 
@@ -80,7 +80,7 @@ export default function Guests() {
           <Field label="ID number"><Input value={form.idNumber} onChange={e => setForm({ ...form, idNumber: e.target.value })} /></Field>
           <Field label="Notes"><Input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></Field>
         </div>
-        <div className="mt-5 border-t border-line pt-4">
+        <div className="mt-5 border-t border-border pt-4">
           <Button size="lg" onClick={save}>Save guest</Button>
         </div>
       </Drawer>
