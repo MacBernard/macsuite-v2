@@ -1,23 +1,46 @@
 import { invoke } from "@tauri-apps/api/core";
+import { mockInvoke } from "./dev/mock";
 
-export const getState = () => invoke<any>("setup_get_state");
-export const completeSetup = (payload: any) => invoke<any>("setup_complete", { payload });
-export const login = (username: string, password: string) =>
-  invoke<any>("login", { username, password });
-export const profileGet = () => invoke<any>("profile_get");
-export const dashboardStats = () => invoke<any>("dashboard_stats");
-export const roomsList = () => invoke<any>("rooms_list");
-export const roomTypesList = () => invoke<any>("room_types_list");
-export const roomTypeAdd = (name: string, rate: number) =>
-  invoke<any>("room_type_add", { name, rate });
-export const roomAdd = (number: string, typeName: string) =>
-  invoke<any>("room_add", { number, typeName });
-export const staffList = () => invoke<any>("staff_list");
-export const memoList = () => invoke<any>("memo_list");
-export const memoAdd = (body: string, author: string) =>
-  invoke<any>("memo_add", { body, author });
+// Every identifier is a UUID string; every amount is integer kobo.
+// Under Tauri these go to the Rust commands. In a plain browser
+// (vite dev / preview) they go to the dev bridge in src/dev/mock.ts
+// so the real UI can be exercised and screenshotted without the shell.
 
-export const VERSION_LABEL = "MacSuite v2.0.0 Foundation";
+const IS_TAURI = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+
+export function call<T = any>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (IS_TAURI) return invoke<T>(cmd, args ?? {});
+  return mockInvoke<T>(cmd, args ?? {});
+}
+
+export const getState = () => call("setup_get_state");
+export const completeSetup = (payload: any) => call("setup_complete", { payload });
+export const login = (username: string, password: string) => call("login", { username, password });
+export const profileGet = () => call("profile_get");
+export const dashboardStats = () => call("dashboard_stats");
+export const roomsList = () => call("rooms_list");
+export const roomTypesList = () => call("room_types_list");
+export const roomTypeAdd = (name: string, rateKobo: number) => call("room_type_add", { name, rateKobo });
+export const roomAdd = (number: string, typeName: string) => call("room_add", { number, typeName });
+export const staffList = () => call("staff_list");
+export const memoList = () => call("memo_list");
+export const memoAdd = (body: string, author: string) => call("memo_add", { body, author });
+
+export const guestsList = (query: string) => call("guests_list", { query });
+export const guestAdd = (payload: any) => call("guest_add", { payload });
+export const bookingCreate = (payload: any) => call("booking_create", { payload });
+export const bookingsList = (status: string, fromDate: string) => call("bookings_list", { status, fromDate });
+export const bookingGet = (id: string) => call("booking_get", { id });
+export const bookingCancel = (id: string) => call("booking_cancel", { id });
+export const bookingCheckIn = (id: string) => call("booking_check_in", { id });
+export const bookingCheckOut = (id: string) => call("booking_check_out", { id });
+export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
+export const roomsBoard = () => call("rooms_board");
+export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });
+export const keycardsList = () => call("keycards_list");
+export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
+
+export const VERSION_LABEL = "MacSuite v2.0.0 (Foundation)";
 
 export const LAUNDRY_SEED = [
   { name: "T-shirt", service: "Washing", price: 300 },
@@ -42,30 +65,3 @@ export const LOCK_VENDORS = [
   { id: "rfid_generic", label: "Generic RFID / Mifare encoder" },
   { id: "custom", label: "Other (custom SDK, added in Administration)" }
 ];
-
-export const guestsList = (query: string) => invoke<any>("guests_list", { query });
-export const guestAdd = (payload: any) => invoke<any>("guest_add", { payload });
-export const bookingCreate = (payload: any) => invoke<any>("booking_create", { payload });
-export const bookingsList = (status: string, fromDate: string) =>
-  invoke<any>("bookings_list", { status, fromDate });
-export const bookingGet = (id: number) => invoke<any>("booking_get", { id });
-export const bookingCancel = (id: number) => invoke<any>("booking_cancel", { id });
-export const bookingCheckIn = (id: number) => invoke<any>("booking_check_in", { id });
-export const bookingCheckOut = (id: number) => invoke<any>("booking_check_out", { id });
-export const roomSetState = (roomId: number, state: string) =>
-  invoke<any>("room_set_state", { roomId, state });
-export const roomsBoard = () => invoke<any>("rooms_board");
-export const chartGrid = (startDate: string, days: number) =>
-  invoke<any>("chart_grid", { startDate, days });
-export const keycardsList = () => invoke<any>("keycards_list");
-export const keycardDeactivate = (id: number) => invoke<any>("keycard_deactivate", { id });
-
-export const naira = (v: number) =>
-  "\u20A6" + (v ?? 0).toLocaleString("en-NG", { maximumFractionDigits: 2 });
-
-export const todayStr = () => new Date().toISOString().slice(0, 10);
-export const addDays = (iso: string, n: number) => {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
-};

@@ -1,84 +1,213 @@
-use rusqlite::{params, Connection};
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use rand_core::OsRng;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-fn now_str() -> String {
-    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+pub const SCHEMA_VERSION: &str = "2";
+pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
+
+pub fn now_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn hash_password(password: &str, salt: &str) -> String {
+pub fn uuid_v7() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+// ---- Password hashing -------------------------------------------------------
+// Argon2id (PHC string, random salt). Legacy v2-preview rows were
+// sha256("username:password"); those still verify, then upgrade in place.
+
+fn hash_password(password: &str) -> String {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .expect("argon2 hashing cannot fail with valid params")
+        .to_string()
+}
+
+fn legacy_sha256_matches(password: &str, salt: &str, stored: &str) -> bool {
     let mut h = Sha256::new();
     h.update(salt.as_bytes());
     h.update(b":");
     h.update(password.as_bytes());
-    hex::encode(h.finalize())
+    hex::encode(h.finalize()) == stored
 }
 
-const SCHEMA: &str = "
+fn verify_and_upgrade(conn: &Connection, password: &str, username: &str, stored: &str) -> bool {
+    if stored.starts_with("$argon2") {
+        return PasswordHash::new(stored)
+            .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+            .unwrap_or(false);
+    }
+    // Legacy path: match, then upgrade this account to Argon2id.
+    if legacy_sha256_matches(password, username, stored) {
+        let _ = conn.execute(
+            "UPDATE staff SET password_hash = ?2, updated_at = ?3, rev = rev + 1 WHERE username = ?1",
+            params![username, hash_password(password), now_utc()],
+        );
+        return true;
+    }
+    false
+}
+
+// ---- Schema -----------------------------------------------------------------
+// Every business row carries the sync columns (updated_at, deleted_at, rev,
+// origin_node) so the replication engine in a later phase can diff without a
+// schema change. Money is integer kobo. Booking nights are their own rows with
+// UNIQUE(room_id, date) over live rows, which makes double-booking impossible
+// at the storage layer, not just in app code.
+
+const SYNC_COLS: &str = "updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT";
+
+fn schema_sql() -> String {
+    "
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS hotel_profile (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
+  id TEXT PRIMARY KEY,
   hotel_name TEXT NOT NULL,
   tagline TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   theme_primary TEXT NOT NULL DEFAULT '#1F3B2C',
-  theme_accent TEXT NOT NULL DEFAULT '#D10A5F',
+  theme_accent TEXT NOT NULL DEFAULT '#C98A1B',
   theme_cream TEXT NOT NULL DEFAULT '#F7F4EB',
   vat_rate REAL NOT NULL DEFAULT 0.075,
   discount_basis TEXT NOT NULL DEFAULT 'per_night',
   currency TEXT NOT NULL DEFAULT 'NGN',
   features TEXT NOT NULL DEFAULT '{}',
   lock_vendor TEXT NOT NULL DEFAULT '',
+  checkout_time TEXT NOT NULL DEFAULT '12:00',
   terminal_ceiling INTEGER NOT NULL DEFAULT 40,
-  version TEXT NOT NULL DEFAULT 'v2.0.0 Foundation',
   setup_complete INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT
+  created_at TEXT,
+  __SYNC
 );
 CREATE TABLE IF NOT EXISTS room_types (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
-  rate REAL NOT NULL DEFAULT 0
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, rate_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
 );
 CREATE TABLE IF NOT EXISTS rooms (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  number TEXT NOT NULL UNIQUE,
-  type_id INTEGER NOT NULL REFERENCES room_types(id),
-  state TEXT NOT NULL DEFAULT 'available'
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, type_id TEXT NOT NULL REFERENCES room_types(id),
+  state TEXT NOT NULL DEFAULT 'available',
+  __SYNC
 );
 CREATE TABLE IF NOT EXISTS staff (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  full_name TEXT NOT NULL,
-  username TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL DEFAULT 'Reception',
-  password_hash TEXT NOT NULL,
-  created_at TEXT
+  id TEXT PRIMARY KEY, full_name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'Reception', password_hash TEXT NOT NULL, created_at TEXT,
+  __SYNC
 );
 CREATE TABLE IF NOT EXISTS laundry_items (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  service TEXT NOT NULL DEFAULT '',
-  price REAL NOT NULL DEFAULT 0
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, service TEXT NOT NULL DEFAULT '', price_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
 );
 CREATE TABLE IF NOT EXISTS memos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  body TEXT NOT NULL,
-  author TEXT NOT NULL DEFAULT '',
-  created_at TEXT
+  id TEXT PRIMARY KEY, body TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', created_at TEXT
 );
-";
+CREATE TABLE IF NOT EXISTS guests (
+  id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '', id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS bookings (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, guest_id TEXT NOT NULL REFERENCES guests(id),
+  source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
+  check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS booking_rooms (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), rate_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS booking_nights (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), date TEXT NOT NULL,
+  __SYNC
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_booking_nights_live ON booking_nights(room_id, date) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_booking_nights_booking ON booking_nights(booking_id);
+CREATE TABLE IF NOT EXISTS keycards (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL DEFAULT '',
+  issued_at TEXT, deactivated_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+  op TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+".replace("__SYNC", SYNC_COLS)
+}
+
+/// A pre-foundation dev database (integer keys) is renamed aside, never
+/// deleted: v2 starts clean per the locked decision, nothing is migrated, and
+/// the old file stays on disk for reference.
+fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
+    if path.exists() {
+        let probe = Connection::open(path).map_err(|e| e.to_string())?;
+        let legacy = probe
+            .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0))
+            .map(|v| v != SCHEMA_VERSION)
+            .unwrap_or(true);
+        drop(probe);
+        if legacy {
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            let base = path.to_string_lossy().to_string();
+            for suffix in ["", "-wal", "-shm"] {
+                let src = format!("{}{}", base, suffix);
+                if std::path::Path::new(&src).exists() {
+                    let dst = format!("{}-legacy-{}{}", base, stamp, suffix);
+                    std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+    Connection::open(path).map_err(|e| e.to_string())
+}
 
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|e| e.to_string())?;
-        conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-        crate::desk::ensure_schema(&conn)?;
+        let conn = open_fresh_or_migrate(path)?;
+        conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
+        let node: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if node.is_none() {
+            conn.execute("INSERT INTO meta (key, value) VALUES ('node_id', ?1)", params![uuid_v7()])
+                .map_err(|e| e.to_string())?;
+        }
         Ok(Db(Mutex::new(conn)))
     }
+}
+
+/// Append one row to the replication outbox, inside the caller's transaction.
+pub fn outbox(tx: &rusqlite::Transaction, entity: &str, entity_id: &str, op: &str, payload: &Value) -> Result<(), String> {
+    tx.execute(
+        "INSERT INTO sync_outbox (id, entity, entity_id, op, payload, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![uuid_v7(), entity, entity_id, op, payload.to_string(), now_utc()],
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn node_id(conn: &Connection) -> String {
+    conn.query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+        .unwrap_or_else(|_| "local".to_string())
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -87,7 +216,7 @@ type CmdResult<T> = Result<T, String>;
 pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, setup_complete FROM hotel_profile WHERE id = 1",
+        "SELECT hotel_name, setup_complete FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
     );
@@ -107,49 +236,65 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let phone = profile["phone"].as_str().unwrap_or("");
     let email = profile["email"].as_str().unwrap_or("");
     let features = payload["features"].clone();
-    let lock_vendor = payload["lockVendor"].as_str().unwrap_or("");
+    let mut lock_vendor = payload["lockVendor"].as_str().unwrap_or("").to_string();
+    let smart = features["smartDoors"].as_bool().unwrap_or(false);
+    if smart && (lock_vendor.is_empty() || lock_vendor == "manual") {
+        return Err("Smart cards are enabled, so the lock vendor is required. Hotels without smart keys should leave smart cards unticked.".into());
+    }
+    if !smart {
+        lock_vendor = "manual".into();
+    }
 
+    let node = node_id(&conn);
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, features, lock_vendor, setup_complete, created_at)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?1, tagline=?2, address=?3, phone=?4, email=?5, features=?6, lock_vendor=?7, setup_complete=1",
-        params![name, tagline, address, phone, email, features.to_string(), lock_vendor, now_str()],
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9, ?10)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, features=?7, lock_vendor=?8, setup_complete=1, updated_at=?9",
+        params![pid, name, tagline, address, phone, email, features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
 
     tx.execute("DELETE FROM rooms", []).map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM room_types", []).map_err(|e| e.to_string())?;
 
-    let mut type_ids: HashMap<String, i64> = HashMap::new();
+    let mut type_ids: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     if let Some(types) = payload["roomTypes"].as_array() {
         for t in types {
             let tname = t["name"].as_str().unwrap_or("Standard");
-            let trate = t["rate"].as_f64().unwrap_or(0.0);
+            let trate = t["rateKobo"].as_i64().unwrap_or(0);
+            let tid = uuid_v7();
             tx.execute(
-                "INSERT OR IGNORE INTO room_types (name, rate) VALUES (?1, ?2)",
-                params![tname, trate],
+                "INSERT OR REPLACE INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![tid, tname, trate, now, node],
             )
             .map_err(|e| e.to_string())?;
-            let id = tx
-                .query_row("SELECT id FROM room_types WHERE name = ?1", params![tname], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .map_err(|e| e.to_string())?;
-            type_ids.insert(tname.to_string(), id);
+            type_ids.insert(tname.to_string(), tid.clone());
         }
     }
     if let Some(rooms) = payload["rooms"].as_array() {
         for r in rooms {
             let num = r["number"].as_str().unwrap_or("");
-            if num.is_empty() {
-                continue;
-            }
+            if num.is_empty() { continue; }
             let tname = r["typeName"].as_str().unwrap_or("Standard");
-            let tid = *type_ids.get(tname).unwrap_or(&1);
+            let tid = match type_ids.get(tname) {
+                Some(id) => id.clone(),
+                None => {
+                    let nid = uuid_v7();
+                    tx.execute(
+                        "INSERT OR REPLACE INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, 0, ?3, ?4)",
+                        params![nid, tname, now, node],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    type_ids.insert(tname.to_string(), nid.clone());
+                    nid
+                }
+            };
             tx.execute(
-                "INSERT OR IGNORE INTO rooms (number, type_id) VALUES (?1, ?2)",
-                params![num, tid],
+                "INSERT OR IGNORE INTO rooms (id, number, type_id, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![uuid_v7(), num, tid, now, node],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -158,14 +303,13 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
         for s in staff {
             let full = s["fullName"].as_str().unwrap_or("Manager");
             let user = s["username"].as_str().unwrap_or("");
-            if user.is_empty() {
-                continue;
-            }
+            if user.is_empty() { continue; }
             let role = s["role"].as_str().unwrap_or("Developer");
             let pw = s["password"].as_str().unwrap_or("");
+            if pw.is_empty() { continue; }
             tx.execute(
-                "INSERT OR REPLACE INTO staff (full_name, username, role, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![full, user, role, hash_password(pw, user), now_str()],
+                "INSERT OR REPLACE INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                params![uuid_v7(), full, user, role, hash_password(pw), now, node],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -175,12 +319,9 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
         if let Some(items) = payload["laundryItems"].as_array() {
             for it in items {
                 tx.execute(
-                    "INSERT INTO laundry_items (name, service, price) VALUES (?1, ?2, ?3)",
-                    params![
-                        it["name"].as_str().unwrap_or(""),
-                        it["service"].as_str().unwrap_or(""),
-                        it["price"].as_f64().unwrap_or(0.0)
-                    ],
+                    "INSERT INTO laundry_items (id, name, service, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![uuid_v7(), it["name"].as_str().unwrap_or(""), it["service"].as_str().unwrap_or(""),
+                            (it["price"].as_f64().unwrap_or(0.0) * 100.0).round() as i64, now, node],
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -194,13 +335,13 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
 pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT s.role, s.password_hash, p.hotel_name FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.id = 1",
+        "SELECT s.role, s.password_hash, p.hotel_name FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
         params![username],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
     );
     match row {
         Ok((role, hash, hotel)) => {
-            if hash_password(&password, &username) == hash {
+            if verify_and_upgrade(&conn, &password, &username, &hash) {
                 Ok(json!({ "ok": true, "role": role, "hotel_name": hotel }))
             } else {
                 Ok(json!({ "ok": false, "error": "Incorrect username or password" }))
@@ -213,17 +354,21 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 #[tauri::command]
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let row = conn.query_row("SELECT hotel_name, tagline, theme_primary, theme_accent, theme_cream, features, version FROM hotel_profile WHERE id = 1", [], |r| {
-        Ok(json!({
-            "hotelName": r.get::<_, String>(0)?,
-            "tagline": r.get::<_, String>(1)?,
-            "themePrimary": r.get::<_, String>(2)?,
-            "themeAccent": r.get::<_, String>(3)?,
-            "themeCream": r.get::<_, String>(4)?,
-            "features": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!({})),
-            "version": r.get::<_, String>(6)?
-        }))
-    });
+    let row = conn.query_row(
+        "SELECT hotel_name, tagline, theme_primary, theme_accent, theme_cream, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [],
+        |r| {
+            Ok(json!({
+                "hotelName": r.get::<_, String>(0)?,
+                "tagline": r.get::<_, String>(1)?,
+                "themePrimary": r.get::<_, String>(2)?,
+                "themeAccent": r.get::<_, String>(3)?,
+                "themeCream": r.get::<_, String>(4)?,
+                "features": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!({})),
+                "checkoutTime": r.get::<_, String>(6)?
+            }))
+        },
+    );
     row.map_err(|e| e.to_string())
 }
 
@@ -233,8 +378,8 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
     let today = chrono::Local::now().date_naive().to_string();
     let (checking_out, arrival): (i64, i64) = conn
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM bookings WHERE status='checked_in' AND check_out = ?1),
-                    (SELECT COUNT(*) FROM bookings WHERE status='reserved' AND check_in = ?1)",
+            "SELECT (SELECT COUNT(*) FROM bookings WHERE status='checked_in' AND check_out = ?1 AND deleted_at IS NULL),
+                    (SELECT COUNT(*) FROM bookings WHERE status='reserved' AND check_in = ?1 AND deleted_at IS NULL)",
             params![today],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
         )
@@ -245,30 +390,24 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
                     COALESCE(SUM(CASE WHEN state='occupied' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN state='available' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN state='out_of_order' THEN 1 ELSE 0 END), 0)
-             FROM rooms",
+             FROM rooms WHERE deleted_at IS NULL",
             [],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            },
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
         )
         .map_err(|e| e.to_string())?;
     let mut by_type = Vec::new();
     let mut stmt = conn
         .prepare(
-            "SELECT t.name, t.rate, COUNT(r.id),
+            "SELECT t.name, t.rate_kobo, COUNT(r.id),
                     COALESCE(SUM(CASE WHEN r.state='occupied' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN r.state='available' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN r.state='out_of_order' THEN 1 ELSE 0 END), 0),
                     (SELECT COUNT(*) FROM booking_rooms br
                        JOIN bookings b ON b.id = br.booking_id
                        JOIN rooms r2 ON r2.id = br.room_id
-                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1)
-             FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id
+                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL)
+             FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id AND r.deleted_at IS NULL
+             WHERE t.deleted_at IS NULL
              GROUP BY t.id ORDER BY t.id",
         )
         .map_err(|e| e.to_string())?;
@@ -276,7 +415,7 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
         .query_map(params![today], |r| {
             Ok(json!({
                 "name": r.get::<_, String>(0)?,
-                "rate": r.get::<_, f64>(1)?,
+                "rate": r.get::<_, i64>(1)?,
                 "total": r.get::<_, i64>(2)?,
                 "occupied": r.get::<_, i64>(3)?,
                 "available": r.get::<_, i64>(4)?,
@@ -300,16 +439,16 @@ pub fn rooms_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT r.id, r.number, t.name, t.rate, r.state FROM rooms r JOIN room_types t ON t.id = r.type_id ORDER BY r.id",
+            "SELECT r.id, r.number, t.name, t.rate_kobo, r.state FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?,
+                "id": r.get::<_, String>(0)?,
                 "number": r.get::<_, String>(1)?,
                 "typeName": r.get::<_, String>(2)?,
-                "rate": r.get::<_, f64>(3)?,
+                "rate": r.get::<_, i64>(3)?,
                 "state": r.get::<_, String>(4)?
             }))
         })
@@ -324,12 +463,10 @@ pub fn rooms_list(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let mut stmt = conn
-        .prepare("SELECT id, name, rate FROM room_types ORDER BY id")
-        .map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare("SELECT id, name, rate_kobo FROM room_types WHERE deleted_at IS NULL ORDER BY name").map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
-            Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "rate": r.get::<_, f64>(2)? }))
+            Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "rate": r.get::<_, i64>(2)? }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -340,31 +477,43 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn room_type_add(db: tauri::State<Db>, name: String, rate: f64) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
-    conn.execute(
-        "INSERT OR REPLACE INTO room_types (name, rate) VALUES (?1, ?2)",
-        params![name, rate],
-    )
-    .map_err(|e| e.to_string())?;
+pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row("SELECT id FROM room_types WHERE name = ?1", params![name], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match existing {
+        Some(id) => tx.execute(
+            "UPDATE room_types SET rate_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+            params![id, rate_kobo, now],
+        )
+        .map_err(|e| e.to_string())?,
+        None => tx.execute(
+            "INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![uuid_v7(), name, rate_kobo, now, node_id(&tx)],
+        )
+        .map_err(|e| e.to_string())?,
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
-    let tid: i64 = conn
-        .query_row(
-            "SELECT id FROM room_types WHERE name = ?1",
-            params![type_name],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR IGNORE INTO rooms (number, type_id) VALUES (?1, ?2)",
-        params![number, tid],
+    let mut conn = db.0.lock().unwrap();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tid: String = tx
+        .query_row("SELECT id FROM room_types WHERE name = ?1", params![type_name], |r| r.get(0))
+        .map_err(|_| "Room type not found".to_string())?;
+    tx.execute(
+        "INSERT OR IGNORE INTO rooms (id, number, type_id, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![uuid_v7(), number, tid, now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
@@ -372,12 +521,12 @@ pub fn room_add(db: tauri::State<Db>, number: String, type_name: String) -> CmdR
 pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
-        .prepare("SELECT id, full_name, username, role FROM staff ORDER BY id")
+        .prepare("SELECT id, full_name, username, role FROM staff WHERE deleted_at IS NULL ORDER BY id")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?,
+                "id": r.get::<_, String>(0)?,
                 "fullName": r.get::<_, String>(1)?,
                 "username": r.get::<_, String>(2)?,
                 "role": r.get::<_, String>(3)?
@@ -395,8 +544,8 @@ pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
 pub fn memo_add(db: tauri::State<Db>, body: String, author: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     conn.execute(
-        "INSERT INTO memos (body, author, created_at) VALUES (?1, ?2, ?3)",
-        params![body, author, now_str()],
+        "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![uuid_v7(), body, author, now_utc()],
     )
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
@@ -406,12 +555,12 @@ pub fn memo_add(db: tauri::State<Db>, body: String, author: String) -> CmdResult
 pub fn memo_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
-        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY id DESC LIMIT 20")
+        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 20")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?,
+                "id": r.get::<_, String>(0)?,
                 "body": r.get::<_, String>(1)?,
                 "author": r.get::<_, String>(2)?,
                 "createdAt": r.get::<_, String>(3)?
@@ -423,4 +572,18 @@ pub fn memo_list(db: tauri::State<Db>) -> CmdResult<Value> {
         out.push(row.map_err(|e| e.to_string())?);
     }
     Ok(Value::Array(out))
+}
+
+/// Robust feature-flag read: parse the profile JSON rather than string matching.
+pub fn profile_smart_cards(conn: &Connection) -> bool {
+    let raw: String = match conn.query_row(
+        "SELECT features FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [], |r| r.get(0)) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|f| f["smartDoors"].as_bool())
+        .unwrap_or(false)
 }

@@ -1,147 +1,254 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel,
-  roomsBoard, guestsList, naira, todayStr, addDays
+  roomsBoard, guestsList, roomSetState
 } from "../api";
+import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { DataTable, Td, Th } from "../components/ui/table";
+import { Drawer } from "../components/ui/dialog";
+import { Field, Input, Select } from "../components/ui/input";
+import { naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
+
+export type NewBookingPrefill =
+  | { roomId: string; checkIn: string; checkOut: string }
+  | { openBookingId: string };
 
 const STATUS_LABEL: Record<string, string> = {
   reserved: "Reserved", checked_in: "Checked in", checked_out: "Checked out", cancelled: "Cancelled"
 };
 
-export default function Bookings() {
+const fmtStamp = (iso?: string | null) => {
+  if (!iso) return "-";
+  const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+
+export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
+  prefill?: NewBookingPrefill | null; onPrefillDone?: () => void; rackRefresh?: () => void;
+}) {
   const [rows, setRows] = useState<any[]>([]);
   const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
   const [detail, setDetail] = useState<any | null>(null);
   const [showNew, setShowNew] = useState(false);
+  const [prefillState, setPrefillState] = useState<any>(null);
   const [error, setError] = useState("");
 
   const load = async () => setRows((await bookingsList(status, "")) as any[]);
   useEffect(() => { load(); }, [status]);
 
-  const open = async (id: number) => setDetail((await bookingGet(id)) as any);
+  useEffect(() => {
+    if (!prefill) return;
+    if ("openBookingId" in prefill) {
+      setDetail(null);
+      bookingGet(prefill.openBookingId).then(d => setDetail(d)).catch(() => {});
+    } else {
+      setPrefillState(prefill);
+      setShowNew(true);
+    }
+    onPrefillDone?.();
+  }, [prefill]);
 
-  const act = async (fn: () => Promise<any>, id: number) => {
+  const open = async (id: string) => setDetail((await bookingGet(id)) as any);
+
+  const act = async (fn: () => Promise<any>, id: string) => {
     setError("");
     try {
       await fn();
       await open(id);
       await load();
+      rackRefresh?.();
     } catch (e: any) { setError(String(e)); }
   };
 
+  const filtered = useMemo(
+    () => rows.filter(r => !search || [r.code, r.guestName].join(" ").toLowerCase().includes(search.toLowerCase())),
+    [rows, search]
+  );
+
+  const columns = useMemo<ColumnDef<any>[]>(() => [
+    { accessorKey: "code", header: "Code" },
+    { accessorKey: "guestName", header: "Guest" },
+    { accessorKey: "source", header: "Source", cell: i => (i.getValue() === "walk_in" ? "Walk-in" : "Reservation") },
+    { accessorKey: "checkIn", header: "Check in" },
+    { accessorKey: "checkOut", header: "Check out" },
+    { accessorKey: "nights", header: "Nights" },
+    { accessorKey: "roomCount", header: "Rooms" },
+    { accessorKey: "status", header: "Status", cell: i => <Badge tone={i.getValue() as string}>{STATUS_LABEL[i.getValue() as string]}</Badge> }
+  ], []);
+
+  const table = useReactTable({
+    data: filtered, columns, state: { sorting }, onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(), getFilteredRowModel: getFilteredRowModel()
+  });
+
   return (
     <div>
-      <div className="toolbar">
-        <select value={status} onChange={e => setStatus(e.target.value)}>
-          <option value="">All statuses</option>
-          {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-        <button className="primary" onClick={() => setShowNew(true)}>New booking</button>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="flex rounded-[var(--radius-control)] border border-line bg-cream-100 p-0.5">
+          {[["", "All"], ["reserved", "Reserved"], ["checked_in", "In house"], ["checked_out", "Departed"]].map(([v, l]) => (
+            <button key={v} onClick={() => setStatus(v)}
+              className={cn("rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium", status === v ? "bg-brand-700 text-cream-50" : "text-ink-600 hover:bg-brand-100")}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search code or guest" className="max-w-xs" />
+        <Button className="ml-auto" onClick={() => { setPrefillState(null); setShowNew(true); }}>New booking</Button>
       </div>
-      {error && <div className="error">{error}</div>}
-      <table className="data">
-        <thead><tr><th>Code</th><th>Guest</th><th>Source</th><th>Check in</th><th>Check out</th><th>Nights</th><th>Rooms</th><th>Status</th></tr></thead>
-        <tbody>
-          {rows.map(r => (
-            <tr key={r.id} className="click" onClick={() => open(r.id)}>
-              <td>{r.code}</td><td>{r.guestName}</td><td>{r.source === "walk_in" ? "Walk-in" : "Reservation"}</td>
-              <td>{r.checkIn}</td><td>{r.checkOut}</td><td>{r.nights}</td><td>{r.roomCount}</td>
-              <td><span className={`pill st-${r.status}`}>{STATUS_LABEL[r.status]}</span></td>
+
+      {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+      <DataTable>
+        <thead>
+          {table.getHeaderGroups().map(hg => (
+            <tr key={hg.id}>
+              {hg.headers.map(h => (
+                <Th key={h.id} className="cursor-pointer select-none" onClick={h.column.getToggleSortingHandler()}>
+                  {String(h.column.columnDef.header)}
+                  {{ asc: " ↑", desc: " ↓" }[h.column.getIsSorted() as string] ?? ""}
+                </Th>
+              ))}
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={8} className="hint">No bookings yet.</td></tr>}
+        </thead>
+        <tbody>
+          {table.getRowModel().rows.map(row => (
+            <tr key={row.id} className="cursor-pointer hover:bg-brand-100/50" onClick={() => open(row.original.id)}>
+              {row.getVisibleCells().map(cell => (
+                <Td key={cell.id} className="tnum">{flexRender(cell.column.columnDef.cell, cell.getContext())}</Td>
+              ))}
+            </tr>
+          ))}
+          {table.getRowModel().rows.length === 0 && (
+            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-ink-600">No bookings here yet. New booking puts one in.</td></tr>
+          )}
         </tbody>
-      </table>
+      </DataTable>
 
-      {showNew && <NewBooking onClose={() => setShowNew(false)} onSaved={async (id: number) => { setShowNew(false); await load(); open(id); }} />}
+      {showNew && (
+        <NewBooking
+          prefill={prefillState}
+          onClose={() => { setShowNew(false); setPrefillState(null); }}
+          onSaved={async (id: string) => { setShowNew(false); setPrefillState(null); await load(); await open(id); rackRefresh?.(); }}
+        />
+      )}
 
       {detail && (
-        <div className="overlay" onClick={() => setDetail(null)}>
-          <div className="drawer" onClick={e => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div>
-                <div className="drawer-title">{detail.code} · {detail.guestName}</div>
-                <div className="hint">{STATUS_LABEL[detail.status]} · {detail.checkIn} to {detail.checkOut} · {detail.nights} night(s) · {detail.guestPhone || "no phone"}</div>
-              </div>
-              <button className="ghost" onClick={() => setDetail(null)}>Close</button>
-            </div>
-            {error && <div className="error">{error}</div>}
-
-            <h3>Rooms</h3>
-            <table className="data">
-              <thead><tr><th>Room</th><th>Type</th><th>Rate/night</th></tr></thead>
-              <tbody>{(detail.rooms || []).map((r: any, i: number) => (
-                <tr key={i}><td>{r.room}</td><td>{r.type}</td><td>{naira(r.rate)}</td></tr>
-              ))}</tbody>
-            </table>
-
-            <h3>Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
-            <table className="data">
-              <thead><tr><th>Line</th><th>Nights</th><th>Per night net</th><th>VAT 7.5%</th><th>Per night gross</th><th>Line total</th></tr></thead>
-              <tbody>{(detail.bill?.lines || []).map((l: any, i: number) => (
-                <tr key={i}>
-                  <td>{l.room} ({l.type}){detail.bill.discountPerNight > 0 ? ` · discount ${naira(detail.bill.discountPerNight)}/night` : ""}</td>
-                  <td>{l.nights}</td>
-                  <td>{naira(l.perNightNet)}</td>
-                  <td>{naira(l.perNightVat)}</td>
-                  <td>{naira(l.perNightGross)}</td>
-                  <td>{naira(l.lineTotal)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-            <div className="trc">TRC (Total Room Charges): <b>{naira(detail.bill?.trc ?? 0)}</b></div>
-
-            {(detail.keycards || []).length > 0 && (
-              <>
-                <h3>Keycards</h3>
-                <table className="data">
-                  <thead><tr><th>Room</th><th>Card code</th><th>Status</th><th>Issued</th><th>Deactivated</th></tr></thead>
-                  <tbody>{detail.keycards.map((k: any) => (
-                    <tr key={k.id}>
-                      <td>{k.room}</td><td>{k.cardCode}</td>
-                      <td><span className={`pill st-${k.status === "active" ? "checked_in" : "checked_out"}`}>{k.status}</span></td>
-                      <td>{k.issuedAt}</td><td>{k.deactivatedAt || "-"}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </>
-            )}
-
-            <div className="drawer-actions">
-              {detail.status === "reserved" && (
-                <>
-                  <button className="primary" onClick={() => act(() => bookingCheckIn(detail.id), detail.id)}>Check in</button>
-                  <button className="ghost" onClick={() => act(() => bookingCancel(detail.id), detail.id)}>Cancel booking</button>
-                </>
-              )}
-              {detail.status === "checked_in" && (
-                <button className="primary" onClick={() => act(() => bookingCheckOut(detail.id), detail.id)}>Check out</button>
-              )}
-            </div>
-          </div>
-        </div>
+        <BookingDetail
+          detail={detail}
+          error={error}
+          onClose={() => setDetail(null)}
+          onAct={(fn) => act(fn, detail.id)}
+        />
       )}
     </div>
   );
 }
 
-function NewBooking({ onClose, onSaved }: { onClose: () => void; onSaved: (id: number) => void }) {
+function BookingDetail({ detail, error, onClose, onAct }: {
+  detail: any; error: string; onClose: () => void; onAct: (fn: () => Promise<any>) => void;
+}) {
+  const b = detail;
+  return (
+    <Drawer open onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
+      subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
+      {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Rooms</h3>
+      <DataTable className="mb-5">
+        <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th></tr></thead>
+        <tbody>{(b.rooms || []).map((r: any, i: number) => (
+          <tr key={i}><Td>{r.room}</Td><Td>{r.type}</Td><Td className="tnum text-right">{naira(r.rate)}</Td></tr>
+        ))}</tbody>
+      </DataTable>
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
+      <DataTable className="mb-2">
+        <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night net</Th><Th className="text-right">VAT 7.5%</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
+        <tbody>{(b.bill?.lines || []).map((l: any, i: number) => (
+          <tr key={i}>
+            <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}</Td>
+            <Td className="tnum">{l.nights}</Td>
+            <Td className="tnum text-right">{naira(l.perNightNet)}</Td>
+            <Td className="tnum text-right">{naira(l.perNightVat)}</Td>
+            <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
+            <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
+          </tr>
+        ))}</tbody>
+      </DataTable>
+      <div className="mb-5 flex items-center justify-end gap-4 text-sm">
+        <span className="text-ink-600">TRC (Total Room Charges)</span>
+        <span className="tnum text-base font-semibold text-brand-700">{naira(b.bill?.trc ?? 0)}</span>
+      </div>
+
+      {(b.keycards || []).length > 0 && (
+        <>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-600">Keycards</h3>
+          <DataTable className="mb-5">
+            <thead><tr><Th>Room</Th><Th>Card</Th><Th>Status</Th><Th>Issued</Th><Th>Expires</Th><Th>Deactivated</Th></tr></thead>
+            <tbody>{b.keycards.map((k: any) => (
+              <tr key={k.id}>
+                <Td>{k.room}</Td><Td className="tnum">{k.cardCode}</Td>
+                <Td><Badge tone={k.status === "active" ? "checked_in" : "checked_out"}>{k.status}</Badge></Td>
+                <Td className="tnum">{fmtStamp(k.issuedAt)}</Td>
+                <Td className="tnum">{k.expiresAt || "-"}</Td>
+                <Td className="tnum">{fmtStamp(k.deactivatedAt)}</Td>
+              </tr>
+            ))}</tbody>
+          </DataTable>
+        </>
+      )}
+
+      <div className="flex gap-2 border-t border-line pt-4">
+        {b.status === "reserved" && (
+          <>
+            <Button onClick={() => onAct(() => bookingCheckIn(b.id))}>Check in</Button>
+            <Button variant="ghost" onClick={() => onAct(() => bookingCancel(b.id))}>Cancel booking</Button>
+          </>
+        )}
+        {b.status === "checked_in" && (
+          <Button onClick={() => onAct(() => bookingCheckOut(b.id))}>Check out</Button>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+export function NewBooking({ prefill, onClose, onSaved }: {
+  prefill: any; onClose: () => void; onSaved: (id: string) => void;
+}) {
   const [source, setSource] = useState("walk_in");
   const [guestMode, setGuestMode] = useState<"new" | "existing">("new");
   const [guestQ, setGuestQ] = useState("");
   const [guestHits, setGuestHits] = useState<any[]>([]);
-  const [guestId, setGuestId] = useState<number | null>(null);
+  const [guestId, setGuestId] = useState<string | null>(null);
   const [guest, setGuest] = useState({ fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "" });
   const [checkIn, setCheckIn] = useState(todayStr());
   const [checkOut, setCheckOut] = useState(addDays(todayStr(), 1));
   const [board, setBoard] = useState<any[]>([]);
-  const [picked, setPicked] = useState<Record<number, number>>({});
-  const [discount, setDiscount] = useState(0);
+  const [picked, setPicked] = useState<Record<string, number>>({});
+  const [discount, setDiscount] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { (async () => setBoard((await roomsBoard()) as any[]))(); }, []);
+  useEffect(() => { (async () => {
+    const b = (await roomsBoard()) as any[];
+    setBoard(b);
+    if (prefill?.roomId) {
+      const r = b.find(x => x.id === prefill.roomId);
+      if (r) {
+        setPicked({ [r.id]: r.rate });
+        if (prefill.checkIn) { setCheckIn(prefill.checkIn); setCheckOut(prefill.checkOut ?? addDays(prefill.checkIn, 1)); }
+        setSource("walk_in");
+      }
+    }
+  })(); }, []);
   useEffect(() => {
     (async () => setGuestHits(guestQ.trim().length >= 2 ? (await guestsList(guestQ)) as any[] : []))();
   }, [guestQ]);
@@ -155,18 +262,21 @@ function NewBooking({ onClose, onSaved }: { onClose: () => void; onSaved: (id: n
     });
   };
 
+  const nights = Math.max(1, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000));
+  const pickedTotal = Object.values(picked).reduce((s, k) => s + Math.max(k - toKobo(discount || "0"), 0), 0) * nights;
+
   const submit = async () => {
     setError("");
     if (guestMode === "new" && !guest.fullName.trim()) { setError("Guest name is required."); return; }
     if (guestMode === "existing" && !guestId) { setError("Pick an existing guest."); return; }
-    const roomIds = Object.keys(picked).map(Number);
+    const roomIds = Object.keys(picked);
     if (roomIds.length === 0) { setError("Pick at least one room."); return; }
     setBusy(true);
     try {
       const payload: any = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
-        discountPerNight: discount, notes,
+        discountPerNight: toKobo(discount || "0"), notes,
         createdBy: "Reception",
         checkInNow: source === "walk_in"
       };
@@ -177,76 +287,77 @@ function NewBooking({ onClose, onSaved }: { onClose: () => void; onSaved: (id: n
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="drawer wide" onClick={e => e.stopPropagation()}>
-        <div className="drawer-head">
-          <div className="drawer-title">New booking</div>
-          <button className="ghost" onClick={onClose}>Close</button>
-        </div>
-        {error && <div className="error">{error}</div>}
+    <Drawer open onOpenChange={o => !o && onClose()} title="New booking" subtitle="Rooms hold the moment you save." width="max-w-2xl">
+      {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-        <div className="form-grid">
-          <label>Source
-            <select value={source} onChange={e => setSource(e.target.value)}>
-              <option value="walk_in">Walk-in (check in now)</option>
-              <option value="reservation">Reservation (holds the room)</option>
-            </select>
-          </label>
-          <label>Guest
-            <select value={guestMode} onChange={e => setGuestMode(e.target.value as any)}>
-              <option value="new">New guest</option>
-              <option value="existing">Existing guest</option>
-            </select>
-          </label>
-        </div>
-
-        {guestMode === "existing" ? (
-          <>
-            <label>Search guests (name, phone or email)<input value={guestQ} onChange={e => setGuestQ(e.target.value)} placeholder="Type at least 2 characters" /></label>
-            <div className="guest-hits">
-              {guestHits.map(g => (
-                <button key={g.id} className={guestId === g.id ? "ghost picked" : "ghost"} onClick={() => setGuestId(g.id)}>
-                  {g.fullName} {g.phone ? `· ${g.phone}` : ""}
-                </button>
-              ))}
-              {guestQ.trim().length >= 2 && guestHits.length === 0 && <span className="hint">No match yet.</span>}
-            </div>
-          </>
-        ) : (
-          <div className="form-grid">
-            <label>Full name<input value={guest.fullName} onChange={e => setGuest({ ...guest, fullName: e.target.value })} /></label>
-            <label>Phone<input value={guest.phone} onChange={e => setGuest({ ...guest, phone: e.target.value })} /></label>
-            <label>Email<input value={guest.email} onChange={e => setGuest({ ...guest, email: e.target.value })} /></label>
-            <label>Address<input value={guest.address} onChange={e => setGuest({ ...guest, address: e.target.value })} /></label>
-            <label>ID type<input value={guest.idType} onChange={e => setGuest({ ...guest, idType: e.target.value })} placeholder="NIN, Passport, Driver's licence" /></label>
-            <label>ID number<input value={guest.idNumber} onChange={e => setGuest({ ...guest, idNumber: e.target.value })} /></label>
-          </div>
-        )}
-
-        <div className="form-grid">
-          <label>Check in<input type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)} /></label>
-          <label>Check out<input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></label>
-        </div>
-
-        <h3>Pick rooms</h3>
-        <div className="room-pick">
-          {selectable.map(r => (
-            <button key={r.id} className={picked[r.id] !== undefined ? "ghost picked" : "ghost"} onClick={() => toggleRoom(r)}>
-              {r.number} · {r.type} · {naira(r.rate)}
-            </button>
-          ))}
-          {selectable.length === 0 && <span className="hint">No rooms free. Free one up in Rooms first.</span>}
-        </div>
-
-        <div className="form-grid">
-          <label>Discount per night (optional)<input type="number" value={discount} onChange={e => setDiscount(Number(e.target.value))} /></label>
-          <label>Notes<input value={notes} onChange={e => setNotes(e.target.value)} /></label>
-        </div>
-
-        <div className="drawer-actions">
-          <button className="primary" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save booking"}</button>
-        </div>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Source">
+          <Select value={source} onChange={e => setSource(e.target.value)}>
+            <option value="walk_in">Walk-in (check in now)</option>
+            <option value="reservation">Reservation (holds the room)</option>
+          </Select>
+        </Field>
+        <Field label="Guest">
+          <Select value={guestMode} onChange={e => setGuestMode(e.target.value as any)}>
+            <option value="new">New guest</option>
+            <option value="existing">Existing guest</option>
+          </Select>
+        </Field>
       </div>
-    </div>
+
+      {guestMode === "existing" ? (
+        <div className="mt-4">
+          <Field label="Search guests (name, phone or email)">
+            <Input value={guestQ} onChange={e => setGuestQ(e.target.value)} placeholder="Type at least 2 characters" />
+          </Field>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {guestHits.map(g => (
+              <button key={g.id} onClick={() => setGuestId(g.id)}
+                className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", guestId === g.id ? "border-brand-700 bg-brand-700 text-cream-50" : "border-line bg-white hover:bg-brand-100")}>
+                {g.fullName}{g.phone ? ` · ${g.phone}` : ""}
+              </button>
+            ))}
+            {guestQ.trim().length >= 2 && guestHits.length === 0 && <span className="text-xs text-ink-600">No match yet.</span>}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 grid grid-cols-2 gap-4">
+          <Field label="Full name"><Input value={guest.fullName} onChange={e => setGuest({ ...guest, fullName: e.target.value })} /></Field>
+          <Field label="Phone"><Input value={guest.phone} onChange={e => setGuest({ ...guest, phone: e.target.value })} /></Field>
+          <Field label="Email"><Input value={guest.email} onChange={e => setGuest({ ...guest, email: e.target.value })} /></Field>
+          <Field label="Address"><Input value={guest.address} onChange={e => setGuest({ ...guest, address: e.target.value })} /></Field>
+          <Field label="ID type"><Input value={guest.idType} onChange={e => setGuest({ ...guest, idType: e.target.value })} placeholder="NIN, Passport, Driver's licence" /></Field>
+          <Field label="ID number"><Input value={guest.idNumber} onChange={e => setGuest({ ...guest, idNumber: e.target.value })} /></Field>
+        </div>
+      )}
+
+      <div className="mt-4 grid grid-cols-2 gap-4">
+        <Field label="Check in"><Input type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)} /></Field>
+        <Field label="Check out"><Input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>
+      </div>
+
+      <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-ink-600">Pick rooms</h3>
+      <div className="flex flex-wrap gap-2">
+        {selectable.map(r => (
+          <button key={r.id} onClick={() => toggleRoom(r)}
+            className={cn("rounded-[var(--radius-pill)] border px-3 py-1.5 text-sm", picked[r.id] !== undefined ? "border-brand-700 bg-brand-700 text-cream-50" : "border-line bg-white hover:bg-brand-100")}>
+            {r.number} · {r.type} · {naira(r.rate)}
+          </button>
+        ))}
+        {selectable.length === 0 && <span className="text-xs text-ink-600">No rooms free. Free one up in Rooms first.</span>}
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-4">
+        <Field label="Discount per night (optional)"><Input type="number" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
+        <Field label="Notes"><Input value={notes} onChange={e => setNotes(e.target.value)} /></Field>
+      </div>
+
+      <div className="mt-5 flex items-center justify-between border-t border-line pt-4">
+        <div className="text-sm text-ink-600">
+          {nights} night{nights === 1 ? "" : "s"} · <span className="tnum font-semibold text-ink-900">{naira(pickedTotal)}</span> estimated TRC
+        </div>
+        <Button size="lg" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save booking"}</Button>
+      </div>
+    </Drawer>
   );
 }

@@ -1,56 +1,49 @@
-use crate::db::Db;
-use crate::locks;
+use crate::db::{node_id, now_utc, outbox, profile_smart_cards, uuid_v7, Db};
+use crate::locks::{self, KeyIssueRequest, KeyProvider};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-pub const DESK_SCHEMA: &str = "
+const DESK_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS guests (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  full_name TEXT NOT NULL,
-  phone TEXT NOT NULL DEFAULT '',
-  email TEXT NOT NULL DEFAULT '',
-  address TEXT NOT NULL DEFAULT '',
-  id_type TEXT NOT NULL DEFAULT '',
-  id_number TEXT NOT NULL DEFAULT '',
-  notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT
+  id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', created_at TEXT,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE TABLE IF NOT EXISTS bookings (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  code TEXT NOT NULL UNIQUE,
-  guest_id INTEGER NOT NULL REFERENCES guests(id),
-  source TEXT NOT NULL DEFAULT 'walk_in',
-  status TEXT NOT NULL DEFAULT 'reserved',
-  check_in TEXT NOT NULL,
-  check_out TEXT NOT NULL,
-  nights INTEGER NOT NULL,
-  discount_per_night REAL NOT NULL DEFAULT 0,
-  notes TEXT NOT NULL DEFAULT '',
-  created_by TEXT NOT NULL DEFAULT '',
-  created_at TEXT
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, guest_id TEXT NOT NULL REFERENCES guests(id),
+  source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
+  check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE TABLE IF NOT EXISTS booking_rooms (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  booking_id INTEGER NOT NULL REFERENCES bookings(id),
-  room_id INTEGER NOT NULL REFERENCES rooms(id),
-  rate REAL NOT NULL DEFAULT 0
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), rate_kobo INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
+CREATE TABLE IF NOT EXISTS booking_nights (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), date TEXT NOT NULL,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_desk_booking_nights_live ON booking_nights(room_id, date) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_desk_booking_nights_booking ON booking_nights(booking_id);
 CREATE TABLE IF NOT EXISTS keycards (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  booking_id INTEGER NOT NULL,
-  room_id INTEGER NOT NULL,
-  card_code TEXT NOT NULL,
-  vendor TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active',
-  issued_at TEXT,
-  deactivated_at TEXT
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL DEFAULT '',
+  issued_at TEXT, deactivated_at TEXT,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 ";
 
 type CmdResult<T> = Result<T, String>;
 
-fn now_str() -> String {
-    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(DESK_SCHEMA).map_err(|e| e.to_string())
 }
 
 fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
@@ -65,15 +58,10 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
     Ok(n)
 }
 
-const VAT_DIVISOR: f64 = 1.075;
+const VAT_NUM: i64 = 1000; // net = gross * 1000 / 1075, rounded half up
+const VAT_DEN: i64 = 1075; // 1.075 by division, per the locked VAT decision
 
-fn money(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
-}
-
-pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(DESK_SCHEMA).map_err(|e| e.to_string())
-}
+// ---- Guests -----------------------------------------------------------------
 
 #[tauri::command]
 pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
@@ -82,14 +70,14 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT id, full_name, phone, email, address, id_type, id_number, notes FROM guests
-             WHERE (?1 = '%%' OR full_name LIKE ?1 OR phone LIKE ?1 OR email LIKE ?1)
-             ORDER BY id DESC LIMIT 200",
+             WHERE deleted_at IS NULL AND (?1 = '%%' OR full_name LIKE ?1 OR phone LIKE ?1 OR email LIKE ?1)
+             ORDER BY created_at DESC LIMIT 200",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![like], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "fullName": r.get::<_, String>(1)?,
+                "id": r.get::<_, String>(0)?, "fullName": r.get::<_, String>(1)?,
                 "phone": r.get::<_, String>(2)?, "email": r.get::<_, String>(3)?,
                 "address": r.get::<_, String>(4)?, "idType": r.get::<_, String>(5)?,
                 "idNumber": r.get::<_, String>(6)?, "notes": r.get::<_, String>(7)?
@@ -97,48 +85,45 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
 
 #[tauri::command]
 pub fn guest_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
-    let name = payload["fullName"].as_str().unwrap_or("").trim();
-    if name.is_empty() {
-        return Err("Guest name is required".into());
-    }
-    conn.execute(
-        "INSERT INTO guests (full_name, phone, email, address, id_type, id_number, notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![
-            name,
-            payload["phone"].as_str().unwrap_or(""),
-            payload["email"].as_str().unwrap_or(""),
-            payload["address"].as_str().unwrap_or(""),
-            payload["idType"].as_str().unwrap_or(""),
-            payload["idNumber"].as_str().unwrap_or(""),
-            payload["notes"].as_str().unwrap_or(""),
-            now_str()
-        ],
+    let mut conn = db.0.lock().unwrap();
+    let name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
+    if name.is_empty() { return Err("Guest name is required".into()); }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let id = uuid_v7();
+    tx.execute(
+        "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
+        params![id, name, payload["phone"].as_str().unwrap_or(""), payload["email"].as_str().unwrap_or(""),
+                payload["address"].as_str().unwrap_or(""), payload["idType"].as_str().unwrap_or(""),
+                payload["idNumber"].as_str().unwrap_or(""), payload["notes"].as_str().unwrap_or(""),
+                now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true, "id": conn.last_insert_rowid() }))
+    outbox(&tx, "guests", &id, "create", &payload)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id }))
 }
 
-fn booking_row(conn: &rusqlite::Connection, id: i64) -> Result<Value, String> {
+// ---- Booking helpers --------------------------------------------------------
+
+fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
-        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night, b.notes, b.created_by, b.created_at,
+        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at,
                 g.full_name, g.phone, g.email
-         FROM bookings b JOIN guests g ON g.id = b.guest_id WHERE b.id = ?1",
+         FROM bookings b JOIN guests g ON g.id = b.guest_id WHERE b.id = ?1 AND b.deleted_at IS NULL",
         params![id],
         |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "code": r.get::<_, String>(1)?,
+                "id": r.get::<_, String>(0)?, "code": r.get::<_, String>(1)?,
                 "status": r.get::<_, String>(2)?, "source": r.get::<_, String>(3)?,
                 "checkIn": r.get::<_, String>(4)?, "checkOut": r.get::<_, String>(5)?,
-                "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, f64>(7)?,
+                "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, i64>(7)?,
                 "notes": r.get::<_, String>(8)?, "createdBy": r.get::<_, String>(9)?,
                 "createdAt": r.get::<_, String>(10)?,
                 "guestName": r.get::<_, String>(11)?, "guestPhone": r.get::<_, String>(12)?,
@@ -146,90 +131,138 @@ fn booking_row(conn: &rusqlite::Connection, id: i64) -> Result<Value, String> {
             }))
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|_| "Booking not found".to_string())
 }
 
-fn bill_for(conn: &rusqlite::Connection, id: i64, nights: i64, discount: f64) -> Result<Value, String> {
+fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i64) -> Result<Value, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT r.number, t.name, br.rate FROM booking_rooms br
+            "SELECT r.number, t.name, br.rate_kobo FROM booking_rooms br
              JOIN rooms r ON r.id = br.room_id JOIN room_types t ON t.id = r.type_id
-             WHERE br.booking_id = ?1 ORDER BY br.id",
+             WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-            ))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
         })
         .map_err(|e| e.to_string())?;
     let mut lines = Vec::new();
-    let mut trc = 0.0;
+    let mut trc: i64 = 0;
     for row in rows {
         let (number, tname, rate) = row.map_err(|e| e.to_string())?;
-        let per_night_gross = money((rate - discount).max(0.0));
-        let net = money(per_night_gross / VAT_DIVISOR);
-        let vat = money(per_night_gross - net);
-        let line_total = money(per_night_gross * nights as f64);
+        let gross = (rate - discount_kobo).max(0);
+        let net = (gross * VAT_NUM + VAT_DEN / 2) / VAT_DEN;
+        let vat = gross - net;
+        let line_total = gross * nights;
         trc += line_total;
         lines.push(json!({
             "room": number, "type": tname, "nights": nights,
-            "perNightGross": per_night_gross, "perNightNet": net, "perNightVat": vat,
-            "lineTotal": line_total
+            "perNightGross": gross, "perNightNet": net, "perNightVat": vat, "lineTotal": line_total
         }));
     }
-    Ok(json!({ "trc": money(trc), "lines": lines, "discountPerNight": discount }))
+    Ok(json!({ "trc": trc, "lines": lines, "discountPerNight": discount_kobo }))
 }
 
-fn cards_for(conn: &rusqlite::Connection, booking_id: i64) -> Result<Value, String> {
+fn cards_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT k.id, k.room_id, r.number, k.card_code, k.vendor, k.status, k.issued_at, k.deactivated_at
-             FROM keycards k JOIN rooms r ON r.id = k.room_id WHERE k.booking_id = ?1 ORDER BY k.id",
+            "SELECT k.id, k.room_id, r.number, k.card_code, k.vendor, k.status, k.issued_at, k.expires_at, k.deactivated_at
+             FROM keycards k JOIN rooms r ON r.id = k.room_id WHERE k.booking_id = ?1 AND k.deleted_at IS NULL ORDER BY k.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![booking_id], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "roomId": r.get::<_, i64>(1)?,
+                "id": r.get::<_, String>(0)?, "roomId": r.get::<_, String>(1)?,
                 "room": r.get::<_, String>(2)?, "cardCode": r.get::<_, String>(3)?,
                 "vendor": r.get::<_, String>(4)?, "status": r.get::<_, String>(5)?,
-                "issuedAt": r.get::<_, String>(6)?, "deactivatedAt": r.get::<_, String>(7)?
+                "issuedAt": r.get::<_, String>(6)?, "expiresAt": r.get::<_, String>(7)?,
+                "deactivatedAt": r.get::<_, String>(8)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
 
-fn rooms_of(conn: &rusqlite::Connection, booking_id: i64) -> Result<Value, String> {
+fn rooms_of(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT br.room_id, r.number, t.name, br.rate FROM booking_rooms br
+            "SELECT br.room_id, r.number, t.name, br.rate_kobo FROM booking_rooms br
              JOIN rooms r ON r.id = br.room_id JOIN room_types t ON t.id = r.type_id
-             WHERE br.booking_id = ?1 ORDER BY br.id",
+             WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![booking_id], |r| {
             Ok(json!({
-                "roomId": r.get::<_, i64>(0)?, "room": r.get::<_, String>(1)?,
-                "type": r.get::<_, String>(2)?, "rate": r.get::<_, f64>(3)?
+                "roomId": r.get::<_, String>(0)?, "room": r.get::<_, String>(1)?,
+                "type": r.get::<_, String>(2)?, "rate": r.get::<_, i64>(3)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
+
+/// Issue smart keys for every room on a booking. Called inside the check-in
+/// transaction: a failure aborts the whole check-in, which is what "smart key
+/// required for check-in" means. Manual-key hotels never reach this path.
+fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), String> {
+    let (vendor, checkout_time): (String, String) = tx
+        .query_row("SELECT lock_vendor, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    if locks::is_manual(&vendor) {
+        return Err("Smart cards are enabled but this hotel is configured for manual keys; fix the lock vendor in Administration".into());
+    }
+    let provider = locks::provider_for(&vendor);
+    let (check_out, guest_name): (String, String) = tx
+        .query_row(
+            "SELECT b.check_out, g.full_name FROM bookings b JOIN guests g ON g.id = b.guest_id WHERE b.id = ?1",
+            params![booking_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    // The expiry is encoded into the card at issue: an offline lock cannot be
+    // told later to stop working, so the deadline rides on the card itself.
+    let expires_at = format!("{} {}", check_out, checkout_time);
+    let mut seq = 0;
+    let mut stmt = tx
+        .prepare("SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id")
+        .map_err(|e| e.to_string())?;
+    let room_rows: Vec<(String, String)> = stmt
+        .query_map(params![booking_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?
+        .filter_map(|x| x.ok())
+        .collect();
+    for (room_id, room_number) in room_rows {
+        seq += 1;
+        let req = KeyIssueRequest {
+            booking_id: booking_id.to_string(),
+            room_id: room_id.clone(),
+            seq,
+            expires_at: expires_at.clone(),
+            guest_name: guest_name.clone(),
+            room_number: room_number.clone(),
+        };
+        let cred = provider.issue(&req)?;
+        let kid = uuid_v7();
+        tx.execute(
+            "INSERT INTO keycards (id, booking_id, room_id, card_code, vendor, status, expires_at, issued_at, origin_node)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8)",
+            params![kid, booking_id, room_id, cred.code, cred.vendor, cred.expires_at, now_utc(), node_id(tx)],
+        )
+        .map_err(|e| e.to_string())?;
+        outbox(tx, "keycards", &kid, "create", &cred.payload)?;
+    }
+    Ok(())
+}
+
+// ---- Bookings ---------------------------------------------------------------
 
 #[tauri::command]
 pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
@@ -238,55 +271,51 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let check_out = payload["checkOut"].as_str().unwrap_or("").to_string();
     let nights = nights_between(&check_in, &check_out)?;
     let source = payload["source"].as_str().unwrap_or("walk_in");
-    let discount = payload["discountPerNight"].as_f64().unwrap_or(0.0);
+    let discount_kobo = payload["discountPerNight"].as_i64().unwrap_or(0);
     let check_in_now = payload["checkInNow"].as_bool().unwrap_or(false);
 
-    let rooms = payload["rooms"]
-        .as_array()
-        .ok_or("Pick at least one room")?;
-    if rooms.is_empty() {
-        return Err("Pick at least one room".into());
-    }
+    let rooms = payload["rooms"].as_array().ok_or("Pick at least one room")?;
+    if rooms.is_empty() { return Err("Pick at least one room".into()); }
 
-    // Guest: existing id or a new record
-    let guest_id = if let Some(gid) = payload["guestId"].as_i64() {
-        gid
+    let node = node_id(&conn);
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let guest_id: String = if let Some(gid) = payload["guestId"].as_str() {
+        gid.to_string()
     } else {
         let g = &payload["guest"];
-        let name = g["fullName"].as_str().unwrap_or("").trim();
-        if name.is_empty() {
-            return Err("Guest name is required".into());
-        }
-        conn.execute(
-            "INSERT INTO guests (full_name, phone, email, address, id_type, id_number, notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![name, g["phone"].as_str().unwrap_or(""), g["email"].as_str().unwrap_or(""),
+        let name = g["fullName"].as_str().unwrap_or("").trim().to_string();
+        if name.is_empty() { return Err("Guest name is required".into()); }
+        let gid = uuid_v7();
+        tx.execute(
+            "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, created_at, updated_at, origin_node)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
+            params![gid, name, g["phone"].as_str().unwrap_or(""), g["email"].as_str().unwrap_or(""),
                     g["address"].as_str().unwrap_or(""), g["idType"].as_str().unwrap_or(""),
-                    g["idNumber"].as_str().unwrap_or(""), g["notes"].as_str().unwrap_or(""), now_str()],
+                    g["idNumber"].as_str().unwrap_or(""), g["notes"].as_str().unwrap_or(""),
+                    now_utc(), node],
         )
         .map_err(|e| e.to_string())?;
-        conn.last_insert_rowid()
+        gid
     };
-
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let bid = uuid_v7();
+    let now = now_utc();
     tx.execute(
-        "INSERT INTO bookings (code, guest_id, source, status, check_in, check_out, nights, discount_per_night, notes, created_by, created_at)
-         VALUES ('', ?1, ?2, 'reserved', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![guest_id, source, check_in, check_out, nights, discount,
-                payload["notes"].as_str().unwrap_or(""), payload["createdBy"].as_str().unwrap_or(""), now_str()],
+        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, discount_per_night_kobo, notes, created_by, created_at, updated_at, origin_node)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+        params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
+                check_in, check_out, nights, discount_kobo,
+                payload["notes"].as_str().unwrap_or(""), payload["createdBy"].as_str().unwrap_or(""),
+                now, node],
     )
     .map_err(|e| e.to_string())?;
-    let bid = tx.last_insert_rowid();
-    let code = format!("MS-{:05}", bid);
-    tx.execute("UPDATE bookings SET code = ?1 WHERE id = ?2", params![code, bid])
-        .map_err(|e| e.to_string())?;
 
     for r in rooms {
-        let room_id = r["roomId"].as_i64().ok_or("A selected room is missing")?;
-        let rate: f64 = match r["rate"].as_f64() {
+        let room_id = r["roomId"].as_str().ok_or("A selected room is missing")?.to_string();
+        let rate_kobo: i64 = match r["rate"].as_i64() {
             Some(v) => v,
             None => tx
                 .query_row(
-                    "SELECT t.rate FROM rooms ro JOIN room_types t ON t.id = ro.type_id WHERE ro.id = ?1",
+                    "SELECT t.rate_kobo FROM rooms ro JOIN room_types t ON t.id = ro.type_id WHERE ro.id = ?1",
                     params![room_id],
                     |x| x.get(0),
                 )
@@ -294,70 +323,65 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
                 .map_err(|e| e.to_string())?
                 .ok_or("A selected room no longer exists")?,
         };
-        let clash: i64 = tx
+        let room_number: String = tx
+            .query_row("SELECT number FROM rooms WHERE id = ?1", params![room_id], |x| x.get(0))
+            .map_err(|_| "A selected room no longer exists".to_string())?;
+        // Availability is enforced by booking_nights: one live row per room per
+        // night. Any existing live row for the same room and date is a clash.
+        let clash: Option<String> = tx
             .query_row(
-                "SELECT COUNT(*) FROM booking_rooms br JOIN bookings b2 ON b2.id = br.booking_id
-                 WHERE br.room_id = ?1 AND b2.status IN ('reserved','checked_in')
-                   AND b2.check_in < ?3 AND b2.check_out > ?2",
+                "SELECT b.code FROM booking_nights n JOIN bookings b ON b.id = n.booking_id
+                 WHERE n.room_id = ?1 AND n.deleted_at IS NULL AND b.status IN ('reserved','checked_in')
+                   AND n.date >= ?2 AND n.date < ?3 LIMIT 1",
                 params![room_id, check_in, check_out],
                 |x| x.get(0),
             )
+            .optional()
             .map_err(|e| e.to_string())?;
-        if clash > 0 {
-            return Err(format!("Room is already booked for those dates"));
+        if let Some(other) = clash {
+            return Err(format!("Room {} is already booked for those dates ({})", room_number, other));
         }
+        let brid = uuid_v7();
         tx.execute(
-            "INSERT INTO booking_rooms (booking_id, room_id, rate) VALUES (?1, ?2, ?3)",
-            params![bid, room_id, rate],
+            "INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![brid, bid, room_id, rate_kobo, now, node],
         )
         .map_err(|e| e.to_string())?;
+        for i in 0..nights {
+            let date = (chrono::NaiveDate::parse_from_str(&check_in, "%Y-%m-%d").unwrap()
+                + chrono::Duration::days(i))
+                .format("%Y-%m-%d")
+                .to_string();
+            let nid = uuid_v7();
+            if tx.execute(
+                "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![nid, bid, room_id, date, now, node],
+            )
+            .is_err()
+            {
+                return Err(format!("Room {} is already booked for {}", room_number, date));
+            }
+        }
         tx.execute(
-            "UPDATE rooms SET state = 'reserved' WHERE id = ?1",
-            params![room_id],
+            "UPDATE rooms SET state = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+            params![room_id, if check_in_now { "occupied" } else { "reserved" }, now],
         )
         .map_err(|e| e.to_string())?;
     }
 
     if check_in_now {
-        tx.execute("UPDATE bookings SET status = 'checked_in' WHERE id = ?1", params![bid])
-            .map_err(|e| e.to_string())?;
-        tx.execute(
-            "UPDATE rooms SET state = 'occupied' WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = ?1)",
-            params![bid],
-        )
-        .map_err(|e| e.to_string())?;
-        issue_cards(&tx, bid)?;
+        // Smart-key hotels: the keys ARE the check-in. A failed issue rolls
+        // the whole booking back, so no guest is marked in-house without a
+        // working key. Manual-key hotels skip this entirely.
+        if profile_smart_cards(&tx) {
+            issue_cards(&tx, &bid)?;
+        }
     }
-
+    let code = format!("MS-{:05}", tx.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get::<_, i64>(0)).unwrap_or(1) + 10000);
+    tx.execute("UPDATE bookings SET code = ?1 WHERE id = ?2", params![code, bid]).map_err(|e| e.to_string())?;
+    outbox(&tx, "bookings", &bid, "create", &payload)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": bid, "code": code }))
-}
-
-fn issue_cards(tx: &rusqlite::Transaction, booking_id: i64) -> Result<(), String> {
-    let vendor: String = tx
-        .query_row("SELECT lock_vendor FROM hotel_profile WHERE id = 1", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if locks::is_manual(&vendor) {
-        return Ok(());
-    }
-    let mut seq = 0;
-    let mut stmt = tx
-        .prepare("SELECT room_id FROM booking_rooms WHERE booking_id = ?1 ORDER BY id")
-        .map_err(|e| e.to_string())?;
-    let room_ids: Vec<i64> = stmt
-        .query_map(params![booking_id], |r| r.get(0))
-        .map_err(|e| e.to_string())?
-        .filter_map(|x| x.ok())
-        .collect();
-    for room_id in room_ids {
-        seq += 1;
-        tx.execute(
-            "INSERT INTO keycards (booking_id, room_id, card_code, vendor, status, issued_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5)",
-            params![booking_id, room_id, locks::issue_code(&vendor, booking_id, room_id, seq), vendor, now_str()],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -365,38 +389,36 @@ pub fn bookings_list(db: tauri::State<Db>, status: String, from_date: String) ->
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night,
-                    g.full_name, (SELECT COUNT(*) FROM booking_rooms br WHERE br.booking_id = b.id) AS room_count
+            "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
+                    g.full_name, (SELECT COUNT(*) FROM booking_rooms br WHERE br.booking_id = b.id AND br.deleted_at IS NULL) AS room_count
              FROM bookings b JOIN guests g ON g.id = b.guest_id
-             WHERE (?1 = '' OR b.status = ?1) AND (?2 = '' OR b.check_out >= ?2)
-             ORDER BY b.check_in, b.id DESC LIMIT 300",
+             WHERE b.deleted_at IS NULL AND (?1 = '' OR b.status = ?1) AND (?2 = '' OR b.check_out >= ?2)
+             ORDER BY b.check_in, b.created_at DESC LIMIT 300",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![status, from_date], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "code": r.get::<_, String>(1)?,
+                "id": r.get::<_, String>(0)?, "code": r.get::<_, String>(1)?,
                 "status": r.get::<_, String>(2)?, "source": r.get::<_, String>(3)?,
                 "checkIn": r.get::<_, String>(4)?, "checkOut": r.get::<_, String>(5)?,
-                "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, f64>(7)?,
+                "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, i64>(7)?,
                 "guestName": r.get::<_, String>(8)?, "roomCount": r.get::<_, i64>(9)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
 
 #[tauri::command]
-pub fn booking_get(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
+pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let mut b = booking_row(&conn, id)?;
-    let rooms = rooms_of(&conn, id)?;
-    let bill = bill_for(&conn, id, b["nights"].as_i64().unwrap_or(1), b["discountPerNight"].as_f64().unwrap_or(0.0))?;
-    let cards = cards_for(&conn, id)?;
+    let mut b = booking_row(&conn, &id)?;
+    let rooms = rooms_of(&conn, &id)?;
+    let bill = bill_for(&conn, &id, b["nights"].as_i64().unwrap_or(1), b["discountPerNight"].as_i64().unwrap_or(0))?;
+    let cards = cards_for(&conn, &id)?;
     b["rooms"] = rooms;
     b["bill"] = bill;
     b["keycards"] = cards;
@@ -404,83 +426,97 @@ pub fn booking_get(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn booking_cancel(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
-    let status: String = conn
-        .query_row("SELECT status FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
-        .map_err(|_| "Booking not found".to_string())?;
-    if status == "checked_in" {
-        return Err("This guest is already checked in; use Check out instead".into());
-    }
-    if status == "checked_out" {
-        return Err("A completed stay cannot be cancelled".into());
-    }
-    conn.execute("UPDATE bookings SET status = 'cancelled' WHERE id = ?1", params![id])
-        .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE rooms SET state = 'available' WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = ?1)",
-        params![id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true }))
-}
-
-#[tauri::command]
-pub fn booking_check_in(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
+pub fn booking_cancel(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     let status: String = conn
-        .query_row("SELECT status FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
-    if status != "reserved" {
-        return Err("Only a reserved booking can be checked in".into());
-    }
+    if status == "checked_in" { return Err("This guest is already checked in; use Check out instead".into()); }
+    if status == "checked_out" { return Err("A completed stay cannot be cancelled".into()); }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute("UPDATE bookings SET status = 'checked_in' WHERE id = ?1", params![id])
+    let now = now_utc();
+    tx.execute("UPDATE bookings SET status='cancelled', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
+        .map_err(|e| e.to_string())?;
+    tx.execute("UPDATE booking_rooms SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
+        .map_err(|e| e.to_string())?;
+    // Nights tombstone out of the live index, freeing the rooms' calendar.
+    tx.execute("UPDATE booking_nights SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
         .map_err(|e| e.to_string())?;
     tx.execute(
-        "UPDATE rooms SET state = 'occupied' WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = ?1)",
-        params![id],
+        "UPDATE rooms SET state='available', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1) AND state='reserved'",
+        params![id, now],
     )
     .map_err(|e| e.to_string())?;
-    issue_cards(&tx, id)?;
+    outbox(&tx, "bookings", &id, "cancel", &json!({ "status": "cancelled" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
-pub fn booking_check_out(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
+pub fn booking_check_in(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
     let status: String = conn
-        .query_row("SELECT status FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
-    if status != "checked_in" {
-        return Err("Only a checked-in guest can be checked out".into());
-    }
-    let now = now_str();
-    conn.execute("UPDATE bookings SET status = 'checked_out' WHERE id = ?1", params![id])
+    if status != "reserved" { return Err("Only a reserved booking can be checked in".into()); }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    tx.execute("UPDATE bookings SET status='checked_in', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
         .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE rooms SET state = 'dirty' WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id = ?1)",
-        params![id],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE keycards SET status = 'inactive', deactivated_at = ?2 WHERE booking_id = ?1 AND status = 'active'",
+    tx.execute(
+        "UPDATE rooms SET state='occupied', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL)",
         params![id, now],
     )
     .map_err(|e| e.to_string())?;
+    if profile_smart_cards(&tx) {
+        issue_cards(&tx, &id)?;
+    }
+    outbox(&tx, "bookings", &id, "check_in", &json!({ "status": "checked_in" }))?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
-pub fn room_set_state(db: tauri::State<Db>, room_id: i64, state: String) -> CmdResult<Value> {
-    let allowed = ["available", "dirty", "out_of_order", "out_of_service"];
-    if !allowed.contains(&state.as_str()) {
-        return Err("Unsupported room state".into());
-    }
-    let conn = db.0.lock().unwrap();
-    conn.execute("UPDATE rooms SET state = ?2 WHERE id = ?1", params![room_id, state])
+pub fn booking_check_out(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let status: String = conn
+        .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .map_err(|_| "Booking not found".to_string())?;
+    if status != "checked_in" { return Err("Only a checked-in guest can be checked out".into()); }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    tx.execute("UPDATE bookings SET status='checked_out', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
         .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE rooms SET state='dirty', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL)",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE keycards SET status='inactive', deactivated_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND status='active' AND deleted_at IS NULL",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(&tx, "bookings", &id, "check_out", &json!({ "status": "checked_out" }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+// ---- Rooms & rack -----------------------------------------------------------
+
+#[tauri::command]
+pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String) -> CmdResult<Value> {
+    let allowed = ["available", "dirty", "out_of_order", "out_of_service"];
+    if !allowed.contains(&state.as_str()) { return Err("Unsupported room state".into()); }
+    let mut conn = db.0.lock().unwrap();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE rooms SET state=?2, updated_at=?3, rev=rev+1 WHERE id=?1 AND deleted_at IS NULL",
+        params![room_id, state, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(&tx, "rooms", &room_id, "update", &json!({ "state": state }))?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
@@ -489,32 +525,33 @@ pub fn rooms_board(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT r.id, r.number, r.state, t.name, t.rate,
+            "SELECT r.id, r.number, r.state, t.name, t.rate_kobo,
                     (SELECT g.full_name FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id
                      JOIN guests g ON g.id = b.guest_id
-                     WHERE br.room_id = r.id AND b.status IN ('reserved','checked_in')
+                     WHERE br.room_id = r.id AND br.deleted_at IS NULL AND b.deleted_at IS NULL
+                       AND b.status IN ('reserved','checked_in')
                      ORDER BY b.check_in LIMIT 1) AS next_guest
-             FROM rooms r JOIN room_types t ON t.id = r.type_id ORDER BY r.id",
+             FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "number": r.get::<_, String>(1)?,
+                "id": r.get::<_, String>(0)?, "number": r.get::<_, String>(1)?,
                 "state": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?,
-                "rate": r.get::<_, f64>(4)?, "nextGuest": r.get::<_, Option<String>>(5)?
+                "rate": r.get::<_, i64>(4)?, "nextGuest": r.get::<_, Option<String>>(5)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
 
+/// The room rack: rooms as rows, nights as columns, spans carrying the guest
+/// name so the front desk reads the whole hotel at a glance.
 #[tauri::command]
-pub fn chart_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdResult<Value> {
+pub fn rack_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let start = chrono::NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
         .map_err(|_| "start date must be YYYY-MM-DD".to_string())?;
@@ -523,14 +560,16 @@ pub fn chart_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdRes
     for i in 0..days {
         dates.push((start + chrono::Duration::days(i)).format("%Y-%m-%d").to_string());
     }
+    let last = dates[dates.len() - 1].clone();
+
     let mut stmt = conn
         .prepare(
-            "SELECT r.id, r.number, t.name FROM rooms r JOIN room_types t ON t.id = r.type_id ORDER BY r.id",
+            "SELECT r.id, r.number, r.state, t.name FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
         )
         .map_err(|e| e.to_string())?;
-    let room_rows: Vec<(i64, String, String)> = stmt
+    let room_rows: Vec<(String, String, String, String)> = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
         })
         .map_err(|e| e.to_string())?
         .filter_map(|x| x.ok())
@@ -538,70 +577,80 @@ pub fn chart_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdRes
 
     let mut stmt = conn
         .prepare(
-            "SELECT br.room_id, b.check_in, b.check_out FROM booking_rooms br
-             JOIN bookings b ON b.id = br.booking_id
-             WHERE b.status IN ('reserved','checked_in','checked_out')
+            "SELECT br.room_id, b.check_in, b.check_out, b.status, b.code, g.full_name
+             FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id JOIN guests g ON g.id = b.guest_id
+             WHERE br.deleted_at IS NULL AND b.deleted_at IS NULL
+               AND b.status IN ('reserved','checked_in','checked_out')
                AND b.check_in < ?1 AND b.check_out > ?2",
         )
         .map_err(|e| e.to_string())?;
-    let last = dates[dates.len() - 1].clone();
-    let spans: Vec<(i64, String, String)> = stmt
+    let spans: Vec<(String, String, String, String, String, String)> = stmt
         .query_map(params![last, start_date], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?
+            ))
         })
         .map_err(|e| e.to_string())?
         .filter_map(|x| x.ok())
         .collect();
 
     let mut out = Vec::new();
-    for (room_id, number, tname) in room_rows {
-        let mut cells = Vec::new();
-        for d in &dates {
-            let occupied = spans
-                .iter()
-                .any(|(rid, ci, co)| *rid == room_id && ci.as_str() <= d.as_str() && co.as_str() > d.as_str());
-            cells.push(occupied);
+    for (room_id, number, state, tname) in room_rows {
+        let mut row_spans = Vec::new();
+        for (rid, ci, co, status, code, guest) in &spans {
+            if rid != &room_id { continue; }
+            row_spans.push(json!({
+                "bookingId": code, "code": code, "guestName": guest,
+                "status": status, "checkIn": ci, "checkOut": co
+            }));
         }
-        out.push(json!({ "room": number, "type": tname, "cells": cells }));
+        out.push(json!({
+            "roomId": room_id, "room": number, "state": state, "type": tname, "spans": row_spans
+        }));
     }
-    Ok(json!({ "dates": dates, "rows": out }))
+    Ok(json!({ "dates": dates, "today": chrono::Local::now().date_naive().to_string(), "rows": out }))
 }
+
+// ---- Keycards ---------------------------------------------------------------
 
 #[tauri::command]
 pub fn keycards_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT k.id, k.booking_id, b.code, r.number, k.card_code, k.vendor, k.status, k.issued_at, k.deactivated_at
+            "SELECT k.id, k.booking_id, b.code, r.number, k.card_code, k.vendor, k.status, k.issued_at, k.expires_at, k.deactivated_at
              FROM keycards k JOIN bookings b ON b.id = k.booking_id JOIN rooms r ON r.id = k.room_id
-             ORDER BY k.id DESC LIMIT 200",
+             WHERE k.deleted_at IS NULL ORDER BY k.issued_at DESC LIMIT 200",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
             Ok(json!({
-                "id": r.get::<_, i64>(0)?, "bookingId": r.get::<_, i64>(1)?,
+                "id": r.get::<_, String>(0)?, "bookingId": r.get::<_, String>(1)?,
                 "bookingCode": r.get::<_, String>(2)?, "room": r.get::<_, String>(3)?,
                 "cardCode": r.get::<_, String>(4)?, "vendor": r.get::<_, String>(5)?,
                 "status": r.get::<_, String>(6)?, "issuedAt": r.get::<_, String>(7)?,
-                "deactivatedAt": r.get::<_, String>(8)?
+                "expiresAt": r.get::<_, String>(8)?, "deactivatedAt": r.get::<_, String>(9)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| e.to_string())?);
-    }
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
 
 #[tauri::command]
-pub fn keycard_deactivate(db: tauri::State<Db>, id: i64) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
-    conn.execute(
-        "UPDATE keycards SET status = 'inactive', deactivated_at = ?2 WHERE id = ?1",
-        params![id, now_str()],
+pub fn keycard_deactivate(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    tx.execute(
+        "UPDATE keycards SET status='inactive', deactivated_at=?2, updated_at=?2, rev=rev+1 WHERE id=?1",
+        params![id, now],
     )
     .map_err(|e| e.to_string())?;
+    outbox(&tx, "keycards", &id, "revoke", &json!({ "status": "inactive" }))?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

@@ -1,58 +1,125 @@
-import { useEffect, useState } from "react";
-import { getState, profileGet } from "./api";
-import SetupWizard from "./screens/SetupWizard";
+import { useEffect, useMemo, useState } from "react";
+import { getState, profileGet, VERSION_LABEL } from "./api";
 import Login from "./screens/Login";
-import Dashboard from "./screens/Dashboard";
+import SetupWizard from "./screens/SetupWizard";
+import RackView from "./screens/RackView";
+import Bookings, { NewBooking, type NewBookingPrefill } from "./screens/Bookings";
+import Rooms from "./screens/Rooms";
+import Reservations from "./screens/Reservations";
+import Guests from "./screens/Guests";
+import Keycards from "./screens/Keycards";
+import { Sidebar, type NavKey } from "./components/Sidebar";
+import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
+import { Button } from "./components/ui/button";
+
+const TITLES: Record<NavKey, [string, string]> = {
+  rack: ["Room rack", "Who is in, who arrives, who leaves"],
+  bookings: ["Bookings", "Every stay, from walk-in to departure"],
+  rooms: ["Rooms", "Housekeeping and maintenance states"],
+  reservations: ["Reservations", "Upcoming arrivals holding rooms"],
+  guests: ["Guests", "This hotel's guest book"],
+  keycards: ["Keycards", "Smart keys issued, active and expired"]
+};
 
 export default function App() {
-  const [screen, setScreen] = useState<"loading" | "setup" | "login" | "dashboard">("loading");
+  const [phase, setPhase] = useState<"loading" | "setup" | "login" | "app">("loading");
   const [hotelName, setHotelName] = useState("");
-
-  const loadProfile = async () => {
-    try {
-      const p: any = await profileGet();
-      applyTheme(p);
-      setHotelName(p.hotelName || "");
-    } catch {
-      /* first run */
-    }
-  };
+  const [user, setUser] = useState("");
+  const [role, setRole] = useState("");
+  const [profile, setProfile] = useState<any>(null);
+  const [nav, setNav] = useState<NavKey>("rack");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickBook, setQuickBook] = useState(false);
+  const [bookingPrefill, setBookingPrefill] = useState<NewBookingPrefill | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     (async () => {
-      try {
-        const s: any = await getState();
-        if (s.setup_complete) {
-          await loadProfile();
-          setScreen("login");
-        } else {
-          setScreen("setup");
-        }
-      } catch {
-        setScreen("setup");
-      }
+      const s: any = await getState();
+      if (!s.setup_complete) { setPhase("setup"); return; }
+      setPhase("login");
     })();
   }, []);
 
-  if (screen === "loading") return <div className="boot">MacSuite is starting…</div>;
-  if (screen === "setup")
-    return (
-      <SetupWizard
-        onDone={async () => {
-          await loadProfile();
-          setScreen("login");
-        }}
-      />
-    );
-  if (screen === "login")
-    return <Login hotelName={hotelName} onSuccess={() => setScreen("dashboard")} />;
-  return <Dashboard hotelName={hotelName} onLogout={() => setScreen("login")} />;
-}
+  // Once the hotel profile exists, its colours re-theme the whole shell.
+  useEffect(() => {
+    if (phase !== "app") return;
+    (async () => {
+      const p: any = await profileGet();
+      setProfile(p);
+      setHotelName(p.hotelName);
+      const r = document.documentElement.style;
+      if (p.themePrimary) r.setProperty("--color-brand-700", p.themePrimary);
+      if (p.themeAccent) r.setProperty("--color-warn", p.themeAccent);
+      if (p.themeCream) r.setProperty("--color-cream-50", p.themeCream);
+    })();
+  }, [phase]);
 
-function applyTheme(p: any) {
-  if (!p) return;
-  const r = document.documentElement;
-  r.style.setProperty("--primary", p.themePrimary || "#1F3B2C");
-  r.style.setProperty("--accent", p.themeAccent || "#D10A5F");
-  r.style.setProperty("--cream", p.themeCream || "#F7F4EB");
+  const features: Record<string, boolean> = profile?.features ?? {};
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const go = (k: NavKey) => () => setNav(k);
+    const items: PaletteItem[] = [
+      { id: "n-rack", label: "Room rack", hint: "Front desk", run: go("rack") },
+      { id: "n-bookings", label: "Bookings", hint: "Front desk", run: go("bookings") },
+      { id: "n-rooms", label: "Rooms", hint: "Front desk", run: go("rooms") },
+      { id: "n-reservations", label: "Reservations", hint: "Front desk", run: go("reservations") },
+      { id: "n-guests", label: "Guests", hint: "Front desk", run: go("guests") },
+      { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
+      { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
+    ];
+    if (features.smartDoors) items.push({ id: "n-keycards", label: "Keycards", hint: "Front desk", run: go("keycards") });
+    return items;
+  }, [features.smartDoors]);
+
+  if (phase === "loading") {
+    return <div className="grid h-screen place-items-center bg-brand-900 text-cream-100"><div className="text-sm text-cream-100/70">Starting MacSuite…</div></div>;
+  }
+  if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
+  if (phase === "login") return <Login onSignedIn={(h, r) => { setHotelName(h); setRole(r); setUser("bernard"); setPhase("app"); }} />;
+
+  const [title, subtitle] = TITLES[nav];
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-brand-800">
+      <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
+        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features} />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-4 border-b border-line bg-cream-50 px-6 py-3">
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-semibold text-ink-900">{title}</h1>
+            <p className="truncate text-xs text-ink-600">{subtitle}</p>
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>
+            <span className="hidden text-[11px] uppercase tracking-wider text-ink-600 md:inline">{role} · {VERSION_LABEL}</span>
+          </div>
+        </header>
+
+        <main className="min-w-0 flex-1 overflow-y-auto p-6">
+          {nav === "rack" && <RackView hotelName={hotelName} refreshKey={refreshKey} onQuickBook={p => {
+            if ("openBookingId" in p) { setNav("bookings"); setBookingPrefill(p); }
+            else { setNav("bookings"); setBookingPrefill(p); }
+          }} />}
+          {nav === "bookings" && <Bookings prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
+          {nav === "rooms" && <Rooms />}
+          {nav === "reservations" && <Reservations />}
+          {nav === "guests" && <Guests />}
+          {nav === "keycards" && features.smartDoors && <Keycards />}
+        </main>
+
+        <footer className="border-t border-line bg-cream-50 px-6 py-2 text-center text-[11px] text-ink-600">
+          Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL}
+        </footer>
+      </div>
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />
+
+      {quickBook && (
+        <NewBooking prefill={bookingPrefill} onClose={() => { setQuickBook(false); setBookingPrefill(null); }}
+          onSaved={async () => { setQuickBook(false); setBookingPrefill(null); setRefreshKey(k => k + 1); }} />
+      )}
+    </div>
+  );
 }

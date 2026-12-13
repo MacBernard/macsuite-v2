@@ -37,7 +37,7 @@ pub fn run() {
             desk::booking_check_out,
             desk::room_set_state,
             desk::rooms_board,
-            desk::chart_grid,
+            desk::rack_grid,
             desk::keycards_list,
             desk::keycard_deactivate
         ])

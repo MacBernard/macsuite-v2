@@ -1,0 +1,97 @@
+import { BedDouble, CalendarCheck2, Clock3, CreditCard, KeyRound, LayoutGrid, LogOut, Search, Settings, Shirt, Soup, Store, Users, UtensilsCrossed, Wallet } from "lucide-react";
+import { cn } from "../lib/utils";
+import { VERSION_LABEL } from "../api";
+
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "guests" | "keycards";
+
+const LIVE: { key: NavKey; label: string; icon: any }[] = [
+  { key: "rack", label: "Room rack", icon: LayoutGrid },
+  { key: "bookings", label: "Bookings", icon: CalendarCheck2 },
+  { key: "rooms", label: "Rooms", icon: BedDouble },
+  { key: "reservations", label: "Reservations", icon: Clock3 },
+  { key: "guests", label: "Guests", icon: Users }
+];
+
+const LOCKED = [
+  { label: "Accounting", icon: Wallet, when: "accounting" },
+  { label: "Laundry", icon: Shirt, when: "laundry" },
+  { label: "Restaurant", icon: UtensilsCrossed, when: "restaurant" },
+  { label: "Bar", icon: Soup, when: "bar" },
+  { label: "Administration", icon: Settings, when: "always" }
+];
+
+export function Sidebar({
+  hotelName, user, nav, onNav, onSearch, onExit, features
+}: {
+  hotelName: string; user: string;
+  nav: NavKey; onNav: (k: NavKey) => void;
+  onSearch: () => void; onExit: () => void;
+  features: Record<string, boolean>;
+}) {
+  const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors);
+  return (
+    <aside className="flex h-screen w-60 shrink-0 flex-col bg-brand-900 text-cream-100">
+      <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
+        <img src="/macsuite-logo-s.png" alt="MacSuite logo" className="h-9 w-9 rounded-[var(--radius-control)]" />
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-semibold leading-tight">MacSuite</div>
+          <div className="truncate text-[11px] text-cream-100/60">{hotelName}</div>
+        </div>
+      </div>
+
+      <button
+        onClick={onSearch}
+        className="mx-4 mb-4 flex items-center gap-2 rounded-[var(--radius-control)] border border-white/15 bg-white/5 px-3 py-2 text-xs text-cream-100/70 hover:bg-white/10"
+      >
+        <Search size={13} /> Search <kbd className="ml-auto rounded bg-white/10 px-1.5 py-0.5 text-[10px]">Ctrl K</kbd>
+      </button>
+
+      <nav className="flex-1 overflow-y-auto px-3">
+        <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-widest text-cream-100/40">Front desk</div>
+        {live.map(x => (
+          <button
+            key={x.key}
+            onClick={() => onNav(x.key)}
+            className={cn(
+              "mb-0.5 flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm",
+              nav === x.key ? "bg-cream-50 font-semibold text-brand-900" : "text-cream-100/85 hover:bg-white/10"
+            )}
+          >
+            <x.icon size={16} className={nav === x.key ? "text-brand-700" : "text-cream-100/70"} />
+            {x.label}
+          </button>
+        ))}
+
+        <div className="px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-widest text-cream-100/40">Modules</div>
+        {LOCKED.map(x => (
+          <div key={x.label} title={x.when !== "always" ? `Unlocks when ${x.label.toLowerCase()} is enabled in setup` : "Arrives in a later phase"}
+            className="mb-0.5 flex w-full cursor-not-allowed items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm text-cream-100/35">
+            <x.icon size={16} className="text-cream-100/25" />
+            {x.label}
+          </div>
+        ))}
+        {features.smartDoors && (
+          <div className="mb-0.5 flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm text-cream-100/85">
+            <KeyRound size={16} className="text-cream-100/70" />
+            Keycards live in bookings
+          </div>
+        )}
+      </nav>
+
+      <div className="border-t border-white/10 px-4 py-3">
+        <div className="flex items-center justify-between">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-medium">{user}</div>
+            <div className="text-[10px] text-cream-100/50">{VERSION_LABEL}</div>
+          </div>
+          <button onClick={onExit} title="Exit" className="rounded-[var(--radius-control)] border border-white/15 p-1.5 text-cream-100/70 hover:bg-white/10">
+            <LogOut size={14} />
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function StoreIcon() { return <Store size={16} />; }
+export function CreditCardIcon() { return <CreditCard size={16} />; }

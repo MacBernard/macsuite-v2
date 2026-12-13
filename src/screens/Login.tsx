@@ -1,48 +1,66 @@
 import { useState } from "react";
 import { login, VERSION_LABEL } from "../api";
+import { Button } from "../components/ui/button";
+import { Field, Input } from "../components/ui/input";
 
-export default function Login({ hotelName, onSuccess }: { hotelName: string; onSuccess: () => void }) {
+export default function Login({ onSignedIn }: { onSignedIn: (hotelName: string, role: string) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
+  const submit = async () => {
     setError("");
+    if (!username.trim() || !password) { setError("Enter your username and password."); return; }
+    setBusy(true);
     try {
       const res: any = await login(username.trim(), password);
-      if (res.ok) onSuccess();
-      else setError(res.error || "Login failed");
-    } catch (err: any) {
-      setError(String(err));
-    }
+      if (res.ok) onSignedIn(res.hotel_name, res.role);
+      else setError(res.error || "Incorrect username or password");
+    } catch (e: any) { setError(String(e)); }
     setBusy(false);
   };
 
   return (
-    <div className="login-screen">
-      <div className="login-art-panel">
-        <img src="/cactus-arch.png" className="login-art" alt="Cactus Hotels" />
+    <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[1fr_1.15fr]">
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-brand-900 p-10 text-cream-100 lg:flex">
+        <div className="flex items-center gap-3">
+          <img src="/macsuite-logo-s.png" alt="MacSuite logo" className="h-12 w-12" />
+          <div>
+            <div className="text-lg font-semibold">MacSuite</div>
+            <div className="text-xs text-cream-100/60">{VERSION_LABEL}</div>
+          </div>
+        </div>
+        <div>
+          <h1 className="max-w-md font-serif text-4xl font-medium leading-tight">Every stay, settled from one desk.</h1>
+          <p className="mt-4 max-w-md text-sm leading-6 text-cream-100/70">
+            Offline-first hotel operations: the front desk keeps working even when the network does not, then everything reconciles.
+          </p>
+        </div>
+        <div className="text-[11px] text-cream-100/40">MacBernard Soft Solutions</div>
+        <img src="/cactus-arch.png" alt="" aria-hidden className="pointer-events-none absolute -bottom-10 -right-16 w-[26rem] opacity-[0.22]" />
       </div>
-      <div className="login-form-panel">
-        <div className="login-head">
-          <div className="login-title">{(hotelName || "MacSuite PMS").toUpperCase()}</div>
-          <div className="login-kicker">LOGIN PORTAL</div>
-          <div className="brand-sub">{VERSION_LABEL}</div>
-        </div>
-        <form onSubmit={submit}>
-          <label>Username<input autoFocus value={username} onChange={e => setUsername(e.target.value)} /></label>
-          <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} /></label>
-          {error && <div className="error">{error}</div>}
-          <button className="primary login-go" type="submit" disabled={busy}>{busy ? "Checking…" : "Login"}</button>
+
+      <div className="flex items-center justify-center bg-cream-50 p-8">
+        <form className="w-full max-w-sm" onSubmit={e => { e.preventDefault(); submit(); }}>
+          <img src="/macsuite-logo-s.png" alt="MacSuite logo" className="mb-6 h-14 w-14 lg:hidden" />
+          <h2 className="text-2xl font-semibold text-ink-900">Sign in</h2>
+          <p className="mt-1 mb-6 text-sm text-ink-600">Use your MacSuite staff account.</p>
+
+          <div className="space-y-4">
+            <Field label="Username">
+              <Input value={username} onChange={e => setUsername(e.target.value)} autoFocus autoComplete="username" />
+            </Field>
+            <Field label="Password">
+              <Input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+            </Field>
+          </div>
+
+          {error && <p className="mt-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+          <Button type="submit" size="lg" className="mt-6 w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+          <p className="mt-4 text-center text-xs text-ink-600">Access is limited to the staff set up for this hotel.</p>
         </form>
-        <div className="login-foot">
-          <img src="/macsuite-logo-s.png" className="foot-logo" alt="MacSuite PMS" />
-          <span className="ms-mark">MacSuite <b>PMS</b></span>
-          <button className="ghost" type="button" onClick={() => window.close()}>Exit</button>
-        </div>
       </div>
     </div>
   );

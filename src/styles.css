@@ -1,0 +1,49 @@
+@import "@fontsource-variable/inter";
+@import "tailwindcss";
+
+/* MacSuite v2 design tokens (docs/DESIGN_SYSTEM.md).
+   These become real CSS custom properties, so the setup wizard can
+   re-theme a client profile at runtime by overriding the same names. */
+@theme {
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-900: #12281E;
+  --color-brand-800: #0E1F17;
+  --color-brand-700: #1F3B2C;
+  --color-brand-500: #2E5A43;
+  --color-brand-100: #E8F0EA;
+  --color-cream-50: #F7F4EB;
+  --color-cream-100: #FDFCF9;
+
+  --color-ink-900: #1A1F1B;
+  --color-ink-600: #5B6B60;
+  --color-line: #DDE5DE;
+
+  --color-danger: #B3261E;
+  --color-warn: #C98A1B;
+  --color-ok: #1F6F3D;
+  --color-ooo: #9AA5A0;
+
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --radius-pill: 999px;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-brand-800);
+  color: var(--color-ink-900);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numeric data aligns tabularly in dense tables */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Focus ring for keyboard-first operation */
+*:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 1px;
+}
