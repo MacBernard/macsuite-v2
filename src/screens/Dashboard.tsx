@@ -1,0 +1,132 @@
+import { useEffect, useMemo, useState } from "react";
+import { dashboardStats, memoAdd, memoList, roomsList, VERSION_LABEL } from "../api";
+
+type Stats = {
+  totalRooms: number; occupied: number; available: number;
+  checkingOut: number; arrival: number; outOfOrder: number;
+  byType: { name: string; rate: number; total: number; occupied: number; available: number }[];
+};
+type Memo = { id: number; body: string; author: string; createdAt: string };
+
+const TABS = ["Dashboard", "Bookings", "Rooms", "Reservations", "Guests", "Chart", "Payments", "Organisation", "Accounting", "Administration"];
+
+export default function Dashboard({ hotelName, onLogout }: { hotelName: string; onLogout: () => void }) {
+  const [tab, setTab] = useState("Dashboard");
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [rooms, setRooms] = useState<any[]>([]);
+  const [memos, setMemos] = useState<Memo[]>([]);
+  const [memoDraft, setMemoDraft] = useState("");
+  const [clock, setClock] = useState(new Date());
+
+  useEffect(() => {
+    (async () => {
+      setStats((await dashboardStats()) as Stats);
+      setRooms((await roomsList()) as any[]);
+      setMemos((await memoList()) as Memo[]);
+    })();
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(() => setClock(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const dateLine = useMemo(() => clock.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }), [clock]);
+
+  const postMemo = async () => {
+    if (!memoDraft.trim()) return;
+    await memoAdd(memoDraft.trim(), "Reception");
+    setMemos((await memoList()) as Memo[]);
+    setMemoDraft("");
+  };
+
+  const tiles = [
+    { label: "Total Rooms", value: stats?.totalRooms ?? 0 },
+    { label: "Occupied", value: stats?.occupied ?? 0 },
+    { label: "Available", value: stats?.available ?? 0 },
+    { label: "Checking Out", value: stats?.checkingOut ?? 0 },
+    { label: "Arrival", value: stats?.arrival ?? 0 },
+    { label: "Out of Order", value: stats?.outOfOrder ?? 0 }
+  ];
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div>
+          <div className="brand-name">{hotelName}</div>
+          <div className="brand-sub">{VERSION_LABEL}</div>
+        </div>
+        <nav className="tabs">
+          {TABS.map(t => (
+            <button key={t} className={t === tab ? "tab active" : "tab"} onClick={() => setTab(t)} disabled={t !== "Dashboard"} title={t === "Dashboard" ? "" : "Coming in later phases"}>
+              {t}
+            </button>
+          ))}
+        </nav>
+        <button className="ghost" onClick={onLogout}>Exit</button>
+      </header>
+
+      {tab === "Dashboard" && (
+        <main className="dash">
+          <section className="tiles">
+            {tiles.map(t => (
+              <div className="tile" key={t.label}>
+                <div className="tile-value">{t.value}</div>
+                <div className="tile-label">{t.label}</div>
+              </div>
+            ))}
+          </section>
+
+          <section className="dash-grid">
+            <div className="panel">
+              <h3>Rooms by type</h3>
+              <table className="data">
+                <thead><tr><th>Type</th><th>Total</th><th>Occupied</th><th>Available</th></tr></thead>
+                <tbody>
+                  {(stats?.byType ?? []).map((r, i) => (
+                    <tr key={i}><td>{r.name}</td><td>{r.total}</td><td>{r.occupied}</td><td>{r.available}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <h3>Room list</h3>
+              <div className="room-chips">
+                {rooms.map(r => (
+                  <span key={r.id} className={`chip state-${r.state}`}>{r.number} · {r.typeName}</span>
+                ))}
+              </div>
+            </div>
+
+            <div className="panel side">
+              <div className="date-panel">
+                <div className="date-line">{dateLine}</div>
+                <div className="clock">{clock.toLocaleTimeString("en-GB")}</div>
+              </div>
+              <h3>Memo</h3>
+              <div className="memo-box">
+                {memos.length === 0 && <div className="hint">No memos yet.</div>}
+                {memos.map(m => (
+                  <div className="memo" key={m.id}>
+                    <div className="memo-body">{m.body}</div>
+                    <div className="memo-meta">{m.author} · {m.createdAt}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="row">
+                <input value={memoDraft} onChange={e => setMemoDraft(e.target.value)} placeholder="New memo" />
+                <button className="primary" onClick={postMemo}>Post</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {tab !== "Dashboard" && (
+        <main className="dash">
+          <div className="panel"><h3>{tab}</h3><p className="hint">This module arrives in a later phase of the build.</p></div>
+        </main>
+      )}
+
+      <footer className="app-footer">Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL}</footer>
+    </div>
+  );
+}

@@ -1,0 +1,31 @@
+mod db;
+
+pub use db::*;
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            use tauri::Manager;
+            let dir = app.path().app_data_dir().expect("no app data dir");
+            std::fs::create_dir_all(&dir).expect("cannot create app data dir");
+            let database = db::Db::open(&dir.join("macsuite.db")).expect("cannot open database");
+            app.manage(database);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            db::setup_get_state,
+            db::setup_complete,
+            db::login,
+            db::profile_get,
+            db::dashboard_stats,
+            db::rooms_list,
+            db::room_types_list,
+            db::room_type_add,
+            db::room_add,
+            db::staff_list,
+            db::memo_add,
+            db::memo_list
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running MacSuite");
+}
