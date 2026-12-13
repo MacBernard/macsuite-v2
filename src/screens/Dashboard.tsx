@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { dashboardStats, memoAdd, memoList, roomsList, VERSION_LABEL } from "../api";
+import Bookings from "./Bookings";
+import Rooms from "./Rooms";
+import Reservations from "./Reservations";
+import Guests from "./Guests";
+import Chart from "./Chart";
+import Keycards from "./Keycards";
 
 type Stats = {
   totalRooms: number; occupied: number; available: number;
@@ -8,7 +14,8 @@ type Stats = {
 };
 type Memo = { id: number; body: string; author: string; createdAt: string };
 
-const TABS = ["Dashboard", "Bookings", "Rooms", "Reservations", "Guests", "Chart", "Payments", "Organisation", "Accounting", "Administration"];
+const LIVE_TABS = ["Dashboard", "Bookings", "Rooms", "Reservations", "Guests", "Chart", "Keycards"];
+const TABS = [...LIVE_TABS, "Payments", "Organisation", "Accounting", "Administration"];
 
 export default function Dashboard({ hotelName, onLogout }: { hotelName: string; onLogout: () => void }) {
   const [tab, setTab] = useState("Dashboard");
@@ -58,7 +65,7 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
         </div>
         <nav className="tabs">
           {TABS.map(t => (
-            <button key={t} className={t === tab ? "tab active" : "tab"} onClick={() => setTab(t)} disabled={t !== "Dashboard"} title={t === "Dashboard" ? "" : "Coming in later phases"}>
+            <button key={t} className={t === tab ? "tab active" : "tab"} onClick={() => setTab(t)} disabled={!LIVE_TABS.includes(t)} title={LIVE_TABS.includes(t) ? "" : "Coming in later phases"}>
               {t}
             </button>
           ))}
@@ -120,7 +127,14 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
         </main>
       )}
 
-      {tab !== "Dashboard" && (
+      {tab === "Bookings" && <main className="dash"><Bookings /></main>}
+      {tab === "Rooms" && <main className="dash"><Rooms /></main>}
+      {tab === "Reservations" && <main className="dash"><Reservations /></main>}
+      {tab === "Guests" && <main className="dash"><Guests /></main>}
+      {tab === "Chart" && <main className="dash"><Chart /></main>}
+      {tab === "Keycards" && <main className="dash"><Keycards /></main>}
+
+      {tab !== "Dashboard" && !LIVE_TABS.includes(tab) && (
         <main className="dash">
           <div className="panel"><h3>{tab}</h3><p className="hint">This module arrives in a later phase of the build.</p></div>
         </main>

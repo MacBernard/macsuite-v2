@@ -1,4 +1,6 @@
 mod db;
+mod desk;
+mod locks;
 
 pub use db::*;
 
@@ -24,7 +26,20 @@ pub fn run() {
             db::room_add,
             db::staff_list,
             db::memo_add,
-            db::memo_list
+            db::memo_list,
+            desk::guests_list,
+            desk::guest_add,
+            desk::booking_create,
+            desk::bookings_list,
+            desk::booking_get,
+            desk::booking_cancel,
+            desk::booking_check_in,
+            desk::booking_check_out,
+            desk::room_set_state,
+            desk::rooms_board,
+            desk::chart_grid,
+            desk::keycards_list,
+            desk::keycard_deactivate
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");

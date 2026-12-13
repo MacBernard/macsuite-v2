@@ -42,3 +42,30 @@ export const LOCK_VENDORS = [
   { id: "rfid_generic", label: "Generic RFID / Mifare encoder" },
   { id: "custom", label: "Other (custom SDK, added in Administration)" }
 ];
+
+export const guestsList = (query: string) => invoke<any>("guests_list", { query });
+export const guestAdd = (payload: any) => invoke<any>("guest_add", { payload });
+export const bookingCreate = (payload: any) => invoke<any>("booking_create", { payload });
+export const bookingsList = (status: string, fromDate: string) =>
+  invoke<any>("bookings_list", { status, fromDate });
+export const bookingGet = (id: number) => invoke<any>("booking_get", { id });
+export const bookingCancel = (id: number) => invoke<any>("booking_cancel", { id });
+export const bookingCheckIn = (id: number) => invoke<any>("booking_check_in", { id });
+export const bookingCheckOut = (id: number) => invoke<any>("booking_check_out", { id });
+export const roomSetState = (roomId: number, state: string) =>
+  invoke<any>("room_set_state", { roomId, state });
+export const roomsBoard = () => invoke<any>("rooms_board");
+export const chartGrid = (startDate: string, days: number) =>
+  invoke<any>("chart_grid", { startDate, days });
+export const keycardsList = () => invoke<any>("keycards_list");
+export const keycardDeactivate = (id: number) => invoke<any>("keycard_deactivate", { id });
+
+export const naira = (v: number) =>
+  "\u20A6" + (v ?? 0).toLocaleString("en-NG", { maximumFractionDigits: 2 });
+
+export const todayStr = () => new Date().toISOString().slice(0, 10);
+export const addDays = (iso: string, n: number) => {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+};

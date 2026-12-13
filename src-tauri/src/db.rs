@@ -76,6 +76,7 @@ impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         let conn = Connection::open(path).map_err(|e| e.to_string())?;
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        crate::desk::ensure_schema(&conn)?;
         Ok(Db(Mutex::new(conn)))
     }
 }
