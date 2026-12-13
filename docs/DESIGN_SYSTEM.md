@@ -49,3 +49,15 @@ Per-client theming: the profile swaps brand-700/cream for the client palette (GV
 ## 5. Sample screens (five, for approval)
 
 Mock-ups rendered on the design page (login, room rack home, new booking, check-in with key issuance, folio/bill). Real screenshots of the built app follow in the design-system phase, per the phase process.
+
+## Sample screens (screenshots)
+
+Rendered from `design/mockups.html` (open it in any browser; screenshots in `design/shots/`):
+
+| # | Screen | Image | What it demonstrates |
+|---|--------|-------|----------------------|
+| 1 | Login | `design/shots/01-login.png` | Split login: deep-green welcome panel with today's arrivals/departures/housekeeping counts, cream sign-in panel, offline-fallback note, real S-mark logo, F2 shortcut on the primary action |
+| 2 | Room rack (home) | `design/shots/02-room-rack.png` | Room-by-date tape chart as the home screen: status KPI cards, occupied/reserved/OOO bars across days, legend, N new booking, drag-to-book, Ctrl+K |
+| 3 | New booking | `design/shots/03-new-booking.png` | Booking drawer over the dimmed rack: guest search, arrival/departure, room, snapshotted rate, live totals with VAT 7.5% (computed by division), Save booking F2 / Save & check in |
+| 4 | Check-in with smart key | `design/shots/04-checkin-keys.png` | Checklist (ID, deposit, key), key issue with expiry encoded at issue (Wed 16 Dec 12:00), check-in blocked until the key issues; manual-key hotels skip this panel |
+| 5 | Folio & payment | `design/shots/05-folio-payment.png` | Append-only folio lines, payments in green, subtotal/VAT-in-prices/paid/balance-due panel, Print bill, Settle balance |
