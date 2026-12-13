@@ -1,8 +1,7 @@
 use crate::db::Db;
 use crate::locks;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::sync::Mutex;
 
 pub const DESK_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS guests (
