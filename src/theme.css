@@ -109,7 +109,9 @@ label input, label select { margin-top: 5px; font-weight: 400; }
 .login-form-panel form { display: flex; flex-direction: column; }
 .login-go { width: 100%; padding: 12px 18px; font-size: 15px; margin-top: 4px; }
 .login-foot { margin-top: auto; padding-top: 26px; display: flex; justify-content: space-between; align-items: center; }
-.ms-mark { font-weight: 700; font-size: 14.5px; color: var(--ink); }
+.app-logo { width: 34px; height: 34px; flex: 0 0 auto; }
+.foot-logo { width: 24px; height: 24px; }
+.ms-mark { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; color: var(--ink); }
 .ms-mark b { color: #2E7D32; font-weight: 700; }
 
 /* Dashboard */

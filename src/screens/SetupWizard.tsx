@@ -76,7 +76,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     <div className="wizard-screen">
       <aside className="wizard-rail">
         <div className="brand">
-          <div className="brand-mark">M</div>
+          <img src="/macsuite-logo-s.png" className="app-logo" alt="MacSuite PMS" />
           <div>
             <div className="brand-name">MacSuite</div>
             <div className="brand-sub">{VERSION_LABEL}</div>

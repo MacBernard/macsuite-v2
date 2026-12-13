@@ -61,6 +61,7 @@ export default function Dashboard({ hotelName, onLogout }: { hotelName: string; 
   return (
     <div className="app-shell">
       <header className="app-header">
+        <img src="/macsuite-logo-s.png" className="app-logo" alt="MacSuite PMS" />
         <div>
           <div className="brand-name">{hotelName}</div>
           <div className="brand-sub">{VERSION_LABEL}</div>
