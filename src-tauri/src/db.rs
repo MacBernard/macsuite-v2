@@ -202,6 +202,7 @@ pub fn outbox(tx: &rusqlite::Transaction, entity: &str, entity_id: &str, op: &st
         "INSERT INTO sync_outbox (id, entity, entity_id, op, payload, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![uuid_v7(), entity, entity_id, op, payload.to_string(), now_utc()],
     )
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 
@@ -496,7 +497,7 @@ pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64) -> CmdR
             params![uuid_v7(), name, rate_kobo, now, node_id(&tx)],
         )
         .map_err(|e| e.to_string())?,
-    }
+    };
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

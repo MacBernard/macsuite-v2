@@ -1,5 +1,5 @@
 use crate::db::{node_id, now_utc, outbox, profile_smart_cards, uuid_v7, Db};
-use crate::locks::{self, KeyIssueRequest, KeyProvider};
+use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
