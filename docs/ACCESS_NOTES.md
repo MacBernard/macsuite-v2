@@ -4,7 +4,7 @@ Items already decided with Benedict are marked **resolved**; open items need his
 
 1. **Inconsistent per-room VAT amounts** in Bills Info — some rooms carried hand-entered VAT. **Resolved:** one profile-level 7.5% rate, computed by division.
 2. **"TRC" label** was ambiguous. **Resolved:** Total Room Charges, the room subtotal line.
-3. **Discount basis ambiguous** — the source applies discounts without making clear whether they are per-night or per-stay. **OPEN — needs Benedict's decision** (per-night matches v1's nightly rate model; per-stay is simpler on the folio).
+3. **Discount basis ambiguous** — the source applies discounts without making clear whether they are per-night or per-stay. **Resolved (Benedict, Dec 13):** discounts apply **per night**; the discount amount on a folio line is the nightly discount × the nights it covers, shown on every line it touches.
 4. **Plaintext staff passwords in every back-end** (the shared staff row, "Advantages=Developer"). **Resolved in v2:** Argon2id hashing + real role/permission sets.
 5. **Journals** existed in the accounting area but were removed from real use. **Resolved:** no journals in v2; accounting stays report-level.
 6. **Guest email column mostly empty.** **Resolved:** kept, for future guests with email.

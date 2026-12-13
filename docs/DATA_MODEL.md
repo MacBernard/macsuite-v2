@@ -33,7 +33,7 @@
 **Folio & money**
 - `folios` — one per stay; `folio_lines` — charge types: room / bar / restaurant / laundry / miscellaneous / payment / discount / tax. Append-only once any payment exists.
 - `payments` — method (cash / POS / transfer), amount, reference, staff.
-- `discounts` — basis is the **one open question**: per-night or per-stay (see ACCESS_NOTES.md).
+- `discounts` — basis decided: **per night**. Amount applies per night and the line shows its basis; math order is discount first, then VAT 7.5% by division (price includes VAT), one formula everywhere.
 - VAT: one profile-level rate (7.5%), computed by division (gross ÷ 1.075) as decided.
 
 **Smart keys**
