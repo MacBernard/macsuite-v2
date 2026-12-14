@@ -276,19 +276,23 @@ fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
 /// A fully migrated in-memory database for tests: the same schema and
 /// normalisation a fresh install gets, without touching any file on disk.
 pub fn open_in_memory() -> Result<Connection, String> {
-    let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-    conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
-    let _ = conn.execute("UPDATE rooms SET state = 'ready' WHERE state NOT IN ('ready','dirty','out_of_order')", []);
-    conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
-    conn.execute("INSERT INTO meta (key, value) VALUES ('node_id', ?1)", params![uuid_v7()]).map_err(|e| e.to_string())?;
-    let _ = conn.execute("INSERT INTO meta (key, value) VALUES ('terminal_code', 'TEST')", []);
+    let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    Db::prepare(&mut conn)?;
     crate::desk::ensure_schema(&conn)?;
     Ok(conn)
 }
 
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
-        let conn = open_fresh_or_migrate(path)?;
+        let mut conn = open_fresh_or_migrate(path)?;
+        Db::prepare(&mut conn)?;
+        Ok(Db(Mutex::new(conn)))
+    }
+
+    /// Schema creation plus every in-place migration and meta row: the one
+    /// path the real file-backed database and the in-memory test database
+    /// both run, so tests exercise exactly what an install runs.
+    pub fn prepare(conn: &mut Connection) -> Result<(), String> {
         conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
         // The hotel logo joined the profile after some dev databases were
         // created; add the column in place when it is missing. Fresh
@@ -350,6 +354,8 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
         Ok(Db(Mutex::new(conn)))
+    }
+        Ok(())
     }
 }
 
