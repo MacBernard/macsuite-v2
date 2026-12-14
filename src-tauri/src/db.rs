@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS hotel_profile (
   address TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
+  logo_data_url TEXT NOT NULL DEFAULT '',
   palette_brand TEXT NOT NULL DEFAULT '#1E5B3F',
   palette_accent TEXT NOT NULL DEFAULT '#B8892B',
   vat_rate REAL NOT NULL DEFAULT 0.075,
@@ -219,6 +220,10 @@ impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         let conn = open_fresh_or_migrate(path)?;
         conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
+        // The hotel logo joined the profile after some dev databases were
+        // created; add the column in place when it is missing. Fresh
+        // databases already have it from the CREATE TABLE above.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN logo_data_url TEXT NOT NULL DEFAULT ''", []);
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
@@ -272,6 +277,10 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let address = profile["address"].as_str().unwrap_or("");
     let phone = profile["phone"].as_str().unwrap_or("");
     let email = profile["email"].as_str().unwrap_or("");
+    let logo_data_url = profile["logoDataUrl"].as_str().unwrap_or("");
+    if logo_data_url.len() > 3_000_000 {
+        return Err("The hotel logo is too large. Choose a smaller image; logos are resized to 512px on upload.".into());
+    }
     let palette_brand = profile["paletteBrand"].as_str().unwrap_or("#1E5B3F").to_string();
     let palette_accent = profile["paletteAccent"].as_str().unwrap_or("#B8892B").to_string();
     let features = payload["features"].clone();
@@ -289,10 +298,10 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, palette_brand, palette_accent, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?11, ?12)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, palette_brand=?7, palette_accent=?8, features=?9, lock_vendor=?10, setup_complete=1, updated_at=?11",
-        params![pid, name, tagline, address, phone, email, palette_brand, palette_accent, features.to_string(), lock_vendor, now, node],
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?12, ?13)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, features=?10, lock_vendor=?11, setup_complete=1, updated_at=?12",
+        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
 
@@ -394,16 +403,20 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, palette_brand, palette_accent, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
                 "hotelName": r.get::<_, String>(0)?,
                 "tagline": r.get::<_, String>(1)?,
-                "paletteBrand": r.get::<_, String>(2)?,
-                "paletteAccent": r.get::<_, String>(3)?,
-                "features": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!({})),
-                "checkoutTime": r.get::<_, String>(5)?
+                "address": r.get::<_, String>(2)?,
+                "phone": r.get::<_, String>(3)?,
+                "email": r.get::<_, String>(4)?,
+                "logoDataUrl": r.get::<_, String>(5)?,
+                "paletteBrand": r.get::<_, String>(6)?,
+                "paletteAccent": r.get::<_, String>(7)?,
+                "features": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or(json!({})),
+                "checkoutTime": r.get::<_, String>(9)?
             }))
         },
     );

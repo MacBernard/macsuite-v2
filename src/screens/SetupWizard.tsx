@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { completeSetup, LAUNDRY_SEED, LOCK_VENDORS, VERSION_LABEL } from "../api";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
@@ -22,6 +22,8 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [logo, setLogo] = useState("");
+  const logoInput = useRef<HTMLInputElement>(null);
 
   const [features, setFeatures] = useState<Record<string, boolean>>({
     restaurant: false, laundry: false, accounting: false, smartDoors: false, mailer: false
@@ -38,6 +40,36 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
   const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
   useEffect(() => { if (step === 1) applyTheme(palette, "system"); }, [step]); // live preview on the Colours step
+  // The hotel logo is stored as a data URL in the profile and rendered by
+  // the login portal and every document's letterhead. It is downscaled to at
+  // most 512px on the long edge so terminals load it instantly and the
+  // database row stays small; transparency survives because PNG is kept.
+  const pickLogo = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { setError("The logo must be an image file (PNG or JPG)."); return; }
+    if (file.size > 4 * 1024 * 1024) { setError("That image is too large. Choose a logo under 4 MB."); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 512;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { setError("Could not read that image. Try a PNG or JPG."); return; }
+        ctx.drawImage(img, 0, 0, w, h);
+        setLogo(canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.92));
+        setError("");
+      };
+      img.onerror = () => setError("Could not read that image. Try a PNG or JPG.");
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const ink = contrast(palette.brand, "#FFFFFF") >= contrast(palette.brand, "#111111") ? "#FFFFFF" : "#111111";
   const contrastRatio = contrast(palette.brand, ink);
   const contrastOk = contrastRatio >= 4.5;
@@ -69,7 +101,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     setSaving(true);
     try {
       await completeSetup({
-        profile: { hotelName, tagline, address, phone, email, paletteBrand: palette.brand, paletteAccent: palette.accent },
+        profile: { hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined, paletteBrand: palette.brand, paletteAccent: palette.accent },
         features: {
           accommodation: !!features.accommodation, bar: !!features.bar,
           restaurant: !!features.restaurant, laundry: !!features.laundry,
@@ -130,6 +162,26 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                 <Field label="Phone"><Input value={phone} onChange={e => setPhone(e.target.value)} /></Field>
                 <Field label="Email"><Input value={email} onChange={e => setEmail(e.target.value)} /></Field>
               </div>
+              <div className="mt-6 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+                <div className="flex items-start gap-4">
+                  {logo ? (
+                    <img src={logo} alt="Hotel logo preview" className="h-16 w-16 shrink-0 rounded-[var(--radius-sm)] border border-border bg-surface-2 object-contain p-1" />
+                  ) : (
+                    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-dashed border-border bg-surface-2 text-xs text-muted">Logo</span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-text">Hotel logo</p>
+                    <p className="mt-0.5 text-xs text-muted">Appears on the login portal and on every printed document's letterhead. PNG or JPG, under 4 MB.</p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <input ref={logoInput} type="file" accept="image/png,image/jpeg" className="hidden"
+                        onChange={(e) => { pickLogo(e.target.files?.[0]); e.target.value = ""; }} />
+                      <Button variant="ghost" size="sm" onClick={() => logoInput.current?.click()}>Upload logo</Button>
+                      {logo && <Button variant="ghost" size="sm" onClick={() => setLogo("")}>Remove</Button>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
             </section>
           )}
 
@@ -283,6 +335,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
               <div className="divide-y divide-border rounded-[var(--radius-card)] border border-border bg-surface">
                 {([
                   ["Hotel", hotelName],
+                  ["Hotel logo", logo ? "Set (appears on the login portal and every document)" : "Not set"],
                   ["Features", ["restaurant", "laundry", "accounting", "smartDoors", "mailer"].filter(f => features[f]).map(f => ({ restaurant: "Restaurant / bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors / keycards", mailer: "Mailer" }[f])).join(", ") || "Accommodation only"],
                   ["Lock vendor", LOCK_VENDORS.find(v => v.id === (features.smartDoors ? lockVendor : "manual"))?.label ?? ""],
                   ["Room types", roomTypes.filter(t => t.name.trim()).map(t => `${t.name} (₦${Number(t.rate || 0).toLocaleString()})`).join(", ")],

@@ -5,17 +5,11 @@
 import { todayStr, addDays, toKobo } from "../lib/utils";
 import { roomLineTotalKobo, vatExtractKobo } from "../lib/billing";
 import type {
-  Booking, BookingRoom, Guest, Keycard, Memo, Ok, Payment, Room, RoomType
+  Booking, BookingRoom, Guest, Keycard, Memo, Ok, Payment, Profile, Room, RoomType
 } from "../lib/types";
 
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
-
-type Profile = {
-  hotelName: string; tagline: string; paletteBrand: string; paletteAccent: string;
-  features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
-  lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
-};
 
 type State = {
   profile: Profile; uiMode: string;
@@ -25,9 +19,12 @@ type State = {
 
 const state: State = {
   profile: {
-    hotelName: "Cactus Hotel · Gombe", tagline: "", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
+    hotelName: "Cactus Hotel · Gombe", tagline: "", address: "", phone: "+234 903 283 2467", email: "",
+    logoDataUrl: "/cactus-arch.png", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
     features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: true },
-    lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00", setupComplete: 1
+    lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00",
+    // ?setup in the dev bridge only: screenshots can reach the wizard. Tauri never sees this.
+    setupComplete: typeof location !== "undefined" && new URLSearchParams(location.search).has("setup") ? 0 : 1
   },
   uiMode: "system",
   // Real Cactus taxonomy, VAT-inclusive rates (Addendum A section 6). The
@@ -176,8 +173,12 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     }
 
     case "setup_complete": {
-      const payload = args.payload as { hotelName?: string; paletteBrand?: string; paletteAccent?: string; features?: Profile["features"]; checkoutTime?: string };
+      const payload = args.payload as { hotelName?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; features?: Profile["features"]; checkoutTime?: string };
       if (payload.hotelName) state.profile.hotelName = payload.hotelName;
+      if (payload.address !== undefined) state.profile.address = payload.address;
+      if (payload.phone !== undefined) state.profile.phone = payload.phone;
+      if (payload.email !== undefined) state.profile.email = payload.email;
+      if (payload.logoDataUrl !== undefined) state.profile.logoDataUrl = payload.logoDataUrl;
       if (payload.paletteBrand) state.profile.paletteBrand = payload.paletteBrand;
       if (payload.paletteAccent) state.profile.paletteAccent = payload.paletteAccent;
       if (payload.features) state.profile.features = payload.features;

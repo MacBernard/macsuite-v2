@@ -129,7 +129,7 @@ export default function App() {
             if ("openBookingId" in p) { setNav("bookings"); setBookingPrefill(p); }
             else { setNav("bookings"); setBookingPrefill(p); }
           }} />}
-          {nav === "bookings" && <Bookings prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
+          {nav === "bookings" && <Bookings profile={profile} prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
           {nav === "rooms" && <Rooms />}
           {nav === "reservations" && <Reservations />}
           {nav === "guests" && <Guests />}

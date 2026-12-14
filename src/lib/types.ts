@@ -78,7 +78,8 @@ export type LoginResult = { ok: boolean; role?: string; hotel_name?: string; pal
 export type Ok = { ok: boolean; id?: string; code?: string; error?: string };
 
 export type Profile = {
-  hotelName: string; tagline: string; paletteBrand: string; paletteAccent: string;
+  hotelName: string; tagline: string; address: string; phone: string; email: string;
+  logoDataUrl: string | null; paletteBrand: string; paletteAccent: string;
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
 };

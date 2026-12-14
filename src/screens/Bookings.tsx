@@ -10,7 +10,8 @@ import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
-import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailRoom, BookingRow, Guest, Ok, RoomBoardRow } from "../lib/types";
+import Letterhead from "../components/Letterhead";
+import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
 
 export type NewBookingPrefill =
   | { roomId: string; checkIn: string; checkOut: string }
@@ -27,8 +28,8 @@ const fmtStamp = (iso?: string | null) => {
   return fmtDateTime(d.toISOString());
 };
 
-export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
-  prefill?: NewBookingPrefill | null; onPrefillDone?: () => void; rackRefresh?: () => void;
+export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile }: {
+  prefill?: NewBookingPrefill | null; onPrefillDone?: () => void; rackRefresh?: () => void; profile: Profile | null;
 }) {
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [status, setStatus] = useState("");
@@ -38,6 +39,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
   const [showNew, setShowNew] = useState(false);
   const [prefillState, setPrefillState] = useState<NewBookingPrefill | null>(null);
   const [error, setError] = useState("");
+  const [printFor, setPrintFor] = useState<BookingDetail | null>(null);
 
   const load = async () => setRows((await bookingsList(status, "")) as BookingRow[]);
   useEffect(() => { load(); }, [status]);
@@ -145,14 +147,18 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
           error={error}
           onClose={() => setDetail(null)}
           onAct={(fn) => act(fn, detail.id)}
+          onPrint={(b) => setPrintFor(b)}
         />
       )}
+
+      {printFor && <BillPrint detail={printFor} profile={profile} onClose={() => setPrintFor(null)} />}
     </div>
   );
 }
 
-function BookingDetail({ detail, error, onClose, onAct }: {
-  detail: BookingDetail; error: string; onClose: () => void; onAct: (fn: () => Promise<unknown>) => void;
+function BookingDetail({ detail, error, onClose, onAct, onPrint }: {
+  detail: BookingDetail; error: string; onClose: () => void;
+  onAct: (fn: () => Promise<unknown>) => void; onPrint: (b: BookingDetail) => void;
 }) {
   const b = detail;
   return (
@@ -214,6 +220,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
       )}
 
       <div className="flex gap-2 border-t border-border pt-4">
+        <Button variant="ghost" onClick={() => onPrint(b)}>Print bill</Button>
         {b.status === "reserved" && (
           <>
             <Button onClick={() => onAct(() => bookingCheckIn(b.id))}>Check in</Button>
@@ -369,5 +376,75 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         <Button size="lg" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save booking"}</Button>
       </div>
     </Drawer>
+  );
+}
+
+// The printable folio: the client's customized letterhead (their logo, name,
+// address, phone and email from the profile) over the booking's rooms, bill
+// lines and totals. Every amount shown here comes from the booking's own
+// bill, which is computed once on the folio total; nothing is recalculated
+// here. Printing sends only the white sheet to the printer.
+function BillPrint({ detail, profile, onClose }: { detail: BookingDetail; profile: Profile | null; onClose: () => void }) {
+  const b = detail;
+  const p = profile ?? {
+    hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null,
+    paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
+    features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: false },
+    lockVendor: "", version: "", checkoutTime: "12:00", setupComplete: 1
+  };
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+      <div className="no-print mx-auto flex max-w-[820px] items-center justify-end gap-2 py-3">
+        <Button onClick={() => window.print()}>Print</Button>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </div>
+      <div className="print-sheet mx-auto mb-10 max-w-[820px] bg-white p-10 text-[#111111] shadow-lg">
+        <Letterhead profile={p} documentTitle="Guest Folio" meta={[
+          { label: "Folio", value: b.code },
+          { label: "Guest", value: `${b.guestName}${b.guestPhone ? " \u00b7 " + b.guestPhone : ""}` },
+          { label: "Stay", value: `${b.checkIn} to ${b.checkOut} \u00b7 ${b.nights} night(s)` }
+        ]} />
+
+        <table className="mt-5 w-full text-sm">
+          <thead>
+            <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+              <th className="py-2 font-semibold">Room</th>
+              <th className="font-semibold">Type</th>
+              <th className="text-right font-semibold">Rate / night</th>
+              <th className="text-right font-semibold">Line total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
+              <tr key={i} className="border-b border-[#EEEEEE]">
+                <td className="py-2.5">{l.room} <span className="text-[#666666]">({l.type})</span></td>
+                <td className="tnum text-right">{naira(l.perNightGross)}{b.bill && b.bill.discountPerNight > 0 ? ` less ${naira(b.bill.discountPerNight)}/night` : ""}</td>
+                <td className="tnum text-right">{String(l.nights)}</td>
+                <td className="tnum text-right font-medium">{naira(l.lineTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="mt-5 flex flex-col items-end gap-1 text-sm">
+          <div className="flex w-64 items-center justify-between gap-4">
+            <span className="text-[#666666]">Total room charges (VAT-inclusive)</span>
+            <span className="tnum text-base font-semibold">{naira(b.bill?.trc ?? 0)}</span>
+          </div>
+          <div className="flex w-64 items-center justify-between gap-4 text-xs">
+            <span className="text-[#666666]">VAT 7.5% (extracted once, by division)</span>
+            <span className="tnum">{naira(b.bill?.vat ?? 0)}</span>
+          </div>
+          <div className="flex w-64 items-center justify-between gap-4 text-xs">
+            <span className="text-[#666666]">Net</span>
+            <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
+          </div>
+        </div>
+
+        <footer className="mt-8 border-t border-[#DDDDDD] pt-3 text-[10px] leading-4 text-[#666666]">
+          Generated by MacSuite on {fmtDateTime(new Date().toISOString())}. All rates are VAT-inclusive; VAT is extracted once from the folio total.
+        </footer>
+      </div>
+    </div>
   );
 }
