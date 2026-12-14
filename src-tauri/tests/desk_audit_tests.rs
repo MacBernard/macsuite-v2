@@ -5,8 +5,9 @@
 //! their fixes land; the baseline tests must pass throughout.
 
 use macsuite_lib::desk::{
-    booking_check_in_impl, booking_create_impl, booking_extend_impl, booking_move_impl,
-    charge_add_impl, checkout_in_tx, payment_record_impl, profile_update_impl,
+    booking_change_room_impl, booking_check_in_impl, booking_create_impl, booking_extend_impl,
+    booking_move_impl, charge_add_impl, checkout_in_tx, payment_record_impl, profile_update_impl,
+    rooms_board_impl,
 };
 use macsuite_lib::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
@@ -303,4 +304,105 @@ fn aud12_foreign_keys_reject_orphan_financial_rows() {
         [],
     );
     assert!(res.is_err(), "a charge for a nonexistent booking must be rejected by the database");
+}
+
+// ---- Stage 1: room change (the desk moves a guest to another room) ----
+
+fn booking_room_of(conn: &Connection, booking_id: &str) -> String {
+    conn.query_row(
+        "SELECT id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL",
+        params![booking_id], |r| r.get(0),
+    ).unwrap()
+}
+
+fn nights_on_room(conn: &Connection, booking_id: &str, room_id: &str) -> Vec<String> {
+    let mut stmt = conn.prepare("SELECT date FROM booking_nights WHERE booking_id = ?1 AND room_id = ?2 AND deleted_at IS NULL ORDER BY date").unwrap();
+    stmt.query_map(params![booking_id, room_id], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+}
+
+#[test]
+fn stage1_room_change_moves_nights_and_snapshots_the_new_rate() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let br_id = booking_room_of(&conn, &id);
+    let tok = session(&conn, "manager");
+    let res = booking_change_room_impl(&mut conn, id.clone(), br_id.clone(), "r102".into(), tok).expect("room change");
+    assert_eq!(res["room"], "102");
+    // The stay now holds its two nights on the new room and none on the old.
+    assert_eq!(nights_on_room(&conn, &id, "r102"), vec![day(6), day(7)]);
+    assert!(nights_on_room(&conn, &id, "r101").is_empty());
+    // The rate re-snapshots from the new room's type, and the audit carries
+    // the change under a dedicated action.
+    let rate: i64 = conn.query_row("SELECT rate_kobo FROM booking_rooms WHERE id = ?1", params![br_id], |r| r.get(0)).unwrap();
+    assert_eq!(rate, 19250);
+    let audited: i64 = conn.query_row("SELECT COUNT(*) FROM audit WHERE action = 'booking.room_change'", [], |r| r.get(0)).unwrap();
+    assert_eq!(audited, 1);
+}
+
+#[test]
+fn stage1_room_change_refuses_an_out_of_order_target() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let br_id = booking_room_of(&conn, &id);
+    conn.execute("UPDATE rooms SET state='out_of_order' WHERE id='r102'", []).unwrap();
+    let tok = session(&conn, "manager");
+    let err = booking_change_room_impl(&mut conn, id, br_id, "r102".into(), tok).unwrap_err();
+    assert!(err.contains("out of order"), "got: {err}");
+    // The refused move leaves nothing behind.
+    assert_eq!(nights_on_room(&conn, &id, "r101"), vec![day(6), day(7)]);
+}
+
+#[test]
+fn stage1_room_change_refuses_a_room_another_stay_holds_and_rolls_back() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let br_id = booking_room_of(&conn, &id);
+    let _other = make_booking(&mut conn, "r102", &day(6), &day(8));
+    let tok = session(&conn, "manager");
+    let err = booking_change_room_impl(&mut conn, id.clone(), br_id, "r102".into(), tok).unwrap_err();
+    assert!(err.contains("already booked"), "got: {err}");
+    // Rollback: the calendar still holds both nights on the old room and the
+    // room assignment still points at it.
+    assert_eq!(nights_on_room(&conn, &id, "r101"), vec![day(6), day(7)]);
+    let room: String = conn.query_row("SELECT room_id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0)).unwrap();
+    assert_eq!(room, "r101");
+}
+
+#[test]
+fn stage1_room_change_requires_authorization() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let br_id = booking_room_of(&conn, &id);
+    let err = booking_change_room_impl(&mut conn, id, br_id, "r102".into(), "bogus-token".into()).unwrap_err();
+    assert!(!err.is_empty());
+}
+
+#[test]
+fn stage1_rooms_board_status_follows_the_status_order() {
+    let mut conn = db();
+    seed(&conn);
+    // 101: a reservation covering today. 102: free and ready. 201: a
+    // reservation covering today BUT marked out of order; the break wins.
+    let reserved = make_booking(&mut conn, "r101", &day(0), &day(2));
+    let ooo_booking = make_booking(&mut conn, "r201", &day(0), &day(2));
+    conn.execute("UPDATE rooms SET state='out_of_order' WHERE id='r201'", []).unwrap();
+    let status_of = |conn: &Connection, rid: &str| -> String {
+        let board = rooms_board_impl(conn).unwrap();
+        let row = board.as_array().unwrap().iter().find(|r| r["id"] == rid).unwrap().clone();
+        row["status"].as_str().unwrap().to_string()
+    };
+    assert_eq!(status_of(&conn, "r101"), "reserved");
+    assert_eq!(status_of(&conn, "r102"), "available");
+    assert_eq!(status_of(&conn, "r201"), "out_of_order", "a broken room stays out even with a reservation on it");
+    // Check in: 101 turns green (occupied) with no room-state write at all.
+    let tok = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, reserved.clone(), tok).expect("check in");
+    assert_eq!(status_of(&conn, "r101"), "occupied");
+    let state_101: String = conn.query_row("SELECT state FROM rooms WHERE id='r101'", [], |r| r.get(0)).unwrap();
+    assert_eq!(state_101, "ready", "housekeeping state is untouched by the status colour");
+    let _ = ooo_booking;
 }

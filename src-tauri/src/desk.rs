@@ -331,7 +331,7 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResu
 
 fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
-        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
+        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id, b.adults,
                 g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country
          FROM bookings b LEFT JOIN guests g ON g.id = b.guest_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
@@ -349,7 +349,8 @@ fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
                 "guestAddress": r.get::<_, Option<String>>(15)?.unwrap_or_default(),
                 "guestIdType": r.get::<_, Option<String>>(16)?.unwrap_or_default(), "guestIdNumber": r.get::<_, Option<String>>(17)?.unwrap_or_default(),
                 "guestGender": r.get::<_, Option<String>>(18)?.unwrap_or_default(), "guestState": r.get::<_, Option<String>>(19)?.unwrap_or_default(),
-                "guestCountry": r.get::<_, Option<String>>(20)?.unwrap_or_default()
+                "guestCountry": r.get::<_, Option<String>>(20)?.unwrap_or_default(),
+                "adults": r.get::<_, Option<i64>>(21)?.unwrap_or(1)
             }))
         },
     )
@@ -465,7 +466,7 @@ fn cards_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, Str
 fn rooms_of(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT br.room_id, r.number, t.name, br.rate_kobo FROM booking_rooms br
+            "SELECT br.id, br.room_id, r.number, t.name, br.rate_kobo FROM booking_rooms br
              JOIN rooms r ON r.id = br.room_id JOIN room_types t ON t.id = r.type_id
              WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id",
         )
@@ -473,8 +474,8 @@ fn rooms_of(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, Stri
     let rows = stmt
         .query_map(params![booking_id], |r| {
             Ok(json!({
-                "roomId": r.get::<_, String>(0)?, "room": r.get::<_, String>(1)?,
-                "type": r.get::<_, String>(2)?, "rate": r.get::<_, i64>(3)?
+                "bookingRoomId": r.get::<_, String>(0)?, "roomId": r.get::<_, String>(1)?, "room": r.get::<_, String>(2)?,
+                "type": r.get::<_, String>(3)?, "rate": r.get::<_, i64>(4)?
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -1092,6 +1093,165 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
 }
 
 
+/// Moving a guest to another room. Only a reservation or an in-house stay
+/// can change rooms; the target must not be out of order and must be free
+/// for every night of the stay; the calendar move, the rate re-snapshot and
+/// the audit land in one transaction, so a refused move leaves nothing
+/// behind.
+#[tauri::command]
+pub fn booking_change_room(db: tauri::State<Db>, id: String, booking_room_id: String, new_room_id: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    booking_change_room_impl(&mut conn, id, booking_room_id, new_room_id, token)
+}
+
+pub fn booking_change_room_impl(conn: &mut Connection, id: String, booking_room_id: String, new_room_id: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let (status, check_in, check_out, code): (String, String, String, String) = conn
+        .query_row(
+            "SELECT status, check_in, check_out, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|_| "Booking not found".to_string())?;
+    if status != "reserved" && status != "checked_in" {
+        return Err("Only a reservation or an in-house stay can change rooms".into());
+    }
+    let (new_number, new_rate): (String, i64) = conn
+        .query_row(
+            "SELECT r.number, t.rate_kobo FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.id = ?1 AND r.deleted_at IS NULL",
+            params![new_room_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(|_| "The new room was not found".to_string())?;
+    let new_state: String = conn
+        .query_row("SELECT state FROM rooms WHERE id = ?1", params![new_room_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if new_state == "out_of_order" {
+        return Err(format!("Room {} is out of order and cannot take a guest", new_number));
+    }
+    let (old_room_id, old_number): (String, String) = conn
+        .query_row(
+            "SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id
+             WHERE br.id = ?1 AND br.booking_id = ?2 AND br.deleted_at IS NULL",
+            params![booking_room_id, id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .map_err(|_| "That room assignment was not found on this booking".to_string())?;
+    if old_room_id == new_room_id {
+        return Ok(json!({ "ok": true, "changed": false, "room": new_number }));
+    }
+    let dup: Option<String> = conn
+        .query_row(
+            "SELECT id FROM booking_rooms WHERE booking_id = ?1 AND room_id = ?2 AND deleted_at IS NULL",
+            params![id, new_room_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if dup.is_some() {
+        return Err(format!("Room {} is already on this booking", new_number));
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    // The old room's nights leave the calendar first, then the new room's
+    // nights go in: the partial unique index refuses a night another stay
+    // already holds, and the error names the room and the exact date.
+    tx.execute(
+        "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND room_id = ?3 AND deleted_at IS NULL",
+        params![id, now, old_room_id],
+    )
+    .map_err(|e| e.to_string())?;
+    let start = chrono::NaiveDate::parse_from_str(&check_in, "%Y-%m-%d")
+        .map_err(|_| "The booking's check-in date is invalid".to_string())?;
+    let end = chrono::NaiveDate::parse_from_str(&check_out, "%Y-%m-%d")
+        .map_err(|_| "The booking's check-out date is invalid".to_string())?;
+    let mut date = start;
+    while date < end {
+        let day = date.format("%Y-%m-%d").to_string();
+        let nid = uuid_v7();
+        if tx.execute(
+            "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![nid, id, new_room_id, day, now, node_id(&tx)],
+        )
+        .is_err()
+        {
+            return Err(format!("Room {} is already booked for {}", new_number, day));
+        }
+        date = date + chrono::Duration::days(1);
+    }
+    // The rate is snapshotted from the new room's type, the same rule a new
+    // booking follows; the old snapshot leaves with the old room.
+    tx.execute(
+        "UPDATE booking_rooms SET room_id = ?2, rate_kobo = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+        params![booking_room_id, new_room_id, new_rate, now],
+    )
+    .map_err(|e| e.to_string())?;
+    // An in-house move hands the key over: the old room's cards end, and a
+    // smart-card hotel issues the new room's card in the same transaction.
+    if status == "checked_in" {
+        tx.execute(
+            "UPDATE keycards SET status='inactive', deactivated_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND room_id=?3 AND status='active' AND deleted_at IS NULL",
+            params![id, now, old_room_id],
+        )
+        .map_err(|e| e.to_string())?;
+        if profile_smart_cards(&tx) {
+            issue_cards_for_room(&tx, &id, &new_room_id)?;
+        }
+    }
+    audit(
+        &tx, &actor, "booking.room_change", "booking", &id,
+        &format!("{}: room {} changed to {}", code, old_number, new_number),
+        Some(&json!({ "room": old_number })),
+        Some(&json!({ "room": new_number, "rateKobo": new_rate })),
+    )?;
+    outbox(&tx, "bookings", &id, "room_change", &json!({ "fromRoom": old_number, "toRoom": new_number }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "room": new_number, "rateKobo": new_rate }))
+}
+
+/// Issue a keycard for one room of a booking (a room move hands the key
+/// over without touching the other rooms' cards).
+fn issue_cards_for_room(tx: &rusqlite::Transaction, booking_id: &str, room_id: &str) -> Result<(), String> {
+    let (vendor, checkout_time): (String, String) = tx
+        .query_row("SELECT lock_vendor, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    if locks::is_manual(&vendor) {
+        return Err("Smart cards are enabled but this hotel is configured for manual keys; fix the lock vendor in Administration".into());
+    }
+    let provider = locks::provider_for(&vendor);
+    let (check_out, guest_name): (String, String) = tx
+        .query_row(
+            "SELECT b.check_out, g.full_name FROM bookings b JOIN guests g ON g.id = b.guest_id WHERE b.id = ?1",
+            params![booking_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let room_number: String = tx
+        .query_row("SELECT number FROM rooms WHERE id = ?1", params![room_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let expires_at = format!("{} {}", check_out, checkout_time);
+    let req = KeyIssueRequest {
+        booking_id: booking_id.to_string(),
+        room_id: room_id.to_string(),
+        seq: 1,
+        expires_at: expires_at.clone(),
+        guest_name: guest_name.clone(),
+        room_number: room_number.clone(),
+    };
+    let cred = provider.issue(&req)?;
+    let kid = uuid_v7();
+    tx.execute(
+        "INSERT INTO keycards (id, booking_id, room_id, card_code, vendor, status, expires_at, issued_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8)",
+        params![kid, booking_id, room_id, cred.code, cred.vendor, cred.expires_at, now_utc(), node_id(tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(tx, "keycards", &kid, "create", &cred.payload)?;
+    Ok(())
+}
+
 // ---- Rooms & rack -----------------------------------------------------------
 
 #[tauri::command]
@@ -1122,6 +1282,16 @@ pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String, toke
 #[tauri::command]
 pub fn rooms_board(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    rooms_board_impl(&conn)
+}
+
+/// The status a room card shows, derived from the database so the UI can
+/// never invent availability: out_of_order first (a broken room is out no
+/// matter what the calendar says), then an in-house guest (occupied), then
+/// a room held by a reservation covering today or arriving later
+/// (reserved), otherwise available. Housekeeping stays on the room's own
+/// state field, shown beside the status, never instead of it.
+pub fn rooms_board_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT r.id, r.number, r.state, t.name, t.rate_kobo,
@@ -1148,14 +1318,26 @@ pub fn rooms_board(db: tauri::State<Db>) -> CmdResult<Value> {
     let today = crate::db::lagos_today();
     let rows = stmt
         .query_map(params![today], |r| {
+            let state: String = r.get(2)?;
             let occ: Option<String> = r.get(5)?;
+            let next: Option<String> = r.get(7)?;
+            let status = if state == "out_of_order" {
+                "out_of_order"
+            } else if occ.as_deref() == Some("occupied") {
+                "occupied"
+            } else if occ.as_deref() == Some("reserved") || next.is_some() {
+                "reserved"
+            } else {
+                "available"
+            };
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "number": r.get::<_, String>(1)?,
-                "state": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?,
+                "state": state, "type": r.get::<_, String>(3)?,
                 "rate": r.get::<_, i64>(4)?,
+                "status": status,
                 "occupancy": occ.unwrap_or_else(|| "free".to_string()),
                 "currentGuest": r.get::<_, Option<String>>(6)?,
-                "nextGuest": r.get::<_, Option<String>>(7)?
+                "nextGuest": next
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -1284,7 +1466,7 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT b.id, b.code, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
+            "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
              FROM bookings b JOIN guests g ON g.id = b.guest_id
              WHERE b.deleted_at IS NULL AND b.status IN ('checked_in','checked_out')
              ORDER BY b.check_in, b.code",
@@ -1299,15 +1481,16 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?,
+                r.get::<_, String>(6)?,
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for b in bookings {
-        let (id, code, guest, status, check_in, check_out, adults, nights, discount) =
+        let (id, code, guest_id, guest, status, check_in, check_out, adults, nights, discount) =
             b.map_err(|e| e.to_string())?;
         let mut rooms: Vec<String> = Vec::new();
         let mut dues: i64 = 0;
@@ -1340,7 +1523,7 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
             .map_err(|e| e.to_string())?;
         let (_, balance) = billing::folio_totals_kobo(dues, 0, 0, 0, deposits, payouts);
         out.push(json!({
-            "id": id, "code": code, "guest": guest, "status": status,
+            "id": id, "code": code, "guestId": guest_id, "guest": guest, "status": status,
             "checkIn": check_in, "checkOut": check_out,
             "adults": adults, "nights": nights,
             "discountPerNight": discount, "rooms": rooms.join(", "),
@@ -1771,7 +1954,7 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     };
     let mut stmt = conn
         .prepare(
-            "SELECT b.id, b.code, b.status, b.check_in, b.check_out, b.nights, b.adults,
+            "SELECT b.id, b.code, b.status, b.check_in, b.check_out, b.nights, b.adults, b.discount_per_night_kobo,
                     COALESCE((SELECT GROUP_CONCAT(r.number) FROM booking_rooms br
                               JOIN rooms r ON r.id = br.room_id
                               WHERE br.booking_id = b.id AND br.deleted_at IS NULL), '') AS rooms,
@@ -1793,18 +1976,41 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
                 "checkOut": r.get::<_, String>(4)?,
                 "nights": r.get::<_, i64>(5)?,
                 "adults": r.get::<_, i64>(6)?,
-                "rooms": r.get::<_, String>(7)?,
-                "paid": r.get::<_, i64>(8)?
+                "discountPerNight": r.get::<_, i64>(7)?,
+                "rooms": r.get::<_, String>(8)?,
+                "paid": r.get::<_, i64>(9)?
             }))
         })
         .map_err(|e| e.to_string())?;
     let mut visits = Vec::new();
     let mut total_nights = 0i64;
     let mut total_paid = 0i64;
+    let mut total_bills = 0i64;
+    let mut visit_rows: Vec<Value> = Vec::new();
     for row in rows {
-        let visit = row.map_err(|e| e.to_string())?;
-        total_nights += visit["nights"].as_i64().unwrap_or(0);
-        total_paid += visit["paid"].as_i64().unwrap_or(0);
+        visit_rows.push(row.map_err(|e| e.to_string())?);
+    }
+    for mut visit in visit_rows {
+        // The same bill rules the booking card uses: the stay's rooms at
+        // their snapshotted rates, VAT extracted once from the room total,
+        // plus every other charge the guest was billed for.
+        let bid = visit["id"].as_str().unwrap_or_default().to_string();
+        let nights = visit["nights"].as_i64().unwrap_or(1);
+        let discount = visit["discountPerNight"].as_i64().unwrap_or(0);
+        let bill = bill_for(&conn, &bid, nights, discount)?;
+        let trc = bill["trc"].as_i64().unwrap_or(0);
+        let charges = charges_for(&conn, &bid)?;
+        let other_total: i64 = charges
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| c["amountKobo"].as_i64()).sum())
+            .unwrap_or(0);
+        let stay_total = trc + other_total;
+        let paid = visit["paid"].as_i64().unwrap_or(0);
+        visit["totalBills"] = json!(stay_total);
+        visit["balance"] = json!(stay_total - paid);
+        total_nights += nights;
+        total_paid += paid;
+        total_bills += stay_total;
         visits.push(visit);
     }
     Ok(json!({
@@ -1812,7 +2018,9 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
         "visits": visits,
         "totalVisits": visits.len(),
         "totalNights": total_nights,
-        "totalPaid": total_paid
+        "totalPaid": total_paid,
+        "totalBills": total_bills,
+        "totalBalance": total_bills - total_paid
     }))
 }
 

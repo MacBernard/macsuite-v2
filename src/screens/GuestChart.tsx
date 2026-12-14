@@ -6,13 +6,14 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { naira, todayStr } from "../lib/utils";
 import { BookingDetail } from "./Bookings";
+import GuestProfile from "../components/GuestProfile";
 import type { BookingDetail as BookingDetailT, Profile } from "../lib/types";
 
 // Guest Chart (Addendum A 3.3): the in-stay ledger. Red balance: the guest
 // owes the hotel. Green: the hotel owes the guest ("Refund due"). No colour
 // without a text label.
 type Row = {
-  id: string; code: string; guest: string; status: string;
+  id: string; guestId: string; code: string; guest: string; status: string;
   checkIn: string; checkOut: string; adults: number; nights: number;
   discountPerNight: number; rooms: string; totalDues: number; balance: number;
 };
@@ -47,6 +48,7 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
   const [page, setPage] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [cardError, setCardError] = useState("");
   const [loadError, setLoadError] = useState("");
 
@@ -56,9 +58,9 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
       .catch((e) => { setLoadError(String(e)); setLoaded(true); });
   useEffect(() => { load(); }, []);
 
-  // Every row on the chart is the guest: clicking one opens the guest card,
-  // the same card the Bookings screen opens, with folio, invoice, receipt,
-  // payments and the stay actions.
+  // Clicking a guest record opens the guest's profile (details, history,
+  // spend); each stay in that profile links to the stay's own card with
+  // folio, invoice, receipt, payments and the stay actions.
   const openCard = async (id: string) => {
     setCardError("");
     try { setDetail((await bookingGet(id)) as BookingDetailT); }
@@ -115,8 +117,8 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
             {current.map(r => {
               const t = balanceTone(r.balance);
               return (
-                <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => openCard(r.id)}
-                  title="Open this guest's card: folio, invoice, receipt and payments">
+                <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => setProfileId(r.guestId)}
+                  title="Open this guest's profile: details, history and spend">
                   <Td>
                     <div className="font-medium text-text">{r.guest}</div>
                     <div className="text-[11px] text-muted">{r.code} · {r.status === "checked_in" ? "In house" : "Checked out"}</div>
@@ -151,6 +153,12 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
           refresh={refreshCard}
         />
       )}
+
+      <GuestProfile
+        guestId={profileId}
+        onClose={() => setProfileId(null)}
+        onOpenStay={(id) => { setProfileId(null); openCard(id); }}
+      />
 
       {filtered.length > PAGE && (
         <div className="mt-3 flex items-center justify-between text-xs text-muted">

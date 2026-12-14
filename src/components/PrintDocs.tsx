@@ -9,7 +9,7 @@ import type { BookingDetail, Profile } from "../lib/types";
 import Letterhead from "./Letterhead";
 import { fmtDateTime, naira } from "../lib/utils";
 
-export type PrintDoc = "folio" | "invoice" | "receipt";
+export type PrintDoc = "folio" | "invoice" | "bill" | "receipt";
 
 export const emptyProfile: Profile = {
   hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null,
@@ -202,9 +202,19 @@ export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profi
   );
 }
 
-export function ReceiptSheet({ detail, profile }: { detail: BookingDetail; profile: Profile | null }) {
+export function ReceiptSheet({ detail, profile, paymentId = null }: { detail: BookingDetail; profile: Profile | null; paymentId?: string | null }) {
   const b = detail;
   const payments = b.payments ?? [];
+  // A per-payment receipt prints that single payment only; the stay-wide
+  // receipt keeps printing every payment on the booking.
+  const receiptFor = paymentId ? payments.filter(p => p.id === paymentId) : payments;
+  const priorDeposits = paymentId
+    ? payments.filter(p => p.category === "deposit" && p.id !== paymentId && payments.findIndex(q => q.id === p.id) < payments.findIndex(q => q.id === paymentId)).reduce((s2, p) => s2 + p.amountKobo, 0)
+    : 0;
+  const shown = receiptFor[0];
+  const balanceAfter = paymentId && shown && shown.category === "deposit"
+    ? (b.bill?.totalBills ?? b.bill?.trc ?? 0) - (priorDeposits + shown.amountKobo) + payments.filter(p => p.category === "payout").reduce((s2, p) => s2 + p.amountKobo, 0)
+    : null;
   const deposits = payments.filter(p => p.category === "deposit").reduce((s, p) => s + p.amountKobo, 0);
   const payouts = payments.filter(p => p.category === "payout").reduce((s, p) => s + p.amountKobo, 0);
   const trc = b.bill?.trc ?? 0;
@@ -239,9 +249,9 @@ export function ReceiptSheet({ detail, profile }: { detail: BookingDetail; profi
           </tr>
         </thead>
         <tbody>
-          {payments.length === 0 ? (
+          {receiptFor.length === 0 ? (
             <tr><td colSpan={5} className="py-3 text-[#666666]">No payment has been recorded for this stay yet.</td></tr>
-          ) : payments.map(p => (
+          ) : receiptFor.map(p => (
             <tr key={p.id} className="border-b border-[#EEEEEE]">
               <td className="py-2">{fmtDateTime(p.paidAt)}</td>
               <td className="capitalize">{p.category}</td>
@@ -252,7 +262,88 @@ export function ReceiptSheet({ detail, profile }: { detail: BookingDetail; profi
           ))}
         </tbody>
       </table>
+      {balanceAfter !== null && (
+        <table className="mt-4 w-full text-sm">
+          <tbody>
+            <tr className="bg-[#FAFAF7]">
+              <td className="py-1.5 text-sm font-semibold text-[#111111]">Balance remaining after this payment</td>
+              <td className="tnum py-1.5 text-right font-semibold">{naira(Math.max(balanceAfter, 0))}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
       <p className="mt-6 text-sm text-[#444444]">Thank you for choosing {profile?.hotelName || "the hotel"}. We appreciate your patronage and look forward to serving you again.</p>
+    </Sheet>
+  );
+}
+
+// The guest bill: the charges, the payments and the outstanding balance on
+// one printable sheet. Every figure comes from the booking's own bill and
+// payment rows; nothing is recalculated here.
+export function BillSheet({ detail, profile }: { detail: BookingDetail; profile: Profile | null }) {
+  const b = detail;
+  const payments = b.payments ?? [];
+  const deposits = payments.filter(p => p.category === "deposit").reduce((s, p) => s + p.amountKobo, 0);
+  const payouts = payments.filter(p => p.category === "payout").reduce((s, p) => s + p.amountKobo, 0);
+  const trc = b.bill?.trc ?? 0;
+  const charges = b.charges ?? [];
+  const sumCat = (c: string) => charges.filter(x => x.category === c).reduce((s2, x) => s2 + x.amountKobo, 0);
+  const totalBills = b.bill?.totalBills ?? trc;
+  const balance = totalBills - deposits + payouts;
+  return (
+    <Sheet profile={profile ?? emptyProfile} title="Guest Bill" docNo={`BIL-${b.code}`}>
+      <GuestBlock b={b} />
+      <table className="mt-5 w-full text-sm">
+        <thead>
+          <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+            <th className="py-2 font-semibold">Charge</th>
+            <th className="text-right font-semibold">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="bg-[#FAFAF7]"><td className="py-1.5">Accommodation ({(b.rooms ?? []).map(r => r.room).join(", ")}, {b.nights} night(s))</td><td className="tnum py-1.5 text-right">{naira(trc)}</td></tr>
+          {sumCat("restaurant") > 0 && <tr><td className="py-1.5">Restaurant</td><td className="tnum py-1.5 text-right">{naira(sumCat("restaurant"))}</td></tr>}
+          {sumCat("bar") > 0 && <tr className="bg-[#FAFAF7]"><td className="py-1.5">Bar</td><td className="tnum py-1.5 text-right">{naira(sumCat("bar"))}</td></tr>}
+          {sumCat("laundry") > 0 && <tr><td className="py-1.5">Laundry</td><td className="tnum py-1.5 text-right">{naira(sumCat("laundry"))}</td></tr>}
+          {sumCat("other") > 0 && <tr className="bg-[#FAFAF7]"><td className="py-1.5">Other services</td><td className="tnum py-1.5 text-right">{naira(sumCat("other"))}</td></tr>}
+          <tr><td className="py-1.5 font-semibold text-[#111111]">Total charges</td><td className="tnum py-1.5 text-right font-semibold">{naira(totalBills)}</td></tr>
+          {payments.length > 0 && (
+            <>
+              <tr className="bg-[#FAFAF7]"><td className="py-1.5">Payments made</td><td className="tnum py-1.5 text-right">{naira(deposits)}</td></tr>
+              {payouts > 0 && <tr><td className="py-1.5">Refunds</td><td className="tnum py-1.5 text-right">{naira(payouts)}</td></tr>}
+            </>
+          )}
+          <tr className={balance > 0 ? "" : "bg-[#FAFAF7]"}>
+            <td className="py-2 text-sm font-semibold text-[#111111]">{balance > 0 ? "Outstanding balance" : balance < 0 ? "Credit (refund due)" : "Balance"}</td>
+            <td className="tnum py-2 text-right text-base font-semibold">{naira(Math.abs(balance))}</td>
+          </tr>
+        </tbody>
+      </table>
+      {payments.length > 0 && (
+        <>
+          <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-[#666666]">Payment records</h3>
+          <table className="mt-2 w-full text-sm">
+            <thead>
+              <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+                <th className="py-2 font-semibold">Payment date</th>
+                <th className="font-semibold">Method</th>
+                <th className="font-semibold">Details</th>
+                <th className="text-right font-semibold">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map(p => (
+                <tr key={p.id} className="border-b border-[#EEEEEE]">
+                  <td className="py-2">{fmtDateTime(p.paidAt)}</td>
+                  <td className="capitalize">{p.method}</td>
+                  <td>{p.details || "-"}</td>
+                  <td className="tnum text-right font-medium">{naira(p.amountKobo)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </Sheet>
   );
 }

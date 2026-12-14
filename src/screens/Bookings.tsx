@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend,
+  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser
 } from "../api";
-import { FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
+import { BillSheet, FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -256,10 +256,24 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   // opening the guest book.
   const [guestEdit, setGuestEdit] = useState(false);
   const [guestForm, setGuestForm] = useState<Record<string, string>>({});
+  // Room change: the desk moves the guest to another room, subject to
+  // availability; the rate re-snapshots on the server from the new room's
+  // own type.
+  const [roomChange, setRoomChange] = useState<string | null>(null);
+  const [newRoomId, setNewRoomId] = useState("");
+  const [board, setBoard] = useState<RoomBoardRow[]>([]);
+  const [roomConfirm, setRoomConfirm] = useState(false);
+  // Moving a reservation's dates (an in-house stay extends instead).
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [newCheckIn, setNewCheckIn] = useState(b.checkIn);
+  // Cancelling a reservation asks once, Yes or No, before the ledger moves.
+  const [cancelConfirm, setCancelConfirm] = useState(false);
+  // A receipt for ONE payment (from the payments table) vs the stay-wide receipt.
+  const [receiptPaymentId, setReceiptPaymentId] = useState<string | null>(null);
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false);
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -302,6 +316,15 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
     setPayOpen(false); setPayAmount(""); setPayDetails("");
   };
 
+  const openRoomChange = async (bookingRoomId: string) => {
+    setRoomChange(bookingRoomId);
+    setNewRoomId("");
+    try { setBoard((await roomsBoard()) as RoomBoardRow[]); } catch (e) { setLocalError(String(e)); }
+  };
+  const availableRooms = board.filter(r => r.status === "available");
+  const changingRow = (b.rooms ?? []).find(r => r.bookingRoomId === roomChange);
+  const targetRoom = board.find(r => r.id === newRoomId);
+
   const startGuestEdit = () => {
     setGuestForm({
       fullName: b.guestName ?? "", phone: b.guestPhone ?? "", email: b.guestEmail ?? "",
@@ -329,7 +352,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface">
             <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
               <span className="text-sm font-semibold text-text">
-                {docView === "folio" ? "Guest folio" : docView === "invoice" ? "Guest invoice" : "Guest receipt"}
+                {docView === "folio" ? "Guest folio" : docView === "invoice" ? "Guest invoice" : docView === "bill" ? "Guest bill" : receiptPaymentId ? "Payment receipt" : "Guest receipt"}
               </span>
               <div className="flex items-center gap-2">
                 <Button size="sm" onClick={() => window.print()}>Print</Button>
@@ -339,7 +362,8 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             <div className="min-h-0 flex-1 overflow-y-auto bg-brand-hover/10 p-4">
               {docView === "folio" && <FolioSheet detail={b} profile={profile} />}
               {docView === "invoice" && <InvoiceSheet detail={b} profile={profile} />}
-              {docView === "receipt" && <ReceiptSheet detail={b} profile={profile} />}
+              {docView === "bill" && <BillSheet detail={b} profile={profile} />}
+              {docView === "receipt" && <ReceiptSheet detail={b} profile={profile} paymentId={receiptPaymentId} />}
             </div>
           </div>
         )}
@@ -381,14 +405,30 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <div><span className="text-muted">State</span><div className="text-text">{b.guestState || "-"}</div></div>
         <div><span className="text-muted">Country</span><div className="text-text">{b.guestCountry || "-"}</div></div>
         <div><span className="text-muted">Guest type</span><div className="text-text">{b.source === "walk_in" ? "Walk-in" : "Reservation"}</div></div>
+        <div><span className="text-muted">Guests (adults)</span><div className="tnum text-text">{b.adults ?? 1}</div></div>
       </div>
       )}
+      {b.notes ? (
+        <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted">Notes</div>
+          <p className="mt-1 whitespace-pre-wrap text-text">{b.notes}</p>
+        </div>
+      ) : null}
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
       <DataTable className="mb-5">
-        <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th></tr></thead>
+        <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th><Th /></tr></thead>
         <tbody>{(b.rooms ?? []).map((r: BookingDetailRoom, i: number) => (
-          <tr key={i}><Td>{r.room}</Td><Td>{r.type}</Td><Td className="tnum text-right">{naira(r.rate)}</Td></tr>
+          <tr key={i}>
+            <Td>{r.room}</Td><Td>{r.type}</Td><Td className="tnum text-right">{naira(r.rate)}</Td>
+            <Td className="text-right">
+              {(b.status === "reserved" || b.status === "checked_in") && (
+                <button className="text-xs text-brand hover:underline disabled:opacity-50" disabled={busy}
+                  title="Move the guest to another room; the new room must be free for every night of the stay"
+                  onClick={() => openRoomChange(r.bookingRoomId)}>Change room</button>
+              )}
+            </Td>
+          </tr>
         ))}
         </tbody>
       </DataTable>
@@ -481,7 +521,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
       <DataTable className="mb-2">
-        <thead><tr><Th>Date &amp; time</Th><Th>Category</Th><Th>Method</Th><Th>Details</Th><Th className="text-right">Amount</Th></tr></thead>
+        <thead><tr><Th>Date &amp; time</Th><Th>Category</Th><Th>Method</Th><Th>Details</Th><Th className="text-right">Amount</Th><Th /></tr></thead>
         <tbody>
           {payments.length === 0 ? (
             <tr><td colSpan={5} className="px-4 py-3 text-center text-sm text-muted">No payment recorded yet. Deposit now shows here and on the folio.</td></tr>
@@ -492,6 +532,11 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
               <Td className="capitalize">{x.method}</Td>
               <Td>{x.details || "-"}</Td>
               <Td className="tnum text-right font-medium">{naira(x.amountKobo)}</Td>
+              <Td className="text-right">
+                <button className="text-xs text-brand hover:underline disabled:opacity-50" disabled={busy}
+                  title="Print the receipt for this single payment"
+                  onClick={() => { setReceiptPaymentId(x.id); setDocView("receipt"); }}>Receipt</button>
+              </Td>
             </tr>
           ))}
         </tbody>
@@ -587,23 +632,93 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         </div>
       )}
 
+      {moveOpen && (
+        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Move reservation dates</h3>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="New check-in date">
+              <Input type="date" value={newCheckIn} min={todayStr()} onChange={e => setNewCheckIn(e.target.value)} />
+            </Field>
+            <Button onClick={() => act(() => bookingMove(b.id, newCheckIn))} disabled={busy || newCheckIn < todayStr() || newCheckIn === b.checkIn}>Save new dates</Button>
+            <Button variant="ghost" onClick={() => { setMoveOpen(false); setNewCheckIn(b.checkIn); }}>Close</Button>
+          </div>
+          <p className="mt-2 text-xs text-muted">The reservation keeps the same rooms, nights and rate; only the whole stay shifts. The availability guard names the exact room and date if something already holds a night.</p>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "folio" ? null : "folio"))}>Guest folio</Button>
-        <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "invoice" ? null : "invoice"))}>Guest invoice</Button>
-        <Button variant={docView === "receipt" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "receipt" ? null : "receipt"))}>Guest receipt</Button>
+        <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
+        <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
+        <Button variant={docView === "bill" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
+        <Button variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
         {b.status === "reserved" && (
           <>
             <Button onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
-            <Button variant="ghost" onClick={() => act(() => bookingCancel(b.id))} disabled={busy}>Cancel booking</Button>
+            <Button variant="ghost" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel booking</Button>
           </>
         )}
         {b.status === "checked_in" && (
           <Button onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
         )}
         {(b.status === "reserved" || b.status === "checked_in") && (
-          <Button variant="ghost" className="ml-auto" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
+          <>
+            <Button variant="ghost" className="ml-auto" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
+            {b.status === "reserved" && (
+              <Button variant="ghost" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
+            )}
+          </>
         )}
       </div>
+
+      {roomChange && (
+        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Change room</h3>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label={`Moving room ${changingRow?.room ?? ""} to`}>
+              <Select value={newRoomId} onChange={e => setNewRoomId(e.target.value)}>
+                <option value="">Select an available room…</option>
+                {availableRooms.map(r => (
+                  <option key={r.id} value={r.id}>{r.number} · {r.type} · {naira(r.rate)} / night</option>
+                ))}
+              </Select>
+            </Field>
+            <Button onClick={() => setRoomConfirm(true)} disabled={busy || !newRoomId}>Review change</Button>
+            <Button variant="ghost" onClick={() => { setRoomChange(null); setNewRoomId(""); }}>Close</Button>
+          </div>
+          <p className="mt-2 text-xs text-muted">Only rooms free for every night of the stay are listed. The rate re-snapshots to the new room's own type rate; an in-house move hands the key over. {b.status === "checked_in" ? "" : "The guest's check-in guard still applies on the arrival day."}</p>
+        </div>
+      )}
+
+      {roomConfirm && targetRoom && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
+            <h3 className="text-base font-semibold text-text">Confirm the room change</h3>
+            <p className="mt-2 text-sm text-muted">
+              Move room <span className="font-semibold text-text">{changingRow?.room}</span> to <span className="font-semibold text-text">{targetRoom.number} ({targetRoom.type})</span> for {b.checkIn} to {b.checkOut}? The new rate is <span className="tnum font-semibold text-text">{naira(targetRoom.rate)}</span> per night.
+            </p>
+            <p className="mt-1 text-xs text-muted">Recorded by {sessionUser() || "Reception"}.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setRoomConfirm(false)}>No</Button>
+              <Button onClick={async () => { setRoomConfirm(false); const rid = newRoomId; const brid = roomChange!; setRoomChange(null); setNewRoomId(""); await act(() => bookingChangeRoom(b.id, brid, rid)); }} disabled={busy}>Yes</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cancelConfirm && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
+            <h3 className="text-base font-semibold text-text">Cancel this reservation</h3>
+            <p className="mt-2 text-sm text-muted">
+              Cancel reservation <span className="font-semibold text-text">{b.code}</span> for {b.guestName}? The rooms free up immediately; any active keycards are deactivated.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setCancelConfirm(false)}>No</Button>
+              <Button onClick={async () => { setCancelConfirm(false); await act(() => bookingCancel(b.id)); }} disabled={busy}>Yes, cancel it</Button>
+            </div>
+          </div>
+        </div>
+      )}
         </div>
       </div>
     </Drawer>

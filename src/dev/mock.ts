@@ -5,7 +5,7 @@
 import { todayStr, addDays, toKobo } from "../lib/utils";
 import { roomLineTotalKobo, vatExtractKobo } from "../lib/billing";
 import type {
-  Booking, BookingRoom, Guest, HousekeepingTask, Keycard, Memo, Ok, Payment, Profile, Room, RoomType
+  Booking, BookingRoom, Guest, HousekeepingTask, Keycard, Memo, Ok, Payment, Profile, Room, RoomType, RoomBoardRow
 } from "../lib/types";
 
 // Other charges a stay incurs outside the room rate (restaurant, bar,
@@ -305,7 +305,12 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
         const cur = covers.sort((a, b) => (a.status === "checked_in" ? 0 : 1) - (b.status === "checked_in" ? 0 : 1) || a.checkIn.localeCompare(b.checkIn))[0];
         const nxt = state.bookingRooms.filter(br => br.roomId === r.id).map(br => state.bookings.find(b => b.id === br.bookingId)!).filter(b => b && b.status === "reserved" && b.checkIn > today).sort((a, b) => a.checkIn.localeCompare(b.checkIn))[0];
         const name = (x?: Booking) => (x ? state.guests.find(g => g.id === x.guestId)!.fullName : null);
+        const status: RoomBoardRow["status"] = r.state === "out_of_order" ? "out_of_order"
+          : cur && cur.status === "checked_in" ? "occupied"
+          : (cur && cur.status === "reserved") || nxt ? "reserved"
+          : "available";
         return { id: r.id, number: r.number, state: r.state, type: t.name, rate: t.rateKobo,
+          status,
           occupancy: cur ? (cur.status === "checked_in" ? "occupied" : "reserved") : "free",
           currentGuest: name(cur), nextGuest: name(nxt) };
       }) as T;
@@ -338,7 +343,7 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       const guest = state.guests.find(g => g.id === b.guestId)!;
       return {
         id: b.id, code: b.code, guestId: b.guestId, status: b.status, source: b.source, checkIn: b.checkIn, checkOut: b.checkOut,
-        nights: b.nights, discountPerNight: b.discountPerNightKobo, notes: b.notes, createdBy: b.createdBy, createdAt: b.createdAt,
+        nights: b.nights, adults: b.adults, discountPerNight: b.discountPerNightKobo, notes: b.notes, createdBy: b.createdBy, createdAt: b.createdAt,
         guestName: guest.fullName, guestPhone: guest.phone, guestEmail: guest.email,
         guestAddress: guest.address, guestIdType: guest.idType, guestIdNumber: guest.idNumber,
         guestGender: guest.gender ?? "", guestState: guest.state ?? "", guestCountry: guest.country ?? "",
@@ -348,7 +353,7 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
         })),
         rooms: state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
           const r = state.rooms.find(x => x.id === br.roomId)!;
-          return { roomId: r.id, room: r.number, type: state.roomTypes.find(t => t.id === r.typeId)!.name, rate: br.rateKobo };
+          return { bookingRoomId: br.id, roomId: r.id, room: r.number, type: state.roomTypes.find(t => t.id === r.typeId)!.name, rate: br.rateKobo };
         }),
         charges: state.charges.filter(x => x.bookingId === b.id && !x.deletedAt).map(x => ({
           id: x.id, category: x.category, description: x.description,
@@ -475,6 +480,35 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       b.checkOut = newCo;
       for (const k of state.keycards.filter(x => x.bookingId === b.id && x.status === "active")) k.expiresAt = newCo + " " + state.profile.checkoutTime;
       return { ok: true, id: b.id, nights: b.nights } as unknown as T;
+    }
+
+    case "booking_change_room": {
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      if (!b) throw "Booking not found";
+      if (b.status !== "reserved" && b.status !== "checked_in") throw "Only a reservation or an in-house stay can change rooms";
+      const newRoom = state.rooms.find(r => r.id === argStr(args, "newRoomId"));
+      if (!newRoom) throw "The new room was not found";
+      if (newRoom.state === "out_of_order") throw "Room " + newRoom.number + " is out of order and cannot take a guest";
+      const br = state.bookingRooms.find(x => x.id === argStr(args, "bookingRoomId") && x.bookingId === b.id);
+      if (!br) throw "That room assignment was not found on this booking";
+      const oldRoom = state.rooms.find(r => r.id === br.roomId)!;
+      if (br.roomId === newRoom.id) return ok() as T;
+      if (state.bookingRooms.some(x => x.bookingId === b.id && x.id !== br.id && x.roomId === newRoom.id)) throw "Room " + newRoom.number + " is already on this booking";
+      for (let i = 0; i < b.nights; i++) {
+        const d = addDays(b.checkIn, i);
+        const clash = state.bookingRooms.some(x => {
+          if (x.roomId !== newRoom.id || x.bookingId === b.id) return false;
+          const ob = state.bookings.find(y => y.id === x.bookingId);
+          return !!ob && (ob.status === "reserved" || ob.status === "checked_in") && ob.checkIn <= d && d < ob.checkOut;
+        });
+        if (clash) throw `Room ${newRoom.number} is already booked for ${d}`;
+      }
+      if (b.status === "checked_in") {
+        state.keycards.filter(k => k.bookingId === b.id && k.roomId === br.roomId && k.status === "active").forEach(k => { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); });
+      }
+      br.roomId = newRoom.id;
+      br.rateKobo = state.roomTypes.find(t => t.id === newRoom.typeId)!.rateKobo;
+      return ok() as T;
     }
 
     case "booking_move": {
@@ -607,7 +641,7 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
           const deposits = state.payments.filter(pm => pm.bookingId === b.id && pm.category === "deposit").reduce((t, pm) => t + pm.amountKobo, 0);
           const payouts = state.payments.filter(pm => pm.bookingId === b.id && pm.category === "payout").reduce((t, pm) => t + pm.amountKobo, 0);
           return {
-            id: b.id, code: b.code, guest: guest.fullName, status: b.status,
+            id: b.id, guestId: b.guestId, code: b.code, guest: guest.fullName, status: b.status,
             checkIn: b.checkIn, checkOut: b.checkOut, adults: b.adults, nights: b.nights,
             discountPerNight: b.discountPerNightKobo,
             rooms: lines.map(l => l.number).join(", "),
@@ -726,14 +760,21 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
             .map(br => state.rooms.find(r => r.id === br.roomId)!.number).join(", ");
           const paid = state.payments.filter(p => p.bookingId === b.id)
             .reduce((t, p) => t + (p.category === "deposit" ? p.amountKobo : -p.amountKobo), 0);
-          return { id: b.id, code: b.code, status: b.status, checkIn: b.checkIn, checkOut: b.checkOut, nights: b.nights, adults: b.adults, rooms, paid };
+          const roomsTotal = state.bookingRooms.filter(br => br.bookingId === b.id)
+            .reduce((t, br) => t + roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights), 0);
+          const other = state.charges.filter(c => c.bookingId === b.id && !c.deletedAt)
+            .reduce((t, c) => t + c.amountKobo, 0);
+          const totalBills = roomsTotal + other;
+          return { id: b.id, code: b.code, status: b.status, checkIn: b.checkIn, checkOut: b.checkOut, nights: b.nights, adults: b.adults, rooms, paid, totalBills, balance: totalBills - paid };
         });
       return {
         guest: { id: g.id, fullName: g.fullName, phone: g.phone, email: g.email, address: g.address, idType: g.idType, idNumber: g.idNumber, notes: g.notes, gender: g.gender ?? "", state: g.state ?? "", country: g.country ?? "", vip: !!g.vip, preferences: g.preferences ?? "", createdAt: null },
         visits,
         totalVisits: visits.length,
         totalNights: visits.reduce((t, v) => t + v.nights, 0),
-        totalPaid: visits.reduce((t, v) => t + v.paid, 0)
+        totalPaid: visits.reduce((t, v) => t + v.paid, 0),
+        totalBills: visits.reduce((t, v) => t + v.totalBills, 0),
+        totalBalance: visits.reduce((t, v) => t + v.balance, 0)
       } as T;
     }
 

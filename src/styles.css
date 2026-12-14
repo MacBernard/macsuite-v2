@@ -31,6 +31,16 @@
   --s-occupied: #2F6FB0;  --s-reserved: #C98A1B;
   --s-available: var(--surface);  --s-ooo: #8A948F;
 
+  /* Room-status colours (Stage 1 UI corrections, Benedict's palette):
+     the room card itself carries the status; housekeeping stays a separate
+     chip. Fixed identity colours, the same in light and dark, with a dark
+     ink that keeps text readable on all four pastels. */
+  --room-available: #91F1F5;
+  --room-occupied: #91F58D;
+  --room-reserved: #FFD592;
+  --room-ooo: #FF9292;
+  --room-ink: #1A2B22;
+
   --radius: 8px;  --radius-sm: 6px;
   --font: "Inter Variable", Inter, "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
@@ -69,6 +79,11 @@ body { background: var(--bg); color: var(--text); font-family: var(--font); }
   --color-occupied: var(--s-occupied);
   --color-reserved: var(--s-reserved);
   --color-ooo: var(--s-ooo);
+  --color-room-available: var(--room-available);
+  --color-room-occupied: var(--room-occupied);
+  --color-room-reserved: var(--room-reserved);
+  --color-room-ooo: var(--room-ooo);
+  --color-room-ink: var(--room-ink);
   --radius-card: var(--radius);
   --radius-control: var(--radius-sm);
   --radius-pill: 999px;

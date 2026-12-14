@@ -8,9 +8,10 @@ import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 
 const SPAN_TONE: Record<string, string> = {
-  // Staying: solid house colour with light text; Reserved: solid amber.
-  checked_in: "bg-occupied text-surface font-semibold",
-  reserved: "bg-reserved text-surface font-semibold"
+  // The same status palette the room cards use: a stay is green, a
+  // reservation amber, always with the guest's name readable on it.
+  checked_in: "bg-room-occupied text-room-ink font-semibold",
+  reserved: "bg-room-reserved text-room-ink font-semibold"
 };
 
 export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotelName: string; onQuickBook: (p: NewBookingPrefill) => void; refreshKey: number }) {
@@ -38,11 +39,11 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   useEffect(() => { (async () => setMemos((await memoList()) as Memo[]))(); }, []);
 
   const tiles = [
-    { label: "Occupied", value: stats?.occupied ?? 0, tone: "bg-occupied/15 text-occupied border border-occupied/40" },
-    { label: "Arrivals today", value: stats?.arrival ?? 0, tone: "bg-reserved/15 text-reserved border border-reserved/40" },
+    { label: "Occupied", value: stats?.occupied ?? 0, tone: "bg-room-occupied/60 text-room-ink border border-room-occupied" },
+    { label: "Arrivals today", value: stats?.arrival ?? 0, tone: "bg-room-reserved/60 text-room-ink border border-room-reserved" },
     { label: "Due out today", value: stats?.checkingOut ?? 0, tone: "bg-brand-soft text-brand-text" },
-    { label: "Available", value: stats?.available ?? 0, tone: "bg-ok/15 text-ok border border-ok/40" },
-    { label: "Out of order", value: stats?.outOfOrder ?? 0, tone: "bg-ooo/15 text-muted border border-ooo/40" }
+    { label: "Available", value: stats?.available ?? 0, tone: "bg-room-available/60 text-room-ink border border-room-available" },
+    { label: "Out of order", value: stats?.outOfOrder ?? 0, tone: "bg-room-ooo/60 text-room-ink border border-room-ooo" }
   ];
 
   // Column index lookup for the drop target.
@@ -104,8 +105,8 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
             <div className="flex items-center gap-2 text-xs text-muted">
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-occupied" /> Staying</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-reserved" /> Reserved</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
               <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag across free nights for a range · drag a reserved bar to its new date · drag a guest bar to extend</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}

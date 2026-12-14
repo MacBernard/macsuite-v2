@@ -47,7 +47,7 @@ export type BookingRow = {
   checkIn: string; checkOut: string; nights: number; roomCount: number; discountPerNight: number;
 };
 
-export type BookingDetailRoom = { roomId: string; room: string; type: string; rate: number };
+export type BookingDetailRoom = { bookingRoomId: string; roomId: string; room: string; type: string; rate: number };
 export type BookingDetailKeycard = {
   id: string; room: string; cardCode: string; vendor: string; status: string;
   issuedAt: string; expiresAt: string; deactivatedAt: string | null;
@@ -62,7 +62,7 @@ export type BookingCharge = {
 };
 export type BookingDetail = {
   id: string; code: string; status: string; source: string; checkIn: string; checkOut: string;
-  nights: number; discountPerNight: number; notes: string; createdBy: string; createdAt: string;
+  nights: number; adults?: number; discountPerNight: number; notes: string; createdBy: string; createdAt: string;
   guestName: string; guestPhone: string; guestEmail: string;
   guestId: string; guestAddress: string; guestIdType: string; guestIdNumber: string;
   guestGender?: string; guestState?: string; guestCountry?: string;
@@ -73,6 +73,9 @@ export type BookingDetail = {
 
 export type RoomBoardRow = {
   id: string; number: string; state: string; type: string; rate: number;
+  // The status the room card shows, derived on the server from the live
+  // calendar: out_of_order > occupied > reserved > available.
+  status: "available" | "occupied" | "reserved" | "out_of_order";
   occupancy: "occupied" | "reserved" | "free";
   currentGuest: string | null; nextGuest: string | null;
 };
@@ -90,7 +93,7 @@ export type DashboardStats = {
 };
 
 export type ChartRow = {
-  code: string; guestName: string; room: string; status: string; checkIn: string; checkOut: string;
+  guestId: string; code: string; guestName: string; room: string; status: string; checkIn: string; checkOut: string;
   ratePerNight: number; nights: number; discountPerNight: number;
   totalDues: number; deposits: number; payouts: number; balance: number;
 };
