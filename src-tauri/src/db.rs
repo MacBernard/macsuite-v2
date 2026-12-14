@@ -295,6 +295,11 @@ impl Db {
     /// path the real file-backed database and the in-memory test database
     /// both run, so tests exercise exactly what an install runs.
     pub fn prepare(conn: &mut Connection) -> Result<(), String> {
+        // Enforce the declared foreign keys on every connection: an orphan
+        // row (a charge for a booking that does not exist) must be
+        // impossible, not merely unlikely. SQLite honours this pragma per
+        // connection, so it is set here where every connection is prepared.
+        conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(|e| e.to_string())?;
         conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
         // The hotel logo joined the profile after some dev databases were
         // created; add the column in place when it is missing. Fresh
