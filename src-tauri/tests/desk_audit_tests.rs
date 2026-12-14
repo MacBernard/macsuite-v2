@@ -1,0 +1,160 @@
+//! Integration tests for the audit defects (AUD-01, AUD-02, AUD-05, AUD-12)
+//! and the surrounding desk workflow, run against a real SQLite database
+//! (in memory, full production schema). Committed RED on purpose: the AUD
+//! tests document the defects found in the Dec 14 audit and must fail until
+//! their fixes land; the baseline tests must pass throughout.
+
+use macsuite_lib::desk::{
+    booking_check_in_impl, booking_check_out_impl, booking_create_impl, booking_extend_impl,
+    booking_move_impl, room_type_add_impl, setup_complete_impl,
+};
+use macsuite_lib::{lagos_today, open_in_memory};
+use rusqlite::{params, Connection};
+use serde_json::json;
+
+fn db() -> Connection {
+    open_in_memory().expect("test database opens")
+}
+
+fn seed(conn: &Connection) {
+    conn.execute("INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES ('t1','Standard',19250,'2026-12-14T00:00:00Z','node1')", []).unwrap();
+    for (rid, num) in [("r101", "101"), ("r102", "102"), ("r201", "201")] {
+        conn.execute("INSERT INTO rooms (id, number, type_id, state, updated_at, origin_node) VALUES (?1, ?2, 't1', 'ready', '2026-12-14T00:00:00Z', 'node1')", params![rid, num]).unwrap();
+    }
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s2','Reception One','reception','Reception','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1', 'Test Hotel', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '12:00', '{"accommodation":true}', 'manual', 1, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z', 'node1')", []).unwrap();
+}
+
+/// A date `offset` days from today (Lagos), so the tests never rot with the calendar.
+fn day(offset: i64) -> String {
+    (chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap() + chrono::Duration::days(offset)).to_string()
+}
+
+fn make_booking(conn: &mut Connection, room: &str, check_in: &str, check_out: &str) -> String {
+    let payload = json!({
+        "checkIn": check_in, "checkOut": check_out, "source": "reservation",
+        "rooms": [{"roomId": room}],
+        "guest": {"fullName": "Test Guest", "phone": "08000000001"},
+        "checkInNow": false
+    });
+    let res = booking_create_impl(conn, payload, "manager".to_string()).expect("booking seeds");
+    res["id"].as_str().unwrap().to_string()
+}
+
+fn live_nights(conn: &Connection, booking_id: &str) -> Vec<String> {
+    let mut stmt = conn.prepare("SELECT date FROM booking_nights WHERE booking_id = ?1 AND deleted_at IS NULL ORDER BY date").unwrap();
+    stmt.query_map(params![booking_id], |r| r.get::<_, String>(0)).unwrap().map(|r| r.unwrap()).collect()
+}
+
+// ---- Baseline: the surrounding workflow must keep working ----
+
+#[test]
+fn baseline_check_in_guards_refuse_early_arrival() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let err = booking_check_in_impl(&mut conn, id, "manager".to_string()).unwrap_err();
+    assert!(err.contains("check-in opens on the arrival day"), "got: {err}");
+}
+
+#[test]
+fn baseline_check_in_then_checkout_releases_nights_and_dirties_room() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(0), &day(2));
+    booking_check_in_impl(&mut conn, id.clone(), "manager".to_string()).expect("check in");
+    booking_check_out_impl(&mut conn, id.clone(), "manager".to_string()).expect("check out");
+    let live = live_nights(&conn, &id);
+    assert!(live.is_empty(), "nights must be released, got {live:?}");
+    let status: String = conn.query_row("SELECT status FROM bookings WHERE id = ?1", params![id], |r| r.get(0)).unwrap();
+    assert_eq!(status, "checked_out");
+    let room_state: String = conn.query_row("SELECT state FROM rooms WHERE id = 'r101'", [], |r| r.get(0)).unwrap();
+    assert_eq!(room_state, "dirty");
+}
+
+#[test]
+fn baseline_extend_adds_exactly_the_new_nights() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    booking_extend_impl(&mut conn, id.clone(), day(10), "manager".to_string()).expect("extend");
+    assert_eq!(live_nights(&conn, &id), vec![day(6), day(7), day(8), day(9)]);
+}
+
+// ---- AUD-01: booking_move writes the wrong nights ----
+
+#[test]
+fn aud01_moving_forward_holds_every_night_of_the_new_span() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    booking_move_impl(&mut conn, id.clone(), day(11), "manager".to_string()).expect("move forward");
+    assert_eq!(live_nights(&conn, &id), vec![day(11), day(12)], "a moved reservation must hold every night of its new span");
+}
+
+#[test]
+fn aud01_moving_backward_holds_exactly_the_new_span() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    booking_move_impl(&mut conn, id.clone(), day(1), "manager".to_string()).expect("move backward");
+    assert_eq!(live_nights(&conn, &id), vec![day(1), day(2)], "the room must not be held past the new check-out");
+}
+
+#[test]
+fn aud01_moving_into_an_occupied_span_is_refused_and_rolls_back() {
+    let mut conn = db();
+    seed(&conn);
+    let a = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let _c = make_booking(&mut conn, "r101", &day(20), &day(22));
+    let err = booking_move_impl(&mut conn, a.clone(), day(20), "manager".to_string()).unwrap_err();
+    assert!(err.contains("already booked"), "got: {err}");
+    assert_eq!(live_nights(&conn, &a), vec![day(6), day(7)], "a refused move must roll back to the original nights");
+}
+
+// ---- AUD-02: repeated setup wipes operational data ----
+
+#[test]
+fn aud02_repeated_setup_is_refused_and_keeps_rooms() {
+    let mut conn = db();
+    let payload = json!({
+        "profile": {"hotelName": "Test Hotel", "logoDataUrl": ""},
+        "features": {}, "lockVendor": "",
+        "roomTypes": [{"name": "Standard", "rateKobo": 19250}],
+        "rooms": [{"number": "101", "typeName": "Standard"}],
+        "staff": [{"fullName": "Manager", "username": "manager", "role": "Manager", "password": "dev"}]
+    });
+    setup_complete_impl(&mut conn, payload.clone()).expect("first setup succeeds");
+    let rooms: i64 = conn.query_row("SELECT COUNT(*) FROM rooms", [], |r| r.get(0)).unwrap();
+    assert_eq!(rooms, 1);
+    let err = setup_complete_impl(&mut conn, payload).unwrap_err();
+    assert!(err.contains("already set up"), "got: {err}");
+    let rooms: i64 = conn.query_row("SELECT COUNT(*) FROM rooms", [], |r| r.get(0)).unwrap();
+    assert_eq!(rooms, 1, "repeated setup must not delete rooms");
+    let profiles: i64 = conn.query_row("SELECT COUNT(*) FROM hotel_profile", [], |r| r.get(0)).unwrap();
+    assert_eq!(profiles, 1, "repeated setup must not duplicate the profile");
+}
+
+// ---- AUD-05: rate-bearing configuration is unguarded ----
+
+#[test]
+fn aud05_room_type_change_is_refused_without_authorization() {
+    let mut conn = db();
+    seed(&conn);
+    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000).unwrap_err();
+    assert!(err.contains("not allowed") || err.contains("Sign in"), "got: {err}");
+}
+
+// ---- AUD-12: foreign keys are declared but unenforced ----
+
+#[test]
+fn aud12_foreign_keys_reject_orphan_financial_rows() {
+    let conn = db();
+    seed(&conn);
+    let res = conn.execute(
+        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at, origin_node) VALUES ('c-orphan', 'no-such-booking', 'bar', 'x', 100, 'manager', '', '', 'node1')",
+        [],
+    );
+    assert!(res.is_err(), "a charge for a nonexistent booking must be rejected by the database");
+}
