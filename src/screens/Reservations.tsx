@@ -65,7 +65,7 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
             <tr key={row.id} className="cursor-pointer hover:bg-brand-soft"
               onClick={async () => {
                 setError("");
-                try { setDetail((await bookingGet(row.id)) as BookingDetailT); } catch (e) { setError(String(e)); }
+                try { setDetail((await bookingGet(row.original.id)) as BookingDetailT); } catch (e) { setError(String(e)); }
               }}
               title="Open this reservation's card: check it in, extend it, print the folio">
               {row.getVisibleCells().map(c => <Td key={c.id} className="tnum">{flexRender(c.column.columnDef.cell, c.getContext())}</Td>)}
