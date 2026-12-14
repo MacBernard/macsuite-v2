@@ -222,10 +222,10 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       // Dev bridge: the username decides the role, as in the real seed.
       const username = argStr(args, "username").trim().toLowerCase();
       if (username === "bernard") {
-        return { ok: true, role: "Developer", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as T;
+        return { ok: true, role: "Developer", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent, token: "dev-session" } as T;
       }
       if (username === "reception") {
-        return { ok: true, role: "Receptionist", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as T;
+        return { ok: true, role: "Receptionist", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent, token: "dev-session" } as T;
       }
       return { ok: false, error: "Incorrect username or password" } as T;
     }

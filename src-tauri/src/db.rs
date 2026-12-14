@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
-use crate::desk::require_role;
 
 pub struct Db(pub Mutex<Connection>);
 
@@ -201,6 +200,13 @@ CREATE TABLE IF NOT EXISTS charges (
   amount_kobo INTEGER NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT '',
   __SYNC
+);
+-- Sessions the backend itself issues at login. A state-changing command
+-- resolves who is acting from the token it issued, never from a username
+-- the frontend claims (addendum SEC-3; audit finding AUD-04).
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY, username TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL
 );
 -- Audit trail (addendum SEC-2): who, when, before and after, for payments,
 -- refunds, discounts, VAT exemptions and room-state changes.
@@ -553,6 +559,44 @@ pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<V
 }
 
 
+/// Issue a fresh backend-signed session for a username that just proved
+/// itself at login. Sessions live 12 hours; every state-changing command
+/// resolves its actor from the token, never from a client-claimed name.
+pub fn issue_session(conn: &Connection, username: &str, hours: i64) -> Result<String, String> {
+    let token = uuid_v7();
+    let expires = (chrono::Utc::now() + chrono::Duration::hours(hours))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    conn.execute(
+        "INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        params![token, username, now_utc(), expires],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(token)
+}
+
+/// Resolve the actor of a state-changing command from the session token the
+/// client presents, checking the role server-side. A token the backend did
+/// not issue, or one that has expired, is refused.
+pub fn require_session(conn: &Connection, token: &str, allowed: &[&str]) -> Result<String, String> {
+    let username: String = conn
+        .query_row(
+            "SELECT username FROM sessions WHERE token = ?1 AND expires_at > ?2",
+            params![token, now_utc()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Sign in again: your session has expired or is not recognised".to_string())?;
+    let role = staff_role(conn, &username)
+        .ok_or_else(|| "Sign in again: this account is no longer active".to_string())?;
+    if role == "Developer" || allowed.contains(&role.as_str()) {
+        Ok(username)
+    } else {
+        Err(format!("Your role ({}) is not allowed to do this; sign in with an account that can", role))
+    }
+}
+
 #[tauri::command]
 pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
@@ -564,7 +608,8 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
     match row {
         Ok((role, hash, hotel, pbrand, paccent)) => {
             if verify_and_upgrade(&conn, &password, &username, &hash) {
-                Ok(json!({ "ok": true, "role": role, "hotel_name": hotel, "paletteBrand": pbrand, "paletteAccent": paccent }))
+                let token = issue_session(&conn, &username, 12).map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true, "role": role, "hotel_name": hotel, "paletteBrand": pbrand, "paletteAccent": paccent, "token": token }))
             } else {
                 Ok(json!({ "ok": false, "error": "Incorrect username or password" }))
             }
@@ -755,13 +800,13 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, actor: String) -> CmdResult<Value> {
+pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     room_type_add_impl(&mut conn, name, rate_kobo, actor)
 }
 
-pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, actor: String) -> CmdResult<Value> {
-    let actor = require_role(&conn, &actor, &ADMIN_ROLES)?;
+pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     let existing: Option<String> = tx
@@ -787,13 +832,13 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, a
 
 
 #[tauri::command]
-pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, actor: String) -> CmdResult<Value> {
+pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     room_add_impl(&mut conn, number, type_name, actor)
 }
 
-pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, actor: String) -> CmdResult<Value> {
-    let actor = require_role(&conn, &actor, &ADMIN_ROLES)?;
+pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let tid: String = tx
         .query_row("SELECT id FROM room_types WHERE name = ?1", params![type_name], |r| r.get(0))

@@ -268,7 +268,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
               <Input value={memoDraft} onChange={e => setMemoDraft(e.target.value)} placeholder="New memo" className="h-8 text-xs" />
               <Button size="sm" onClick={async () => {
                 if (!memoDraft.trim()) return;
-                await memoAdd(memoDraft.trim(), "Reception");
+                await memoAdd(memoDraft.trim());
                 setMemos((await memoList()) as Memo[]); setMemoDraft("");
               }}>Post</Button>
             </div>

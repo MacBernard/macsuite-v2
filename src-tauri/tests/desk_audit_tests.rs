@@ -8,7 +8,7 @@ use macsuite_lib::desk::{
     booking_check_in_impl, booking_create_impl, booking_extend_impl, booking_move_impl,
     checkout_in_tx,
 };
-use macsuite_lib::{lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
+use macsuite_lib::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
 
@@ -38,8 +38,13 @@ fn make_booking(conn: &mut Connection, room: &str, check_in: &str, check_out: &s
         "guest": {"fullName": "Test Guest", "phone": "08000000001"},
         "checkInNow": false
     });
-    let res = booking_create_impl(conn, payload, "manager".to_string()).expect("booking seeds");
+    let res = booking_create_impl(conn, payload, session(conn, "manager")).expect("booking seeds");
     res["id"].as_str().unwrap().to_string()
+}
+
+/// A real backend-issued session for a seeded staff account.
+fn session(conn: &Connection, username: &str) -> String {
+    issue_session(conn, username, 1).expect("session issues")
 }
 
 fn live_nights(conn: &Connection, booking_id: &str) -> Vec<String> {
@@ -54,7 +59,7 @@ fn baseline_check_in_guards_refuse_early_arrival() {
     let mut conn = db();
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
-    let err = booking_check_in_impl(&mut conn, id, "manager".to_string()).unwrap_err();
+    let err = booking_check_in_impl(&mut conn, id, session(&conn, "manager")).unwrap_err();
     assert!(err.contains("check-in opens on the arrival day"), "got: {err}");
 }
 
@@ -63,7 +68,7 @@ fn baseline_check_in_then_checkout_releases_nights_and_dirties_room() {
     let mut conn = db();
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(0), &day(2));
-    booking_check_in_impl(&mut conn, id.clone(), "manager".to_string()).expect("check in");
+    booking_check_in_impl(&mut conn, id.clone(), session(&conn, "manager")).expect("check in");
     // Tomorrow morning's desk checkout, driven through the same core the
     // 12:00 auto-close uses (it takes `today` as a parameter).
     {
@@ -85,7 +90,7 @@ fn baseline_extend_adds_exactly_the_new_nights() {
     let mut conn = db();
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
-    booking_extend_impl(&mut conn, id.clone(), day(10), "manager".to_string()).expect("extend");
+    booking_extend_impl(&mut conn, id.clone(), day(10), session(&conn, "manager")).expect("extend");
     assert_eq!(live_nights(&conn, &id), vec![day(6), day(7), day(8), day(9)]);
 }
 
@@ -96,7 +101,7 @@ fn aud01_moving_forward_holds_every_night_of_the_new_span() {
     let mut conn = db();
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
-    booking_move_impl(&mut conn, id.clone(), day(11), "manager".to_string()).expect("move forward");
+    booking_move_impl(&mut conn, id.clone(), day(11), session(&conn, "manager")).expect("move forward");
     assert_eq!(live_nights(&conn, &id), vec![day(11), day(12)], "a moved reservation must hold every night of its new span");
 }
 
@@ -105,7 +110,7 @@ fn aud01_moving_backward_holds_exactly_the_new_span() {
     let mut conn = db();
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
-    booking_move_impl(&mut conn, id.clone(), day(1), "manager".to_string()).expect("move backward");
+    booking_move_impl(&mut conn, id.clone(), day(1), session(&conn, "manager")).expect("move backward");
     assert_eq!(live_nights(&conn, &id), vec![day(1), day(2)], "the room must not be held past the new check-out");
 }
 
@@ -115,7 +120,7 @@ fn aud01_moving_into_an_occupied_span_is_refused_and_rolls_back() {
     seed(&conn);
     let a = make_booking(&mut conn, "r101", &day(6), &day(8));
     let _c = make_booking(&mut conn, "r101", &day(20), &day(22));
-    let err = booking_move_impl(&mut conn, a.clone(), day(20), "manager".to_string()).unwrap_err();
+    let err = booking_move_impl(&mut conn, a.clone(), day(20), session(&conn, "manager")).unwrap_err();
     assert!(err.contains("already booked"), "got: {err}");
     assert_eq!(live_nights(&conn, &a), vec![day(6), day(7)], "a refused move must roll back to the original nights");
 }
@@ -150,11 +155,46 @@ fn aud05_room_type_change_is_refused_without_authorization() {
     let mut conn = db();
     seed(&conn);
     // Reception may not touch rates; the manager may, and it persists.
-    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, "reception".to_string()).unwrap_err();
+    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, session(&conn, "reception")).unwrap_err();
     assert!(err.contains("not allowed"), "got: {err}");
-    room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, "manager".to_string()).expect("manager may set rates");
+    room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, session(&conn, "manager")).expect("manager may set rates");
     let rate: i64 = conn.query_row("SELECT rate_kobo FROM room_types WHERE name = 'Suite'", [], |r| r.get(0)).unwrap();
     assert_eq!(rate, 50_000, "the authorized rate change must persist");
+}
+
+// ---- AUD-04: the backend issues and verifies sessions ----
+
+fn booking_payload(room: &str, check_in: &str, check_out: &str) -> serde_json::Value {
+    json!({
+        "checkIn": check_in, "checkOut": check_out, "source": "reservation",
+        "rooms": [{"roomId": room}],
+        "guest": {"fullName": "Test Guest", "phone": "08000000001"},
+        "checkInNow": false
+    })
+}
+
+#[test]
+fn sessions_gate_state_changes() {
+    let mut conn = db();
+    seed(&conn);
+    // A forged token is refused and nothing is written.
+    let err = booking_create_impl(&mut conn, booking_payload("r101", &day(6), &day(8)), "forged".to_string()).unwrap_err();
+    assert!(err.contains("Sign in"), "got: {err}");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "a refused write must leave nothing behind");
+    // A real session issued by the backend books normally.
+    booking_create_impl(&mut conn, booking_payload("r101", &day(6), &day(8)), session(&conn, "reception"))
+        .expect("reception books");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "a valid session acts normally");
+    // The same role may not touch room configuration.
+    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, session(&conn, "reception")).unwrap_err();
+    assert!(err.contains("not allowed"), "got: {err}");
+    // An expired session is refused even with a once-valid token.
+    let tok = session(&conn, "reception");
+    conn.execute("UPDATE sessions SET expires_at = '2000-01-01T00:00:00Z'", []).unwrap();
+    let err = booking_create_impl(&mut conn, booking_payload("r102", &day(6), &day(8)), tok).unwrap_err();
+    assert!(err.contains("Sign in"), "got: {err}");
 }
 
 // ---- AUD-12: foreign keys are declared but unenforced ----

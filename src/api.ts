@@ -17,10 +17,16 @@ let SESSION_USER = "";
 export const setSessionUser = (u: string) => { SESSION_USER = u; };
 export const sessionUser = () => SESSION_USER;
 
+// The backend-issued session token travels with every state-changing
+// command; the server resolves who is acting from it, never from a name
+// the frontend claims.
+let SESSION_TOKEN = "";
+export const setSessionToken = (t: string) => { SESSION_TOKEN = t; };
+
 export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_USER && !(cmd === "login" || cmd === "prefs_get" || cmd === "prefs_set" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") || cmd.startsWith("staff_list") || cmd.startsWith("memo_") || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
-    merged.actor = SESSION_USER;
+  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") || cmd.startsWith("staff_list") || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+    merged.token = SESSION_TOKEN;
   }
   if (IS_TAURI) return invoke<T>(cmd, merged);
   return mockInvoke<T>(cmd, merged);
@@ -36,10 +42,14 @@ export type ProfilePayload = {
 
 export const getState = () => call<{ setup_complete: boolean; hotel_name: string }>("setup_get_state");
 export const completeSetup = (payload: ProfilePayload) => call("setup_complete", { payload });
-export const login = (username: string, password: string) => call("login", { username, password });
+export const login = (username: string, password: string) =>
+  call<{ ok: boolean; token?: string; error?: string }>("login", { username, password }).then((res) => {
+    if (res && res.token) SESSION_TOKEN = res.token;
+    return res;
+  });
 export const profileGet = () => call("profile_get");
 export const prefsGet = (username: string) => call("prefs_get", { username });
-export const prefsSet = (username: string, key: string, value: string) => call("prefs_set", { username, key, value });
+export const prefsSet = (key: string, value: string) => call("prefs_set", { key, value });
 export const dashboardStats = () => call("dashboard_stats");
 export const roomsList = () => call("rooms_list");
 export const roomTypesList = () => call("room_types_list");
@@ -47,7 +57,7 @@ export const roomTypeAdd = (name: string, rateKobo: number) => call("room_type_a
 export const roomAdd = (number: string, typeName: string) => call("room_add", { number, typeName });
 export const staffList = () => call("staff_list");
 export const memoList = () => call("memo_list");
-export const memoAdd = (body: string, author: string) => call("memo_add", { body, author });
+export const memoAdd = (body: string) => call("memo_add", { body });
 
 export const guestsList = (query: string) => call("guests_list", { query });
 export const guestAdd = (payload: Record<string, unknown>) => call("guest_add", { payload });
