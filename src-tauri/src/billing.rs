@@ -114,7 +114,12 @@ mod tests {
         assert_eq!(total, k(38_500));
         let payable = vat_exempt_payable_kobo(total);
         assert_eq!(payable, 3_581_395, "Exempt booking pays ₦35,813.95");
-        assert_eq!(vat_extract_kobo(payable).0, 0);
+        // Rule 7: exempt pays the NET. The payable must equal the net half of
+        // vat_extract_kobo on the same total, i.e. no VAT added on top of the
+        // net amount. (It is not a claim that extracting VAT from the net
+        // yields zero; the payable simply carries no VAT.)
+        let (_, net_of_total) = vat_extract_kobo(total);
+        assert_eq!(payable, net_of_total, "Exempt payable == net of the same total");
     }
 
     // B5: Room ₦60,000 + laundry ₦4,500 + restaurant ₦9,000, deposit ₦55,000.
