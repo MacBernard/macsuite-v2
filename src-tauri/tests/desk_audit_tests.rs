@@ -6,8 +6,8 @@
 
 use macsuite_lib::desk::{
     booking_change_room_impl, booking_check_in_impl, booking_create_impl, booking_extend_impl,
-    booking_move_impl, charge_add_impl, checkout_in_tx, payment_record_impl, profile_update_impl,
-    rooms_board_impl,
+    booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
+    profile_update_impl, rooms_board_impl,
 };
 use macsuite_lib::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
@@ -405,4 +405,25 @@ fn stage1_rooms_board_status_follows_the_status_order() {
     let state_101: String = conn.query_row("SELECT state FROM rooms WHERE id='r101'", [], |r| r.get(0)).unwrap();
     assert_eq!(state_101, "ready", "housekeeping state is untouched by the status colour");
     let _ = ooo_booking;
+}
+// ---- AUD-13: booking_row reads its columns in SELECT order ----
+// The detail query used to read the guest fields one column early: the
+// desk saw "Invalid column type Integer at index: 12, name: adults" on
+// every booking card. Guest fields must come back as text and adults as
+// a number, from their own columns.
+
+#[test]
+fn aud13_booking_row_maps_guest_fields_and_adults_to_the_right_indices() {
+    let mut conn = db();
+    seed(&conn);
+    let tok = session(&conn, "manager");
+    let res = booking_create_impl(&mut conn, json!({
+        "checkIn": day(9), "checkOut": day(11), "source": "reservation", "adults": 2,
+        "rooms": [{"roomId": "r102"}],
+        "guest": {"fullName": "Musa Kabir", "phone": "08060000009"}
+    }), tok).expect("booking seeds");
+    let id = res["id"].as_str().unwrap().to_string();
+    let row = booking_row(&conn, &id).expect("booking_row reads");
+    assert_eq!(row["guestName"].as_str(), Some("Musa Kabir"), "guest name must be text from its own column, not the adults integer");
+    assert_eq!(row["adults"].as_i64(), Some(2), "adults must be numeric from its own column, not the guest name");
 }

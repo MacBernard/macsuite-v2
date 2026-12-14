@@ -49,6 +49,7 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
+  const [stayId, setStayId] = useState<string | null>(null);
   const [cardError, setCardError] = useState("");
   const [loadError, setLoadError] = useState("");
 
@@ -117,7 +118,7 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
             {current.map(r => {
               const t = balanceTone(r.balance);
               return (
-                <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => setProfileId(r.guestId)}
+                <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => { setProfileId(r.guestId); setStayId(r.id); }}
                   title="Open this guest's profile: details, history and spend">
                   <Td>
                     <div className="font-medium text-text">{r.guest}</div>
@@ -156,8 +157,9 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
 
       <GuestProfile
         guestId={profileId}
-        onClose={() => setProfileId(null)}
-        onOpenStay={(id) => { setProfileId(null); openCard(id); }}
+        bookingId={stayId}
+        onClose={() => { setProfileId(null); setStayId(null); }}
+        onOpenStay={(id) => { setProfileId(null); setStayId(null); openCard(id); }}
       />
 
       {filtered.length > PAGE && (

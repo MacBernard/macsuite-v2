@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { guestGet, guestUpdate } from "../api";
+import { guestGet, guestUpdate, bookingGet, paymentRecord, profileGet, sessionUser } from "../api";
 import { Button } from "./ui/button";
 import { DataTable, Td, Th } from "./ui/table";
 import { Drawer } from "./ui/dialog";
 import { Field, Input, Select } from "./ui/input";
 import { Badge } from "./ui/badge";
-import { naira } from "../lib/utils";
+import { naira, toKobo } from "../lib/utils";
+import { BillSheet, InvoiceSheet, emptyProfile } from "./PrintDocs";
+import type { BookingDetail, Profile } from "../lib/types";
 
 // One guest-profile drawer shared by the guest book and the guest chart:
 // the chart opens the same profile, which then links into the stay's own
@@ -32,8 +34,9 @@ const STATUS_LABEL: Record<string, string> = {
   reserved: "Reserved", checked_in: "In house", checked_out: "Checked out", cancelled: "Cancelled"
 };
 
-export default function GuestProfile({ guestId, onClose, onOpenStay }: {
+export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }: {
   guestId: string | null;
+  bookingId?: string | null;
   onClose: () => void;
   onOpenStay?: (bookingId: string) => void;
 }) {
@@ -45,6 +48,15 @@ export default function GuestProfile({ guestId, onClose, onOpenStay }: {
   });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Stay actions on this drawer when the caller knows which stay it is
+  // (the guest chart passes the booking id; the guest book does not).
+  const [stayDoc, setStayDoc] = useState<null | "bill" | "invoice">(null);
+  const [stayDetail, setStayDetail] = useState<BookingDetail | null>(null);
+  const [stayProfile, setStayProfile] = useState<Profile | null>(null);
+  const [stayBusy, setStayBusy] = useState(false);
+  const [stayPayOpen, setStayPayOpen] = useState(false);
+  const [stayPayConfirm, setStayPayConfirm] = useState(false);
+  const [stayPay, setStayPay] = useState({ amount: "", category: "deposit", method: "cash", details: "" });
 
   const load = async (id: string) => {
     setError("");
@@ -57,6 +69,37 @@ export default function GuestProfile({ guestId, onClose, onOpenStay }: {
   };
 
   useEffect(() => { if (guestId) load(guestId); else setData(null); }, [guestId]);
+
+  useEffect(() => {
+    setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false);
+    setStayDetail(null); setStayProfile(null);
+    if (!bookingId) return;
+    (async () => {
+      try {
+        setStayDetail((await bookingGet(bookingId)) as unknown as BookingDetail);
+      } catch (e) { setError(String(e)); }
+    })();
+    (async () => {
+      try { setStayProfile((await profileGet()) as unknown as Profile); } catch { setStayProfile(null); }
+    })();
+  }, [bookingId]);
+
+  const recordStayPayment = async () => {
+    if (!bookingId) return;
+    setStayBusy(true); setError("");
+    try {
+      await paymentRecord({
+        bookingId, category: stayPay.category, method: stayPay.method,
+        amountKobo: toKobo(stayPay.amount), details: stayPay.details,
+        paidAt: new Date().toISOString(), recordedBy: sessionUser() || "Reception"
+      });
+      setStayPayOpen(false); setStayPayConfirm(false); setStayPay({ amount: "", category: "deposit", method: "cash", details: "" });
+      setStayDetail((await bookingGet(bookingId)) as unknown as BookingDetail);
+      if (guestId) await load(guestId);
+    } catch (e) { setError(String(e)); }
+    setStayBusy(false);
+  };
+
 
   const startEdit = () => {
     if (!data) return;
@@ -150,6 +193,72 @@ export default function GuestProfile({ guestId, onClose, onOpenStay }: {
             </div>
           </div>
 
+          {bookingId && stayDetail && (() => {
+            const pays = stayDetail.payments ?? [];
+            const deposits = pays.filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+            const payouts = pays.filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+            const balance = stayDetail.bill.totalBills - deposits + payouts;
+            return (
+              <div className="space-y-3 border-t border-border pt-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Stay · {stayDetail.code}</h3>
+                  <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => setStayDoc(stayDoc === "bill" ? null : "bill")}>Guest bill</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setStayDoc(stayDoc === "invoice" ? null : "invoice")}>Guest invoice</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setStayPayOpen(o => !o)}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  {onOpenStay && (
+                    <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
+                  )}
+                </div>
+
+                {stayDoc && (
+                  <div className="overflow-hidden border border-border">
+                    <div className="flex items-center justify-between border-b border-border bg-surface-2/60 px-3 py-2">
+                      <span className="text-sm font-semibold text-text">{stayDoc === "bill" ? "Guest bill" : "Guest invoice"}</span>
+                      <div className="flex items-center gap-2">
+                        <Button size="sm" onClick={() => window.print()}>Print</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
+                      </div>
+                    </div>
+                    <div className="max-h-[60vh] overflow-y-auto p-2">
+                      {stayDoc === "bill" && <BillSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+                      {stayDoc === "invoice" && <InvoiceSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+                    </div>
+                  </div>
+                )}
+
+                {stayPayOpen && (
+                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+                    <Field label="Amount (₦)">
+                      <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
+                    </Field>
+                    <Field label="Category">
+                      <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
+                        <option value="deposit">Deposit</option>
+                        <option value="payout">Payout (refund to guest)</option>
+                      </Select>
+                    </Field>
+                    <Field label="Method">
+                      <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
+                        <option value="cash">Cash</option>
+                        <option value="pos">Point of Sale</option>
+                        <option value="transfer">Transfer</option>
+                      </Select>
+                    </Field>
+                    <Field label="Details (optional)">
+                      <Input value={stayPay.details} onChange={e => setStayPay(p => ({ ...p, details: e.target.value }))} placeholder="Reference, teller number…" />
+                    </Field>
+                    <div className="col-span-2 flex justify-end">
+                      <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="space-y-3 border-t border-border pt-4">
             <div className="flex items-center gap-2">
               <input
@@ -227,6 +336,21 @@ export default function GuestProfile({ guestId, onClose, onOpenStay }: {
         </div>
       ) : (
         <p className="py-6 text-center text-sm text-muted">Loading profile…</p>
+      )}
+      {stayPayConfirm && stayDetail && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
+            <h3 className="text-base font-semibold text-text">Confirm this payment</h3>
+            <p className="mt-2 text-sm text-muted">
+              Record <span className="tnum font-semibold text-text">{naira(toKobo(stayPay.amount || "0"))}</span> {stayPay.category === "deposit" ? "deposit" : "refund"} by {stayPay.method === "pos" ? "Point of Sale" : stayPay.method === "transfer" ? "Transfer" : "Cash"} for {data?.guest.fullName} ({stayDetail.code})?
+            </p>
+            <p className="mt-1 text-xs text-muted">Recorded by {sessionUser() || "Reception"}.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setStayPayConfirm(false)}>No</Button>
+              <Button onClick={recordStayPayment} disabled={stayBusy}>Yes</Button>
+            </div>
+          </div>
+        </div>
       )}
     </Drawer>
   );
