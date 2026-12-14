@@ -197,6 +197,7 @@ CREATE TABLE IF NOT EXISTS charges (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   category TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
   amount_kobo INTEGER NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '',
   __SYNC
 );
 -- Audit trail (addendum SEC-2): who, when, before and after, for payments,
@@ -298,6 +299,13 @@ impl Db {
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN hotel_stamp TEXT NOT NULL DEFAULT ''", []);
+        // The charges table gained created_at when the booking card, folio
+        // and guest chart started ordering other charges by it. Databases
+        // created before that do not have the column, so every card read
+        // failed with "no such column: c.created_at". Add it in place and
+        // backfill from updated_at so existing lines keep their order.
+        let _ = conn.execute("ALTER TABLE charges ADD COLUMN created_at TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("UPDATE charges SET created_at = COALESCE(updated_at, '') WHERE created_at = ''", []);
         // The room state narrowed to housekeeping only (ready, dirty,
         // out_of_order); occupancy and reservations now come from the booking
         // calendar, so legacy stored states are normalized once here.

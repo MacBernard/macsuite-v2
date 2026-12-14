@@ -347,7 +347,7 @@ fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
         "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
                 g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country
-         FROM bookings b JOIN guests g ON g.id = b.guest_id
+         FROM bookings b LEFT JOIN guests g ON g.id = b.guest_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
         params![id],
         |r| {
@@ -355,19 +355,22 @@ fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
                 "id": r.get::<_, String>(0)?, "code": r.get::<_, String>(1)?,
                 "status": r.get::<_, String>(2)?, "source": r.get::<_, String>(3)?,
                 "checkIn": r.get::<_, String>(4)?, "checkOut": r.get::<_, String>(5)?,
-                "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, i64>(7)?,
-                "notes": r.get::<_, String>(8)?, "createdBy": r.get::<_, String>(9)?,
-                "createdAt": r.get::<_, String>(10)?, "guestId": r.get::<_, String>(11)?,
-                "guestName": r.get::<_, String>(12)?, "guestPhone": r.get::<_, String>(13)?,
-                "guestEmail": r.get::<_, String>(14)?,
-                "guestAddress": r.get::<_, String>(15)?,
-                "guestIdType": r.get::<_, String>(16)?, "guestIdNumber": r.get::<_, String>(17)?,
-                "guestGender": r.get::<_, String>(18)?, "guestState": r.get::<_, String>(19)?,
-                "guestCountry": r.get::<_, String>(20)?
+                "nights": r.get::<_, Option<i64>>(6)?.unwrap_or(1), "discountPerNight": r.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                "notes": r.get::<_, Option<String>>(8)?.unwrap_or_default(), "createdBy": r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                "createdAt": r.get::<_, Option<String>>(10)?.unwrap_or_default(), "guestId": r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                "guestName": r.get::<_, Option<String>>(12)?.unwrap_or_default(), "guestPhone": r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                "guestEmail": r.get::<_, Option<String>>(14)?.unwrap_or_default(),
+                "guestAddress": r.get::<_, Option<String>>(15)?.unwrap_or_default(),
+                "guestIdType": r.get::<_, Option<String>>(16)?.unwrap_or_default(), "guestIdNumber": r.get::<_, Option<String>>(17)?.unwrap_or_default(),
+                "guestGender": r.get::<_, Option<String>>(18)?.unwrap_or_default(), "guestState": r.get::<_, Option<String>>(19)?.unwrap_or_default(),
+                "guestCountry": r.get::<_, Option<String>>(20)?.unwrap_or_default()
             }))
         },
     )
-    .map_err(|_| "Booking not found".to_string())
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => "Booking not found".to_string(),
+        other => other.to_string(),
+    })
 }
 
 fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i64) -> Result<Value, String> {
@@ -1420,9 +1423,9 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdRes
     let description = payload["description"].as_str().unwrap_or("").to_string();
     let recorded_by = actor;
     conn.execute(
-        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, updated_at, origin_node)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![cid, booking_id, category, description, amount, recorded_by, now_utc(), node_id(&conn)],
+        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![cid, booking_id, category, description, amount, recorded_by, now_utc(), now_utc(), node_id(&conn)],
     )
     .map_err(|e| e.to_string())?;
     audit(
