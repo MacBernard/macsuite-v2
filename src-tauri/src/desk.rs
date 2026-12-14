@@ -193,6 +193,31 @@ fn payments_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, 
     Ok(Value::Array(out))
 }
 
+/// The stay's other-charge lines: restaurant, bar, laundry, telephone,
+/// misc. Everything the guest incurs outside the room rate, posted by the
+/// desk (and later by the POS and laundry modules). Oldest first; the folio,
+/// invoice, receipt and the booking card all read this one view.
+fn charges_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.id, c.category, c.description, c.amount_kobo, c.recorded_by, c.created_at
+             FROM charges c WHERE c.booking_id = ?1 AND c.deleted_at IS NULL ORDER BY c.created_at, c.id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![booking_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?, "category": r.get::<_, String>(1)?,
+                "description": r.get::<_, String>(2)?, "amountKobo": r.get::<_, i64>(3)?,
+                "recordedBy": r.get::<_, String>(4)?, "createdAt": r.get::<_, String>(5)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows { out.push(row.map_err(|e| e.to_string())?); }
+    Ok(Value::Array(out))
+}
+
 fn cards_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
     let mut stmt = conn
         .prepare(
@@ -450,10 +475,23 @@ pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let bill = bill_for(&conn, &id, b["nights"].as_i64().unwrap_or(1), b["discountPerNight"].as_i64().unwrap_or(0))?;
     let cards = cards_for(&conn, &id)?;
     let pays = payments_for(&conn, &id)?;
+    let charges = charges_for(&conn, &id)?;
+    // Total bills = room charges (TRC) plus every other division the guest
+    // was billed for: restaurant, bar, laundry, misc. VAT stays on the room
+    // division until owner question 8.3(1) settles the rest.
+    let mut bill = bill;
+    let trc = bill["trc"].as_i64().unwrap_or(0);
+    let other_total: i64 = charges
+        .as_array()
+        .map(|a| a.iter().filter_map(|c| c["amountKobo"].as_i64()).sum())
+        .unwrap_or(0);
+    bill["otherTotal"] = json!(other_total);
+    bill["totalBills"] = json!(trc + other_total);
     b["rooms"] = rooms;
     b["bill"] = bill;
     b["keycards"] = cards;
     b["payments"] = pays;
+    b["charges"] = charges;
     Ok(b)
 }
 
@@ -912,6 +950,86 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     )
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": pid }))
+}
+
+/// Post an extra charge to a stay's folio: restaurant, bar, laundry or
+/// another division the guest incurred. Everything the guest runs up outside
+/// the room rate lands here and flows onto the folio, invoice, receipt and
+/// the guest card totals automatically.
+#[tauri::command]
+pub fn charge_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
+    let category = payload["category"].as_str().unwrap_or("");
+    if !matches!(category, "restaurant" | "bar" | "laundry" | "other") {
+        return Err("Category must be Restaurant, Bar, Laundry or Other".into());
+    }
+    let amount = payload["amountKobo"].as_i64().unwrap_or(0);
+    if amount <= 0 {
+        return Err("Amount must be greater than zero".into());
+    }
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT id FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![booking_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Booking not found".into());
+    }
+    let cid = uuid_v7();
+    let description = payload["description"].as_str().unwrap_or("").to_string();
+    let recorded_by = payload["recordedBy"].as_str().unwrap_or("Reception").to_string();
+    conn.execute(
+        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![cid, booking_id, category, description, amount, recorded_by, now_utc(), node_id(&conn)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &conn,
+        &recorded_by,
+        "charge.post",
+        "charge",
+        &cid,
+        payload["reason"].as_str().unwrap_or(""),
+        None,
+        Some(&payload),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": cid }))
+}
+
+/// Reverse a posted charge (soft delete). The line leaves the folio and the
+/// totals; the reversal is logged, never a silent edit.
+#[tauri::command]
+pub fn charge_delete(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let now = now_utc();
+    let booking_id: Option<String> = conn
+        .query_row("SELECT booking_id FROM charges WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let booking_id = booking_id.ok_or("Charge not found")?;
+    conn.execute(
+        "UPDATE charges SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE id = ?1",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &conn,
+        "Reception",
+        "charge.reverse",
+        "charge",
+        &id,
+        "",
+        None,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "bookingId": booking_id }))
 }
 
 /// Edit the hotel profile after setup: the letterhead fields and the bank

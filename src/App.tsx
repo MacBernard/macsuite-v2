@@ -19,7 +19,7 @@ import { Button } from "./components/ui/button";
 
 const TITLES: Record<NavKey, [string, string]> = {
   rack: ["Room rack", "Who is in, who arrives, who leaves"],
-  bookings: ["Bookings", "Every stay, from walk-in to departure"],
+  bookings: ["Bookings", "In-house and departed stays · reservations live in their own tab"],
   rooms: ["Rooms", "Housekeeping and maintenance states"],
   reservations: ["Reservations", "Upcoming arrivals holding rooms"],
   housekeeping: ["Housekeeping", "Room servicing tasks and timing"],
@@ -135,7 +135,7 @@ export default function App() {
           }} />}
           {nav === "bookings" && <Bookings profile={profile} prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
           {nav === "rooms" && <Rooms />}
-          {nav === "reservations" && <Reservations />}
+          {nav === "reservations" && <Reservations profile={profile} />}
           {nav === "housekeeping" && <Housekeeping />}
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart profile={profile} />}

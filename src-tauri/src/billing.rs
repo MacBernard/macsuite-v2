@@ -107,6 +107,21 @@ mod tests {
         assert_eq!(net, 6_976_744, "Net must be ₦69,767.44");
     }
 
+    // B8: Folio roll-up with other charges. Room ₦40,000, restaurant
+    // ₦5,000, laundry ₦1,500, misc ₦250; deposit ₦20,000, payout ₦0.
+    // Total bills ₦46,750; closing balance ₦26,750 owed.
+    #[test]
+    fn b8_folio_totals_with_other_charges() {
+        let (total, balance) = folio_totals_kobo(k(40_000), k(5_000), k(1_500), k(250), k(20_000), 0);
+        assert_eq!(total, k(46_750), "Total bills = TRC + other charges");
+        assert_eq!(balance, k(26_750), "Closing balance = total less deposit plus payout");
+        let (total2, refund) = folio_totals_kobo(k(40_000), 0, 0, 0, k(45_000), 0);
+        assert_eq!(total2, k(40_000));
+        assert_eq!(refund, -k(5_000), "Overpaid stay shows a refund due");
+        // VAT base stays the room division until owner question 8.3(1).
+        assert_eq!(taxable_total_kobo(k(40_000), k(5_000), k(1_500), k(250)), k(40_000));
+    }
+
     // B4: Standard ₦19,250, 2 nights, VAT-exempt. Pays the net: 35,813.95.
     #[test]
     fn b4_vat_exempt_pays_net() {

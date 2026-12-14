@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "5";
+pub const SCHEMA_VERSION: &str = "6";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -184,6 +184,16 @@ CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   category TEXT NOT NULL, method TEXT NOT NULL, amount_kobo INTEGER NOT NULL,
   details TEXT NOT NULL DEFAULT '', paid_at TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+-- Other charges a stay can incur outside the room: restaurant, bar,
+-- laundry, telephone, misc. Each carries its division so the folio and the
+-- VAT-by-division extraction can split them later. Entries post and reverse
+-- (soft delete); they are never edited.
+CREATE TABLE IF NOT EXISTS charges (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  category TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  amount_kobo INTEGER NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
   __SYNC
 );
 -- Audit trail (addendum SEC-2): who, when, before and after, for payments,

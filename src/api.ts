@@ -56,6 +56,8 @@ export const chartLedger = () => call("chart_ledger");
 export const paymentRecord = (payload: Record<string, unknown>) => call("payment_record", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
+export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });
+export const chargeDelete = (id: string) => call("charge_delete", { id });
 
 export const housekeepingList = () => call("housekeeping_list");
 export const housekeepingCreate = (payload: Record<string, unknown>) => call("housekeeping_create", { payload });

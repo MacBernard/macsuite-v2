@@ -8,6 +8,13 @@ import type {
   Booking, BookingRoom, Guest, HousekeepingTask, Keycard, Memo, Ok, Payment, Profile, Room, RoomType
 } from "../lib/types";
 
+// Other charges a stay incurs outside the room rate (restaurant, bar,
+// laundry, misc). Mirrors the charges table in db.rs.
+type Charge = {
+  id: string; bookingId: string; category: string; description: string;
+  amountKobo: number; recordedBy: string; createdAt: string; deletedAt: string | null;
+};
+
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
 
@@ -15,7 +22,7 @@ type State = {
   profile: Profile; uiMode: string;
   roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
   bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
-  housekeeping: HousekeepingTask[];
+  housekeeping: HousekeepingTask[]; charges: Charge[];
 };
 
 const state: State = {
@@ -39,7 +46,7 @@ const state: State = {
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ],
   rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: [],
-  housekeeping: []
+  housekeeping: [], charges: []
 };
 
 function seed() {
@@ -135,9 +142,14 @@ function billFor(b: Booking) {
     };
   });
   const trc = lines.reduce((s, l) => s + l.lineTotal, 0);
+  // Other charges (restaurant, bar, laundry, misc) ride on the folio the way
+  // desk.rs adds them: totalBills = TRC + other; VAT stays on the room
+  // division pending owner question 8.3(1).
+  const otherCharges = state.charges.filter(x => x.bookingId === b.id && !x.deletedAt);
+  const otherTotal = otherCharges.reduce((s, x) => s + x.amountKobo, 0);
   // VAT once on the folio total, by division (billing.rs mirror).
   const [vat, net] = vatExtractKobo(trc);
-  return { trc, vat, net, discountPerNight: b.discountPerNightKobo, lines };
+  return { trc, vat, net, discountPerNight: b.discountPerNightKobo, lines, otherTotal, totalBills: trc + otherTotal };
 }
 
 function issueCards(tx: { bookingId: string; rooms: string[] }) {
@@ -164,7 +176,7 @@ const argNum = (args: Args, key: string): number => args[key] as number;
 type RecordPayload = {
   fullName?: string; phone?: string; email?: string; address?: string; idType?: string; idNumber?: string; notes?: string;
   source?: string; checkInNow?: boolean; checkIn?: string; checkOut?: string; roomIds?: string[]; adults?: number;
-  discountPerNight?: number; createdBy?: string; guestId?: string;
+  discountPerNight?: number; description?: string; createdBy?: string; guestId?: string;
   vip?: boolean; preferences?: string;
   id?: string;
   category?: string; method?: string; amountKobo?: number; details?: string; paidAt?: string; recordedBy?: string; bookingId?: string;
@@ -310,6 +322,10 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
           const r = state.rooms.find(x => x.id === br.roomId)!;
           return { roomId: r.id, room: r.number, type: state.roomTypes.find(t => t.id === r.typeId)!.name, rate: br.rateKobo };
         }),
+        charges: state.charges.filter(x => x.bookingId === b.id && !x.deletedAt).map(x => ({
+          id: x.id, category: x.category, description: x.description,
+          amountKobo: x.amountKobo, recordedBy: x.recordedBy, createdAt: x.createdAt
+        })),
         bill: billFor(b),
         keycards: state.keycards.filter(k => k.bookingId === b.id).map(k => ({
           id: k.id, room: state.rooms.find(r => r.id === k.roomId)!.number, cardCode: k.cardCode,
@@ -479,6 +495,26 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
         id: uuid(), bookingId: p.bookingId ?? "", category: p.category ?? "deposit", method: p.method ?? "cash",
         amountKobo: p.amountKobo ?? 0, details: p.details ?? "", paidAt: p.paidAt ?? new Date().toISOString(), recordedBy: p.recordedBy ?? ""
       });
+      return ok() as T;
+    }
+
+    case "charge_add": {
+      const cat = p.category ?? "";
+      if (!["restaurant", "bar", "laundry", "other"].includes(cat)) throw "Category must be Restaurant, Bar, Laundry or Other";
+      if (!((p.amountKobo ?? 0) > 0)) throw "Amount must be greater than zero";
+      if (!p.bookingId || !state.bookings.some(b => b.id === p.bookingId)) throw "Booking not found";
+      state.charges.push({
+        id: uuid(), bookingId: p.bookingId ?? "", category: cat, description: p.description ?? "",
+        amountKobo: p.amountKobo ?? 0, recordedBy: p.recordedBy ?? "Reception",
+        createdAt: new Date().toISOString(), deletedAt: null
+      });
+      return ok() as T;
+    }
+
+    case "charge_delete": {
+      const c = state.charges.find(x => x.id === (p.id as string));
+      if (!c) throw "Charge not found";
+      c.deletedAt = new Date().toISOString();
       return ok() as T;
     }
 

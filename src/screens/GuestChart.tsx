@@ -7,8 +7,6 @@ import { Input } from "../components/ui/input";
 import { naira, todayStr } from "../lib/utils";
 import { BookingDetail } from "./Bookings";
 import type { BookingDetail as BookingDetailT, Profile } from "../lib/types";
-import type { PrintDoc } from "../components/PrintDocs";
-import { FolioPrint, InvoicePrint, ReceiptPrint } from "../components/PrintDocs";
 
 // Guest Chart (Addendum A 3.3): the in-stay ledger. Red balance: the guest
 // owes the hotel. Green: the hotel owes the guest ("Refund due"). No colour
@@ -50,7 +48,6 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
   const [cardError, setCardError] = useState("");
-  const [printFor, setPrintFor] = useState<{ doc: PrintDoc; detail: BookingDetailT } | null>(null);
 
   const load = () => chartLedger().then((r) => { setRows(r as Row[]); setLoaded(true); });
   useEffect(() => { load(); }, []);
@@ -146,13 +143,8 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
           error=""
           onClose={() => setDetail(null)}
           refresh={refreshCard}
-          onPrintDoc={(doc) => setPrintFor({ doc, detail })}
         />
       )}
-
-      {printFor && printFor.doc === "folio" && <FolioPrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
-      {printFor && printFor.doc === "invoice" && <InvoicePrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
-      {printFor && printFor.doc === "receipt" && <ReceiptPrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
 
       {filtered.length > PAGE && (
         <div className="mt-3 flex items-center justify-between text-xs text-muted">

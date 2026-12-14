@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { bookingsList } from "../api";
+import { bookingsList, bookingGet } from "../api";
+import { BookingDetail } from "./Bookings";
+import type { BookingDetail as BookingDetailT } from "../lib/types";
 import type { BookingRow } from "../lib/types";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
+import type { Profile } from "../lib/types";
 
-export default function Reservations() {
+export default function Reservations({ profile }: { profile?: Profile | null }) {
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
-  useEffect(() => {
-    (async () => {
-      const all = (await bookingsList("", "")) as BookingRow[];
-      setRows(all.filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn)));
-    })();
-  }, []);
+  const [detail, setDetail] = useState<BookingDetailT | null>(null);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    const all = (await bookingsList("", "")) as BookingRow[];
+    setRows(all.filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn)));
+  };
+  useEffect(() => { load(); }, []);
 
   const columns = useMemo<ColumnDef<BookingRow>[]>(() => [
     { accessorKey: "code", header: "Code" },
@@ -42,13 +47,33 @@ export default function Reservations() {
         </thead>
         <tbody>
           {table.getRowModel().rows.map(row => (
-            <tr key={row.id} className="hover:bg-brand-soft">
+            <tr key={row.id} className="cursor-pointer hover:bg-brand-soft"
+              onClick={async () => {
+                setError("");
+                try { setDetail((await bookingGet(row.id)) as BookingDetailT); } catch (e) { setError(String(e)); }
+              }}
+              title="Open this reservation's card: check it in, extend it, print the folio">
               {row.getVisibleCells().map(c => <Td key={c.id} className="tnum">{flexRender(c.column.columnDef.cell, c.getContext())}</Td>)}
             </tr>
           ))}
           {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-muted">No upcoming reservations.</td></tr>}
         </tbody>
       </DataTable>
+
+      {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+      {detail && (
+        <BookingDetail
+          detail={detail}
+          profile={profile ?? null}
+          error=""
+          onClose={() => setDetail(null)}
+          refresh={async () => {
+            setDetail((await bookingGet(detail.id)) as BookingDetailT);
+            await load();
+          }}
+        />
+      )}
     </div>
   );
 }

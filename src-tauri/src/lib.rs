@@ -52,6 +52,8 @@ pub fn run() {
             desk::keycard_deactivate,
             desk::chart_ledger,
             desk::payment_record,
+            desk::charge_add,
+            desk::charge_delete,
             desk::housekeeping_list,
             desk::housekeeping_create,
             desk::housekeeping_set_status,

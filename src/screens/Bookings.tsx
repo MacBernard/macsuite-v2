@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend,
-  paymentRecord, roomsBoard, guestsList, roomSetState
+  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete
 } from "../api";
-import { FolioPrint, InvoicePrint, ReceiptPrint, type PrintDoc } from "../components/PrintDocs";
+import { FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -12,7 +12,7 @@ import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
-import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailPayment, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
+import type { BillLine, BookingCharge, BookingDetail, BookingDetailKeycard, BookingDetailPayment, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
 
 export type NewBookingPrefill =
   | { roomId: string; checkIn: string; checkOut: string; source?: "walk_in" | "reservation" }
@@ -40,7 +40,8 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
   const [showNew, setShowNew] = useState(false);
   const [prefillState, setPrefillState] = useState<NewBookingPrefill | null>(null);
   const [error, setError] = useState("");
-  const [printFor, setPrintFor] = useState<{ doc: PrintDoc; detail: BookingDetail } | null>(null);
+  const [showReport, setShowReport] = useState(false);
+  const showReportScope = status === "checked_in" ? "In-house stays" : status === "checked_out" ? "Departed stays" : "All in-house and departed stays";
 
   const load = async () => setRows((await bookingsList(status, "")) as BookingRow[]);
   useEffect(() => { load(); }, [status]);
@@ -69,8 +70,13 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
     } catch (e) { setError(String(e)); }
   };
 
+  // Reservations have their own tab; this list is strictly the stays the
+  // desk works: in-house and departed (cancelled stays stay under All for
+  // the record).
   const filtered = useMemo(
-    () => rows.filter(r => !search || [r.code, r.guestName].join(" ").toLowerCase().includes(search.toLowerCase())),
+    () => rows
+      .filter(r => r.status !== "reserved")
+      .filter(r => !search || [r.code, r.guestName].join(" ").toLowerCase().includes(search.toLowerCase())),
     [rows, search]
   );
 
@@ -94,7 +100,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <div className="flex rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {[["", "All"], ["reserved", "Reserved"], ["checked_in", "In house"], ["checked_out", "Departed"]].map(([v, l]) => (
+          {[["", "All"], ["checked_in", "In house"], ["checked_out", "Departed"]].map(([v, l]) => (
             <button key={v} onClick={() => setStatus(v)}
               className={cn("rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium", status === v ? "bg-brand text-brand-ink" : "text-muted hover:bg-brand-soft")}>
               {l}
@@ -102,6 +108,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
           ))}
         </div>
         <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search code or guest" className="max-w-xs" />
+        <Button variant="ghost" onClick={() => setShowReport(true)} disabled={filtered.length === 0}>Report</Button>
         <Button className="ml-auto" onClick={() => { setPrefillState(null); setShowNew(true); }}>New booking</Button>
       </div>
 
@@ -129,7 +136,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
             </tr>
           ))}
           {table.getRowModel().rows.length === 0 && (
-            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No bookings here yet. New booking puts one in.</td></tr>
+            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No in-house or departed stays here. Reservations wait in their own tab until check-in.</td></tr>
           )}
         </tbody>
       </DataTable>
@@ -153,20 +160,71 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
             await load();
             rackRefresh?.();
           }}
-          onPrintDoc={(doc) => setPrintFor({ doc, detail })}
         />
       )}
 
-      {printFor && printFor.doc === "folio" && <FolioPrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
-      {printFor && printFor.doc === "invoice" && <InvoicePrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
-      {printFor && printFor.doc === "receipt" && <ReceiptPrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
+      {showReport && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+          <div className="no-print mx-auto flex max-w-[820px] items-center justify-end gap-2 py-3">
+            <Button onClick={() => window.print()}>Print</Button>
+            <Button variant="ghost" onClick={() => setShowReport(false)}>Close</Button>
+          </div>
+          <div className="print-sheet mx-auto mb-10 max-w-[820px] bg-white p-10 text-[#111111] shadow-lg">
+            <Letterhead
+              profile={profile ?? emptyProfile}
+              documentTitle="Bookings Report"
+              meta={[
+                { label: "Generated on", value: new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos" }) + " WAT" },
+                { label: "Scope", value: showReportScope }
+              ]}
+            />
+            <table className="mt-5 w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+                  <th className="py-2 font-semibold">Code</th>
+                  <th className="font-semibold">Guest</th>
+                  <th className="font-semibold">Type</th>
+                  <th className="font-semibold">Check in</th>
+                  <th className="font-semibold">Check out</th>
+                  <th className="text-right font-semibold">Nights</th>
+                  <th className="text-right font-semibold">Rooms</th>
+                  <th className="font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(r => (
+                  <tr key={r.id} className="border-b border-[#EEEEEE]">
+                    <td className="py-2">{r.code}</td>
+                    <td>{r.guestName}</td>
+                    <td>{r.source === "walk_in" ? "Walk-in" : "Reservation"}</td>
+                    <td className="tnum">{r.checkIn}</td>
+                    <td className="tnum">{r.checkOut}</td>
+                    <td className="tnum text-right">{r.nights}</td>
+                    <td className="tnum text-right">{r.roomCount}</td>
+                    <td>{STATUS_LABEL[r.status] ?? r.status}</td>
+                  </tr>
+                ))}
+                {filtered.length === 0 && (
+                  <tr><td colSpan={8} className="py-6 text-center text-[#666666]">No stays in this view.</td></tr>
+                )}
+              </tbody>
+            </table>
+            <div className="mt-4 grid grid-cols-3 gap-4 text-xs text-[#444444]">
+              <div>In house: <span className="tnum font-semibold">{filtered.filter(r => r.status === "checked_in").length}</span></div>
+              <div>Departed: <span className="tnum font-semibold">{filtered.filter(r => r.status === "checked_out").length}</span></div>
+              <div>Cancelled: <span className="tnum font-semibold">{filtered.filter(r => r.status === "cancelled").length}</span></div>
+            </div>
+            <p className="mt-6 text-[10px] text-[#666666]">Extracted from the Bookings register for security and audit purposes. This report reflects the register exactly as filtered on screen at the time it was generated.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-export function BookingDetail({ detail, profile, error, onClose, refresh, onPrintDoc }: {
+export function BookingDetail({ detail, profile, error, onClose, refresh }: {
   detail: BookingDetail; profile: Profile | null; error: string; onClose: () => void;
-  refresh: () => Promise<void>; onPrintDoc: (doc: PrintDoc) => void;
+  refresh: () => Promise<void>;
 }) {
   const b = detail;
   const [busy, setBusy] = useState(false);
@@ -178,8 +236,15 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
   const [payMethod, setPayMethod] = useState("cash");
   const [payCategory, setPayCategory] = useState("deposit");
   const [payDetails, setPayDetails] = useState("");
+  // The document pane: folio, invoice or receipt rendered BESIDE the card,
+  // never instead of it. The card stays open on the right the whole time.
+  const [docView, setDocView] = useState<PrintDoc | null>(null);
+  const [chargeOpen, setChargeOpen] = useState(false);
+  const [chgCategory, setChgCategory] = useState("restaurant");
+  const [chgAmount, setChgAmount] = useState("");
+  const [chgDescription, setChgDescription] = useState("");
 
-  useEffect(() => { setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); }, [b.id, b.checkOut]);
+  useEffect(() => { setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setDocView(null); }, [b.id, b.checkOut]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setLocalError(""); setBusy(true);
@@ -190,7 +255,24 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
   const deposits = payments.filter(x => x.category === "deposit").reduce((s, x) => s + x.amountKobo, 0);
   const payouts = payments.filter(x => x.category === "payout").reduce((s, x) => s + x.amountKobo, 0);
   const trc = b.bill?.trc ?? 0;
-  const balance = trc - deposits + payouts;
+  const otherTotal = b.bill?.otherTotal ?? 0;
+  const totalBills = b.bill?.totalBills ?? trc;
+  const balance = totalBills - deposits + payouts;
+  const charges: BookingCharge[] = b.charges ?? [];
+
+  const addCharge = async () => {
+    if (!(parseFloat(chgAmount) > 0)) { setLocalError("Enter the charge amount."); return; }
+    setLocalError("");
+    setBusy(true);
+    try {
+      await chargeAdd({
+        bookingId: b.id, category: chgCategory, description: chgDescription,
+        amountKobo: toKobo(chgAmount), recordedBy: "Reception"
+      });
+      setChargeOpen(false); setChgAmount(""); setChgDescription("");
+      await refresh();
+    } catch (e) { setLocalError(String(e)); } finally { setBusy(false); }
+  };
 
   const recordPayment = async () => {
     if (!(parseFloat(payAmount) > 0)) { setLocalError("Enter the amount being paid."); return; }
@@ -207,6 +289,29 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
       {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
 
+      {/* Two panes when a document is open: the folio, invoice or receipt
+          takes the space to the LEFT of the card and the card stays open on
+          the right. Nothing is ever replaced by the document. */}
+      <div className={cn("grid gap-5", docView && "h-[calc(100vh-9rem)] grid-cols-[minmax(0,1fr)_minmax(0,36rem)]")}>
+        {docView && (
+          <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface">
+            <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+              <span className="text-sm font-semibold text-text">
+                {docView === "folio" ? "Guest folio" : docView === "invoice" ? "Guest invoice" : "Guest receipt"}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" onClick={() => window.print()}>Print</Button>
+                <Button size="sm" variant="ghost" onClick={() => setDocView(null)}>Close document</Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-brand-hover/10 p-4">
+              {docView === "folio" && <FolioSheet detail={b} profile={profile} />}
+              {docView === "invoice" && <InvoiceSheet detail={b} profile={profile} />}
+              {docView === "receipt" && <ReceiptSheet detail={b} profile={profile} />}
+            </div>
+          </div>
+        )}
+        <div className={cn("min-w-0", docView && "min-h-0 overflow-y-auto pr-1")}>
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
       <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
         <div><span className="text-muted">Name</span><div className="font-medium text-text">{b.guestName}</div></div>
@@ -242,7 +347,17 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
       <div className="mb-5 flex flex-col items-end gap-1 text-sm">
         <div className="flex items-center gap-4">
           <span className="text-muted">Total room charges (VAT-inclusive)</span>
-          <span className="tnum text-base font-semibold text-brand-text">{naira(trc)}</span>
+          <span className="tnum font-semibold text-brand-text">{naira(trc)}</span>
+        </div>
+        {otherTotal > 0 && (
+          <div className="flex items-center gap-4 text-xs">
+            <span className="text-muted">Other charges (restaurant · bar · laundry)</span>
+            <span className="tnum">{naira(otherTotal)}</span>
+          </div>
+        )}
+        <div className="flex items-center gap-4">
+          <span className="text-muted font-medium">Total bills</span>
+          <span className="tnum text-base font-semibold text-brand-text">{naira(totalBills)}</span>
         </div>
         <div className="flex items-center gap-4 text-xs">
           <span className="text-muted">VAT 7.5% (extracted once, by division)</span>
@@ -252,6 +367,54 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
           <span className="text-muted">Net</span>
           <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
         </div>
+      </div>
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Other charges · bar, restaurant, laundry</h3>
+      <DataTable className="mb-2">
+        <thead><tr>
+          <Th>Posted</Th><Th>Category</Th><Th>Description</Th>
+          <Th className="text-right">Amount</Th><Th />
+        </tr></thead>
+        <tbody>
+          {charges.length === 0 ? (
+            <tr><td colSpan={5} className="px-4 py-3 text-center text-sm text-muted">Nothing posted yet. Every bill the guest runs up outside the room lands here and flows onto the folio, invoice and receipt.</td></tr>
+          ) : charges.map(x => (
+            <tr key={x.id}>
+              <Td className="tnum">{fmtStamp(x.createdAt)}</Td>
+              <Td className="capitalize">{x.category}</Td>
+              <Td>{x.description || "-"}</Td>
+              <Td className="tnum text-right font-medium">{naira(x.amountKobo)}</Td>
+              <Td className="text-right">
+                <button className="text-xs text-danger hover:underline disabled:opacity-50" disabled={busy} onClick={() => act(() => chargeDelete(x.id))}>Remove</button>
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </DataTable>
+      {chargeOpen && (
+        <div className="mb-2 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <Field label="Category">
+            <Select value={chgCategory} onChange={e => setChgCategory(e.target.value)}>
+              <option value="restaurant">Restaurant</option>
+              <option value="bar">Bar</option>
+              <option value="laundry">Laundry</option>
+              <option value="other">Other</option>
+            </Select>
+          </Field>
+          <Field label="Amount (₦)">
+            <Input type="number" value={chgAmount} onChange={e => setChgAmount(e.target.value)} placeholder="0.00" />
+          </Field>
+          <Field label="Description">
+            <Input value={chgDescription} onChange={e => setChgDescription(e.target.value)} placeholder="e.g. 2 bottles of juice, 3 shirts washed" />
+          </Field>
+          <div className="col-span-2 flex justify-end">
+            <Button onClick={addCharge} disabled={busy}>{busy ? "Posting…" : "Post charge"}</Button>
+          </div>
+        </div>
+      )}
+      <div className="mb-5 flex items-center justify-between text-sm">
+        <span className="text-muted" />
+        <Button size="sm" variant="ghost" onClick={() => setChargeOpen(o => !o)}>{chargeOpen ? "Close" : "Add charge"}</Button>
       </div>
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
@@ -341,9 +504,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
       )}
 
       <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        <Button variant="ghost" onClick={() => onPrintDoc("folio")}>Guest folio</Button>
-        <Button variant="ghost" onClick={() => onPrintDoc("invoice")}>Guest invoice</Button>
-        <Button variant="ghost" onClick={() => onPrintDoc("receipt")}>Guest receipt</Button>
+        <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "folio" ? null : "folio"))}>Guest folio</Button>
+        <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "invoice" ? null : "invoice"))}>Guest invoice</Button>
+        <Button variant={docView === "receipt" ? "primary" : "ghost"} onClick={() => setDocView(v => (v === "receipt" ? null : "receipt"))}>Guest receipt</Button>
         {b.status === "reserved" && (
           <>
             <Button onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
@@ -356,6 +519,8 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, onPrin
         {(b.status === "reserved" || b.status === "checked_in") && (
           <Button variant="ghost" className="ml-auto" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
         )}
+      </div>
+        </div>
       </div>
     </Drawer>
   );
