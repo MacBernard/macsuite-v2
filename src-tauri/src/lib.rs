@@ -2,6 +2,7 @@ mod billing;
 mod db;
 mod desk;
 mod locks;
+mod winstate;
 
 pub use db::*;
 
@@ -13,6 +14,10 @@ pub fn run() {
             std::fs::create_dir_all(&dir).expect("cannot create app data dir");
             let database = db::Db::open(&dir.join("macsuite.db")).expect("cannot open database");
             app.manage(database);
+            if let Some(window) = app.get_webview_window("main") {
+                winstate::restore(&window, &dir);
+                winstate::track(&window, dir);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

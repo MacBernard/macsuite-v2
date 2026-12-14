@@ -188,29 +188,59 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
 ".replace("__SYNC", SYNC_COLS)
 }
 
-/// A pre-foundation dev database (integer keys) is renamed aside, never
-/// deleted: v2 starts clean per the locked decision, nothing is migrated, and
-/// the old file stays on disk for reference.
+/// Open the database carrying an older v2 schema forward in place. Only a
+/// genuinely pre-foundation dev database (integer keys, no schema version in
+/// meta) is set aside; a database with a schema version is backed up as a
+/// copy and migrated forward, so installing a new build never wipes the
+/// hotel's setup or records.
 fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
     if path.exists() {
         let probe = Connection::open(path).map_err(|e| e.to_string())?;
-        let legacy = probe
-            .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0))
-            .map(|v| v != SCHEMA_VERSION)
-            .unwrap_or(true);
+        let has_meta = probe
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| format!("cannot inspect the existing database: {}", e))?
+            .is_some();
+        let version: Option<String> = if has_meta {
+            probe
+                .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0))
+                .ok()
+        } else {
+            None
+        };
         drop(probe);
-        if legacy {
-            let stamp = chrono::Utc::now()
-                .with_timezone(&chrono_tz::Africa::Lagos)
-                .format("%Y%m%d-%H%M%S");
-            let base = path.to_string_lossy().to_string();
-            for suffix in ["", "-wal", "-shm"] {
-                let src = format!("{}{}", base, suffix);
-                if std::path::Path::new(&src).exists() {
-                    let dst = format!("{}-legacy-{}{}", base, stamp, suffix);
-                    std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+        let stamp = chrono::Utc::now()
+            .with_timezone(&chrono_tz::Africa::Lagos)
+            .format("%Y%m%d-%H%M%S");
+        let base = path.to_string_lossy().to_string();
+        match version {
+            // Pre-foundation preview database (integer keys, no schema
+            // version): rename aside, never delete, and start clean.
+            None => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let src = format!("{}{}", base, suffix);
+                    if std::path::Path::new(&src).exists() {
+                        let dst = format!("{}-legacy-{}{}", base, stamp, suffix);
+                        std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+                    }
                 }
             }
+            // A v2 database of another schema vintage stays put: copy it to a
+            // timestamped backup, then migrate it forward in place.
+            Some(v) if v != SCHEMA_VERSION => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let src = format!("{}{}", base, suffix);
+                    if std::path::Path::new(&src).exists() {
+                        let dst = format!("{}-backup-{}{}", base, stamp, suffix);
+                        let _ = std::fs::copy(&src, &dst);
+                    }
+                }
+            }
+            Some(_) => {}
         }
     }
     Connection::open(path).map_err(|e| e.to_string())
@@ -224,7 +254,7 @@ impl Db {
         // created; add the column in place when it is missing. Fresh
         // databases already have it from the CREATE TABLE above.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN logo_data_url TEXT NOT NULL DEFAULT ''", []);
-        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
+        conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
             .optional()
@@ -441,7 +471,7 @@ pub fn prefs_set(db: tauri::State<Db>, username: String, key: String, value: Str
     if key != "mode" || !["light", "dark", "system"].contains(&value.as_str()) {
         return Err("Unsupported preference".into());
     }
-    let mut conn = db.0.lock().unwrap();
+    let conn = db.0.lock().unwrap();
     conn.execute(
         "INSERT INTO user_prefs (user_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(user_id, key) DO UPDATE SET value = ?3, updated_at = ?4",
