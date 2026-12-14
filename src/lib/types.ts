@@ -51,11 +51,17 @@ export type BookingDetailKeycard = {
   id: string; room: string; cardCode: string; vendor: string; status: string;
   issuedAt: string; expiresAt: string; deactivatedAt: string | null;
 };
+export type BookingDetailPayment = {
+  id: string; category: string; method: string; amountKobo: number;
+  details: string; paidAt: string; recordedBy: string;
+};
 export type BookingDetail = {
   id: string; code: string; status: string; source: string; checkIn: string; checkOut: string;
   nights: number; discountPerNight: number; notes: string; createdBy: string; createdAt: string;
   guestName: string; guestPhone: string; guestEmail: string;
+  guestAddress: string; guestIdType: string; guestIdNumber: string;
   rooms: BookingDetailRoom[]; bill: Bill; keycards: BookingDetailKeycard[];
+  payments?: BookingDetailPayment[];
 };
 
 export type RoomBoardRow = {
@@ -87,6 +93,7 @@ export type Ok = { ok: boolean; id?: string; code?: string; error?: string };
 export type Profile = {
   hotelName: string; tagline: string; address: string; phone: string; email: string;
   logoDataUrl: string | null; paletteBrand: string; paletteAccent: string;
+  bankName: string; bankAccountName: string; bankAccountNumber: string;
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
 };

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { dateLabel, fmtLongDate, fmtDateTime, naira, todayStr } from "../lib/utils";
+import { bookingExtend } from "../api";
+import { addDays, dateLabel, fmtLongDate, fmtDateTime, naira, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 
@@ -17,6 +18,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   const [grid, setGrid] = useState<RackGrid | null>(null);
   const [days, setDays] = useState(14);
   const [dragFrom, setDragFrom] = useState<string | null>(null);
+  const [dragExtend, setDragExtend] = useState<string | null>(null); // booking id being dragged to extend
   const [error, setError] = useState("");
   const [memos, setMemos] = useState<Memo[]>([]);
   const [memoDraft, setMemoDraft] = useState("");
@@ -42,7 +44,21 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
   const openDrop = (roomId: string, dateIdx: number) => {
     if (!grid) return;
-    onQuickBook({ roomId, checkIn: grid.dates[dateIdx], checkOut: grid.dates[dateIdx + 1] ?? grid.dates[dateIdx] });
+    const d = grid.dates[dateIdx];
+    // A day on the rack is either a check-in (today) or a reservation
+    // (a future date). Nothing is booked into the past.
+    onQuickBook({ roomId, checkIn: d, checkOut: addDays(d, 1), source: d <= today ? "walk_in" : "reservation" });
+  };
+
+  // Dropping a guest bar onto a free night extends that stay through that
+  // night: the stay's check-out moves to the day after the drop target.
+  const dropExtend = async (bookingId: string, dateIdx: number) => {
+    if (!grid) return;
+    setError("");
+    try {
+      await bookingExtend(bookingId, addDays(grid.dates[dateIdx], 1));
+      await load();
+    } catch (e) { setError(String(e)); }
   };
 
   const markClean = async (roomId: string) => {
@@ -66,10 +82,11 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <section className="min-w-0">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack · drag an empty night to book</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack · click a free night to book or reserve; drag a guest bar to extend</h2>
             <div className="flex items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-reserved" /> Reserved</span>
+              <span className="hidden lg:inline text-[11px]">drag a guest bar onto a free night to extend</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>
@@ -130,7 +147,10 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                             return (
                               <td key={d} colSpan={p.len} className="border-b border-border/70 p-[2px]">
                                 <div
-                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}`}
+                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut} (drag this bar onto a free day to extend the stay)`}
+                                  draggable
+                                  onDragStart={() => setDragExtend(p.span.bookingId)}
+                                  onDragEnd={() => setDragExtend(null)}
                                   onClick={() => onQuickBook({ openBookingId: p.span.bookingId })}
                                   className={`tnum flex h-7 cursor-pointer items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
@@ -141,18 +161,37 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                           }
                           // Covered by a bar's colSpan: nothing to draw.
                           if (placed.some(x => x.start < i && i < x.start + x.len)) return null;
-                          const bookable = row.state === "available" || row.state === "dirty";
+                          // A free night is bookable when the room is in
+                          // service and the day is today or later. Checking
+                          // in happens on today's column; any later free
+                          // night opens a reservation for that date, even on
+                          // a room occupied elsewhere in the window.
+                          const freeNight = d >= today && row.state !== "out_of_order";
+                          const extendable = dragExtend !== null && freeNight;
                           return (
                             <td key={d} className={`border-b border-border/70 p-[2px] ${d === today ? "bg-brand-soft" : ""}`}>
                               <div
-                                draggable={bookable}
+                                draggable={!extendable}
                                 onDragStart={() => setDragFrom(row.roomId)}
-                                onDragEnd={() => setDragFrom(null)}
-                                onDragOver={e => { if (dragFrom === row.roomId) e.preventDefault(); }}
-                                onDrop={() => { if (dragFrom === row.roomId) { setDragFrom(null); openDrop(row.roomId, i); } }}
-                                onClick={() => bookable && openDrop(row.roomId, i)}
-                                title={bookable ? "Click or drag to book this room from this date" : `Room is ${row.state.replace("_", " ")}`}
-                                className={`h-7 rounded-[6px] border border-dashed ${bookable ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
+                                onDragEnd={() => { setDragFrom(null); setDragExtend(null); }}
+                                onDragOver={e => { if (dragFrom === row.roomId || dragExtend !== null) e.preventDefault(); }}
+                                onDrop={() => {
+                                  if (dragExtend !== null) { const b = dragExtend; setDragExtend(null); setDragFrom(null); dropExtend(b, i); return; }
+                                  if (dragFrom === row.roomId) { setDragFrom(null); openDrop(row.roomId, i); }
+                                }}
+                                onClick={() => freeNight && openDrop(row.roomId, i)}
+                                title={
+                                  row.state === "out_of_order"
+                                    ? "Room is out of order"
+                                    : d < today
+                                      ? "This day has passed"
+                                      : extendable
+                                        ? "Drop to extend this stay through this night"
+                                        : d === today
+                                          ? "Click or drag to check a guest in from today"
+                                          : "Click or drag to make a reservation from this date"
+                                }
+                                className={`h-7 rounded-[6px] border border-dashed ${freeNight ? (extendable ? "cursor-copy border-ok bg-ok/10" : "cursor-pointer border-border hover:border-brand hover:bg-brand-soft") : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
                               />
                             </td>
                           );

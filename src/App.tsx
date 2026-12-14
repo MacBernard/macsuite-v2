@@ -14,6 +14,7 @@ import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
+import HotelDetails from "./components/HotelDetails";
 import { Button } from "./components/ui/button";
 
 const TITLES: Record<NavKey, [string, string]> = {
@@ -39,6 +40,7 @@ export default function App() {
   const [bookingPrefill, setBookingPrefill] = useState<NewBookingPrefill | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [mode, setModeState] = useState<Mode>("system");
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const paletteOf = (p: Profile | null) => ({ brand: p?.paletteBrand ?? "#1E5B3F", accent: p?.paletteAccent ?? "#B8892B" });
 
@@ -111,7 +113,7 @@ export default function App() {
   return (
     <div className="flex h-screen overflow-hidden bg-brand-hover">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
-        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features}
+        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} onHotelDetails={() => setDetailsOpen(true)} features={features}
         mode={mode} onMode={setMode} />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -136,7 +138,7 @@ export default function App() {
           {nav === "reservations" && <Reservations />}
           {nav === "housekeeping" && <Housekeeping />}
           {nav === "guests" && <Guests />}
-          {nav === "chart" && <GuestChart />}
+          {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
         </main>
 
@@ -146,6 +148,10 @@ export default function App() {
       </div>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />
+
+      {detailsOpen && profile && (
+        <HotelDetails profile={profile} onSaved={(p) => { setProfile(p); setHotelName(p.hotelName); }} onClose={() => setDetailsOpen(false)} />
+      )}
 
       {quickBook && (
         <NewBooking prefill={bookingPrefill} onClose={() => { setQuickBook(false); setBookingPrefill(null); }}

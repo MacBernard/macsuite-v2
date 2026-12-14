@@ -1,4 +1,4 @@
-import { BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Sparkles, Sun, Users, type LucideIcon } from "lucide-react";
+import { BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 
@@ -17,11 +17,11 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
 
 
 export function Sidebar({
-  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode
+  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, onHotelDetails
 }: {
   hotelName: string; user: string;
   nav: NavKey; onNav: (k: NavKey) => void;
-  onSearch: () => void; onExit: () => void;
+  onSearch: () => void; onExit: () => void; onHotelDetails: () => void;
   features: Record<string, boolean>;
   mode: "light" | "dark" | "system"; onMode: (m: "light" | "dark" | "system") => void;
 }) {
@@ -76,6 +76,9 @@ export function Sidebar({
             <div className="truncate text-sm font-medium">{user}</div>
             <div className="text-[10px] text-brand-ink/50">{VERSION_LABEL}</div>
           </div>
+          <button onClick={onHotelDetails} title="Hotel details (letterhead and bank details)" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
+            <Settings size={14} />
+          </button>
           <button onClick={onExit} title="Exit" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
             <LogOut size={14} />
           </button>

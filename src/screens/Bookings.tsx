@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel,
-  roomsBoard, guestsList, roomSetState
+  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend,
+  paymentRecord, roomsBoard, guestsList, roomSetState
 } from "../api";
+import { FolioPrint, InvoicePrint, ReceiptPrint, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -11,10 +12,10 @@ import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
-import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
+import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailPayment, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
 
 export type NewBookingPrefill =
-  | { roomId: string; checkIn: string; checkOut: string }
+  | { roomId: string; checkIn: string; checkOut: string; source?: "walk_in" | "reservation" }
   | { openBookingId: string };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -39,7 +40,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
   const [showNew, setShowNew] = useState(false);
   const [prefillState, setPrefillState] = useState<NewBookingPrefill | null>(null);
   const [error, setError] = useState("");
-  const [printFor, setPrintFor] = useState<BookingDetail | null>(null);
+  const [printFor, setPrintFor] = useState<{ doc: PrintDoc; detail: BookingDetail } | null>(null);
 
   const load = async () => setRows((await bookingsList(status, "")) as BookingRow[]);
   useEffect(() => { load(); }, [status]);
@@ -144,34 +145,85 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
       {detail && (
         <BookingDetail
           detail={detail}
+          profile={profile}
           error={error}
           onClose={() => setDetail(null)}
-          onAct={(fn) => act(fn, detail.id)}
-          onPrint={(b) => setPrintFor(b)}
+          refresh={async () => {
+            await open(detail.id);
+            await load();
+            rackRefresh?.();
+          }}
+          onPrintDoc={(doc) => setPrintFor({ doc, detail })}
         />
       )}
 
-      {printFor && <BillPrint detail={printFor} profile={profile} onClose={() => setPrintFor(null)} />}
+      {printFor && printFor.doc === "folio" && <FolioPrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
+      {printFor && printFor.doc === "invoice" && <InvoicePrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
+      {printFor && printFor.doc === "receipt" && <ReceiptPrint detail={printFor.detail} profile={profile} onClose={() => setPrintFor(null)} />}
     </div>
   );
 }
 
-function BookingDetail({ detail, error, onClose, onAct, onPrint }: {
-  detail: BookingDetail; error: string; onClose: () => void;
-  onAct: (fn: () => Promise<unknown>) => void; onPrint: (b: BookingDetail) => void;
+export function BookingDetail({ detail, profile, error, onClose, refresh, onPrintDoc }: {
+  detail: BookingDetail; profile: Profile | null; error: string; onClose: () => void;
+  refresh: () => Promise<void>; onPrintDoc: (doc: PrintDoc) => void;
 }) {
   const b = detail;
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [newCheckOut, setNewCheckOut] = useState(b.checkOut);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState("cash");
+  const [payCategory, setPayCategory] = useState("deposit");
+  const [payDetails, setPayDetails] = useState("");
+
+  useEffect(() => { setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); }, [b.id, b.checkOut]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setLocalError(""); setBusy(true);
+    try { await fn(); await refresh(); } catch (e) { setLocalError(String(e)); } finally { setBusy(false); }
+  };
+
+  const payments: BookingDetailPayment[] = b.payments ?? [];
+  const deposits = payments.filter(x => x.category === "deposit").reduce((s, x) => s + x.amountKobo, 0);
+  const payouts = payments.filter(x => x.category === "payout").reduce((s, x) => s + x.amountKobo, 0);
+  const trc = b.bill?.trc ?? 0;
+  const balance = trc - deposits + payouts;
+
+  const recordPayment = async () => {
+    if (!(parseFloat(payAmount) > 0)) { setLocalError("Enter the amount being paid."); return; }
+    await act(() => paymentRecord({
+      bookingId: b.id, category: payCategory, method: payMethod,
+      amountKobo: toKobo(payAmount), details: payDetails,
+      paidAt: new Date().toISOString(), recordedBy: "Reception"
+    }));
+    setPayOpen(false); setPayAmount(""); setPayDetails("");
+  };
+
   return (
     <Drawer open onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
-      {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+      {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
+      <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
+        <div><span className="text-muted">Name</span><div className="font-medium text-text">{b.guestName}</div></div>
+        <div><span className="text-muted">Phone</span><div className="text-text">{b.guestPhone || "-"}</div></div>
+        <div><span className="text-muted">Email</span><div className="text-text">{b.guestEmail || "-"}</div></div>
+        <div><span className="text-muted">Address</span><div className="text-text">{b.guestAddress || "-"}</div></div>
+        <div><span className="text-muted">ID</span><div className="text-text">{[b.guestIdType, b.guestIdNumber].filter(Boolean).join(" ") || "-"}</div></div>
+        <div><span className="text-muted">Guest type</span><div className="text-text">{b.source === "walk_in" ? "Walk-in" : "Reservation"}</div></div>
+      </div>
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
       <DataTable className="mb-5">
         <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th></tr></thead>
         <tbody>{(b.rooms ?? []).map((r: BookingDetailRoom, i: number) => (
           <tr key={i}><Td>{r.room}</Td><Td>{r.type}</Td><Td className="tnum text-right">{naira(r.rate)}</Td></tr>
-        ))}</tbody>
+        ))}
+        </tbody>
       </DataTable>
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
@@ -184,12 +236,13 @@ function BookingDetail({ detail, error, onClose, onAct, onPrint }: {
             <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
             <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
           </tr>
-        ))}</tbody>
+        ))}
+        </tbody>
       </DataTable>
       <div className="mb-5 flex flex-col items-end gap-1 text-sm">
         <div className="flex items-center gap-4">
           <span className="text-muted">Total room charges (VAT-inclusive)</span>
-          <span className="tnum text-base font-semibold text-brand-text">{naira(b.bill?.trc ?? 0)}</span>
+          <span className="tnum text-base font-semibold text-brand-text">{naira(trc)}</span>
         </div>
         <div className="flex items-center gap-4 text-xs">
           <span className="text-muted">VAT 7.5% (extracted once, by division)</span>
@@ -200,6 +253,59 @@ function BookingDetail({ detail, error, onClose, onAct, onPrint }: {
           <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
         </div>
       </div>
+
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
+      <DataTable className="mb-2">
+        <thead><tr><Th>Date &amp; time</Th><Th>Category</Th><Th>Method</Th><Th>Details</Th><Th className="text-right">Amount</Th></tr></thead>
+        <tbody>
+          {payments.length === 0 ? (
+            <tr><td colSpan={5} className="px-4 py-3 text-center text-sm text-muted">No payment recorded yet. Deposit now shows here and on the folio.</td></tr>
+          ) : payments.map(x => (
+            <tr key={x.id}>
+              <Td className="tnum">{fmtStamp(x.paidAt)}</Td>
+              <Td className="capitalize">{x.category}</Td>
+              <Td className="capitalize">{x.method}</Td>
+              <Td>{x.details || "-"}</Td>
+              <Td className="tnum text-right font-medium">{naira(x.amountKobo)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </DataTable>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="text-muted">
+          Payment made <span className="tnum font-medium text-text">{naira(deposits)}</span>
+          {" "}· Refund <span className="tnum font-medium text-text">{naira(payouts)}</span>
+          {" "}· Closing balance <span className={`tnum font-semibold ${balance > 0 ? "text-danger" : "text-ok"}`}>{naira(Math.abs(balance))}</span>
+          {balance > 0 ? " owed" : balance < 0 ? " refund due" : " settled"}
+        </div>
+        <Button size="sm" variant="ghost" onClick={() => setPayOpen(o => !o)}>{payOpen ? "Close" : "Make payment"}</Button>
+      </div>
+      {payOpen && (
+        <div className="mb-5 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <Field label="Amount (₦)">
+            <Input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0.00" />
+          </Field>
+          <Field label="Category">
+            <Select value={payCategory} onChange={e => setPayCategory(e.target.value)}>
+              <option value="deposit">Deposit</option>
+              <option value="payout">Payout (refund to guest)</option>
+            </Select>
+          </Field>
+          <Field label="Method">
+            <Select value={payMethod} onChange={e => setPayMethod(e.target.value)}>
+              <option value="cash">Cash</option>
+              <option value="pos">Point of Sale</option>
+              <option value="transfer">Transfer</option>
+            </Select>
+          </Field>
+          <Field label="Details (optional)">
+            <Input value={payDetails} onChange={e => setPayDetails(e.target.value)} placeholder="Reference, teller number…" />
+          </Field>
+          <div className="col-span-2 flex justify-end">
+            <Button onClick={recordPayment} disabled={busy}>{busy ? "Saving…" : "Save payment"}</Button>
+          </div>
+        </div>
+      )}
 
       {(b.keycards || []).length > 0 && (
         <>
@@ -214,21 +320,41 @@ function BookingDetail({ detail, error, onClose, onAct, onPrint }: {
                 <Td className="tnum">{k.expiresAt || "-"}</Td>
                 <Td className="tnum">{fmtStamp(k.deactivatedAt)}</Td>
               </tr>
-            ))}</tbody>
+            ))}
+            </tbody>
           </DataTable>
         </>
       )}
 
-      <div className="flex gap-2 border-t border-border pt-4">
-        <Button variant="ghost" onClick={() => onPrint(b)}>Print bill</Button>
+      {extendOpen && (
+        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="New check-out date">
+              <Input type="date" value={newCheckOut} min={b.checkOut} onChange={e => setNewCheckOut(e.target.value)} />
+            </Field>
+            <Button onClick={() => act(() => bookingExtend(b.id, newCheckOut))} disabled={busy || newCheckOut <= b.checkOut}>Save new check-out</Button>
+            <Button variant="ghost" onClick={() => { setExtendOpen(false); setNewCheckOut(b.checkOut); }}>Close</Button>
+          </div>
+          <p className="mt-2 text-xs text-muted">The extra nights take the same room and rate; the availability guard names the exact date if another booking holds one.</p>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+        <Button variant="ghost" onClick={() => onPrintDoc("folio")}>Guest folio</Button>
+        <Button variant="ghost" onClick={() => onPrintDoc("invoice")}>Guest invoice</Button>
+        <Button variant="ghost" onClick={() => onPrintDoc("receipt")}>Guest receipt</Button>
         {b.status === "reserved" && (
           <>
-            <Button onClick={() => onAct(() => bookingCheckIn(b.id))}>Check in</Button>
-            <Button variant="ghost" onClick={() => onAct(() => bookingCancel(b.id))}>Cancel booking</Button>
+            <Button onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
+            <Button variant="ghost" onClick={() => act(() => bookingCancel(b.id))} disabled={busy}>Cancel booking</Button>
           </>
         )}
         {b.status === "checked_in" && (
-          <Button onClick={() => onAct(() => bookingCheckOut(b.id))}>Check out</Button>
+          <Button onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
+        )}
+        {(b.status === "reserved" || b.status === "checked_in") && (
+          <Button variant="ghost" className="ml-auto" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
         )}
       </div>
     </Drawer>
@@ -261,7 +387,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       if (r) {
         setPicked({ [r.id]: r.rate });
         if (prefill.checkIn) { setCheckIn(prefill.checkIn); setCheckOut(prefill.checkOut ?? addDays(prefill.checkIn, 1)); }
-        setSource("walk_in");
+        setSource(prefill.source ?? "walk_in");
       }
     }
   })(); }, []);
@@ -269,7 +395,13 @@ export function NewBooking({ prefill, onClose, onSaved }: {
     (async () => setGuestHits(guestQ.trim().length >= 2 ? (await guestsList(guestQ)) as Guest[] : []))();
   }, [guestQ]);
 
-  const selectable = board.filter(r => r.state === "available" || r.state === "dirty");
+  // A walk-in checks into a room that is in service today. For a future date
+  // the room may be occupied tonight yet free on the chosen nights, so every
+  // room except one out of order can be held; the availability guard on save
+  // names the exact date of any clash.
+  const futureStay = checkIn > todayStr();
+  const selectable = board.filter(r =>
+    r.state !== "out_of_order" && (futureStay || r.state === "available" || r.state === "dirty"));
   const toggleRoom = (r: RoomBoardRow) => {
     setPicked(p => {
       const n = { ...p };
@@ -294,7 +426,9 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
         discountPerNight: toKobo(discount || "0"), notes,
         createdBy: "Reception",
-        checkInNow: source === "walk_in"
+        // Only a stay starting today checks in now; a future walk-in date is
+        // really a reservation.
+        checkInNow: source === "walk_in" && checkIn <= todayStr()
       };
       if (guestMode === "existing") payload.guestId = guestId; else payload.guest = guest;
       const res = (await bookingCreate(payload)) as Ok;
@@ -349,11 +483,25 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       )}
 
       <div className="mt-4 grid grid-cols-2 gap-4">
-        <Field label="Check in"><Input type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)} /></Field>
+        <Field label="Check in">
+          {/* Changing the check-in moves the check-out with it: one night after
+              the new arrival, which the desk then lengthens if the stay is
+              longer. */}
+          <Input type="date" value={checkIn} onChange={e => {
+            const v = e.target.value;
+            setCheckIn(v);
+            if (v) setCheckOut(addDays(v, 1));
+          }} />
+        </Field>
         <Field label="Check out"><Input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>
       </div>
 
       <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-muted">Pick rooms</h3>
+      <p className="mb-2 text-xs text-muted">
+        {futureStay
+          ? "Future stay: any room can be held for these nights, even one occupied today; availability is checked against your dates when you save."
+          : "Checking in today: rooms in service are listed. Reserve a future date instead to hold an occupied room's free nights."}
+      </p>
       <div className="flex flex-wrap gap-2">
         {selectable.map(r => (
           <button key={r.id} onClick={() => toggleRoom(r)}
@@ -361,7 +509,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
             {r.number} · {r.type} · {naira(r.rate)}
           </button>
         ))}
-        {selectable.length === 0 && <span className="text-xs text-muted">No rooms free. Free one up in Rooms first.</span>}
+        {selectable.length === 0 && <span className="text-xs text-muted">No rooms can be picked for these dates. Free one up in Rooms first.</span>}
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-4">
@@ -376,75 +524,5 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         <Button size="lg" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save booking"}</Button>
       </div>
     </Drawer>
-  );
-}
-
-// The printable folio: the client's customized letterhead (their logo, name,
-// address, phone and email from the profile) over the booking's rooms, bill
-// lines and totals. Every amount shown here comes from the booking's own
-// bill, which is computed once on the folio total; nothing is recalculated
-// here. Printing sends only the white sheet to the printer.
-function BillPrint({ detail, profile, onClose }: { detail: BookingDetail; profile: Profile | null; onClose: () => void }) {
-  const b = detail;
-  const p = profile ?? {
-    hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null,
-    paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
-    features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: false },
-    lockVendor: "", version: "", checkoutTime: "12:00", setupComplete: 1
-  };
-  return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
-      <div className="no-print mx-auto flex max-w-[820px] items-center justify-end gap-2 py-3">
-        <Button onClick={() => window.print()}>Print</Button>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-      </div>
-      <div className="print-sheet mx-auto mb-10 max-w-[820px] bg-white p-10 text-[#111111] shadow-lg">
-        <Letterhead profile={p} documentTitle="Guest Folio" meta={[
-          { label: "Folio", value: b.code },
-          { label: "Guest", value: `${b.guestName}${b.guestPhone ? " \u00b7 " + b.guestPhone : ""}` },
-          { label: "Stay", value: `${b.checkIn} to ${b.checkOut} \u00b7 ${b.nights} night(s)` }
-        ]} />
-
-        <table className="mt-5 w-full text-sm">
-          <thead>
-            <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
-              <th className="py-2 font-semibold">Room</th>
-              <th className="font-semibold">Type</th>
-              <th className="text-right font-semibold">Rate / night</th>
-              <th className="text-right font-semibold">Line total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
-              <tr key={i} className="border-b border-[#EEEEEE]">
-                <td className="py-2.5">{l.room} <span className="text-[#666666]">({l.type})</span></td>
-                <td className="tnum text-right">{naira(l.perNightGross)}{b.bill && b.bill.discountPerNight > 0 ? ` less ${naira(b.bill.discountPerNight)}/night` : ""}</td>
-                <td className="tnum text-right">{String(l.nights)}</td>
-                <td className="tnum text-right font-medium">{naira(l.lineTotal)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        <div className="mt-5 flex flex-col items-end gap-1 text-sm">
-          <div className="flex w-64 items-center justify-between gap-4">
-            <span className="text-[#666666]">Total room charges (VAT-inclusive)</span>
-            <span className="tnum text-base font-semibold">{naira(b.bill?.trc ?? 0)}</span>
-          </div>
-          <div className="flex w-64 items-center justify-between gap-4 text-xs">
-            <span className="text-[#666666]">VAT 7.5% (extracted once, by division)</span>
-            <span className="tnum">{naira(b.bill?.vat ?? 0)}</span>
-          </div>
-          <div className="flex w-64 items-center justify-between gap-4 text-xs">
-            <span className="text-[#666666]">Net</span>
-            <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
-          </div>
-        </div>
-
-        <footer className="mt-8 border-t border-[#DDDDDD] pt-3 text-[10px] leading-4 text-[#666666]">
-          Generated by MacSuite on {fmtDateTime(new Date().toISOString())}. All rates are VAT-inclusive; VAT is extracted once from the folio total.
-        </footer>
-      </div>
-    </div>
   );
 }

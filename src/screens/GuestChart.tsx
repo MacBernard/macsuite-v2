@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { chartLedger } from "../api";
+import { bookingGet, chartLedger } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { naira, todayStr } from "../lib/utils";
+import { BookingDetail } from "./Bookings";
+import type { BookingDetail as BookingDetailT, Profile } from "../lib/types";
+import type { PrintDoc } from "../components/PrintDocs";
+import { FolioPrint, InvoicePrint, ReceiptPrint } from "../components/PrintDocs";
 
 // Guest Chart (Addendum A 3.3): the in-stay ledger. Red balance: the guest
 // owes the hotel. Green: the hotel owes the guest ("Refund due"). No colour
@@ -39,13 +43,33 @@ function exportCsv(rows: Row[]) {
   URL.revokeObjectURL(a.href);
 }
 
-export default function GuestChart() {
+export default function GuestChart({ profile }: { profile?: Profile | null }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [detail, setDetail] = useState<BookingDetailT | null>(null);
+  const [cardError, setCardError] = useState("");
+  const [printFor, setPrintFor] = useState<{ doc: PrintDoc; detail: BookingDetailT } | null>(null);
 
-  useEffect(() => { chartLedger().then((r) => { setRows(r as Row[]); setLoaded(true); }); }, []);
+  const load = () => chartLedger().then((r) => { setRows(r as Row[]); setLoaded(true); });
+  useEffect(() => { load(); }, []);
+
+  // Every row on the chart is the guest: clicking one opens the guest card,
+  // the same card the Bookings screen opens, with folio, invoice, receipt,
+  // payments and the stay actions.
+  const openCard = async (id: string) => {
+    setCardError("");
+    try { setDetail((await bookingGet(id)) as BookingDetailT); }
+    catch (e) { setCardError(String(e)); }
+  };
+  const refreshCard = async () => {
+    if (!detail) return;
+    try {
+      setDetail((await bookingGet(detail.id)) as BookingDetailT);
+      await load();
+    } catch (e) { setCardError(String(e)); }
+  };
 
   const filtered = useMemo(
     () => rows.filter(r => !search || [r.code, r.guest, r.rooms].join(" ").toLowerCase().includes(search.toLowerCase())),
@@ -90,7 +114,8 @@ export default function GuestChart() {
             {current.map(r => {
               const t = balanceTone(r.balance);
               return (
-                <tr key={r.id}>
+                <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => openCard(r.id)}
+                  title="Open this guest's card: folio, invoice, receipt and payments">
                   <Td>
                     <div className="font-medium text-text">{r.guest}</div>
                     <div className="text-[11px] text-muted">{r.code} · {r.status === "checked_in" ? "In house" : "Reserved"}</div>
@@ -111,6 +136,23 @@ export default function GuestChart() {
           </tbody>
         </DataTable>
       )}
+
+      {cardError && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{cardError}</p>}
+
+      {detail && (
+        <BookingDetail
+          detail={detail}
+          profile={profile ?? null}
+          error=""
+          onClose={() => setDetail(null)}
+          refresh={refreshCard}
+          onPrintDoc={(doc) => setPrintFor({ doc, detail })}
+        />
+      )}
+
+      {printFor && printFor.doc === "folio" && <FolioPrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
+      {printFor && printFor.doc === "invoice" && <InvoicePrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
+      {printFor && printFor.doc === "receipt" && <ReceiptPrint detail={printFor.detail} profile={profile ?? null} onClose={() => setPrintFor(null)} />}
 
       {filtered.length > PAGE && (
         <div className="mt-3 flex items-center justify-between text-xs text-muted">

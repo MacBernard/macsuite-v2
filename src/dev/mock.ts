@@ -22,6 +22,7 @@ const state: State = {
   profile: {
     hotelName: "Cactus Hotel · Gombe", tagline: "", address: "", phone: "+234 903 283 2467", email: "",
     logoDataUrl: "/cactus-arch.png", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
+    bankName: "", bankAccountName: "", bankAccountNumber: "",
     features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: true },
     lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00",
     // ?setup in the dev bridge only: screenshots can reach the wizard. Tauri never sees this.
@@ -175,6 +176,19 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
 
     case "profile_get":
       return { ...state.profile } as T;
+
+    case "profile_update": {
+      const payload = args.payload as Record<string, string>;
+      if (payload.hotelName) state.profile.hotelName = payload.hotelName;
+      if (payload.tagline !== undefined) state.profile.tagline = payload.tagline;
+      if (payload.address !== undefined) state.profile.address = payload.address;
+      if (payload.phone !== undefined) state.profile.phone = payload.phone;
+      if (payload.email !== undefined) state.profile.email = payload.email;
+      if (payload.bankName !== undefined) state.profile.bankName = payload.bankName;
+      if (payload.bankAccountName !== undefined) state.profile.bankAccountName = payload.bankAccountName;
+      if (payload.bankAccountNumber !== undefined) state.profile.bankAccountNumber = payload.bankAccountNumber;
+      return ok() as T;
+    }
     case "setup_get_state":
       return { setup_complete: state.profile.setupComplete !== 0 && !!(args.forceSetup !== true), hotel_name: state.profile.hotelName } as T;
 
@@ -198,7 +212,7 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     }
 
     case "setup_complete": {
-      const payload = args.payload as { hotelName?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; features?: Profile["features"]; checkoutTime?: string };
+      const payload = args.payload as { hotelName?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string; features?: Profile["features"]; checkoutTime?: string };
       if (payload.hotelName) state.profile.hotelName = payload.hotelName;
       if (payload.address !== undefined) state.profile.address = payload.address;
       if (payload.phone !== undefined) state.profile.phone = payload.phone;
@@ -206,6 +220,9 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       if (payload.logoDataUrl !== undefined) state.profile.logoDataUrl = payload.logoDataUrl;
       if (payload.paletteBrand) state.profile.paletteBrand = payload.paletteBrand;
       if (payload.paletteAccent) state.profile.paletteAccent = payload.paletteAccent;
+      if (payload.bankName !== undefined) state.profile.bankName = payload.bankName;
+      if (payload.bankAccountName !== undefined) state.profile.bankAccountName = payload.bankAccountName;
+      if (payload.bankAccountNumber !== undefined) state.profile.bankAccountNumber = payload.bankAccountNumber;
       if (payload.features) state.profile.features = payload.features;
       if (payload.checkoutTime) state.profile.checkoutTime = payload.checkoutTime;
       state.profile.setupComplete = 1;
@@ -276,13 +293,19 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     }
 
     case "booking_get": {
-      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      const key = argStr(args, "id");
+      const b = state.bookings.find(x => x.id === key || x.code === key);
       if (!b) throw "Booking not found";
       const guest = state.guests.find(g => g.id === b.guestId)!;
       return {
         id: b.id, code: b.code, status: b.status, source: b.source, checkIn: b.checkIn, checkOut: b.checkOut,
         nights: b.nights, discountPerNight: b.discountPerNightKobo, notes: b.notes, createdBy: b.createdBy, createdAt: b.createdAt,
         guestName: guest.fullName, guestPhone: guest.phone, guestEmail: guest.email,
+        guestAddress: guest.address, guestIdType: guest.idType, guestIdNumber: guest.idNumber,
+        payments: state.payments.filter(x => x.bookingId === b.id).map(x => ({
+          id: x.id, bookingId: x.bookingId, category: x.category, method: x.method,
+          amountKobo: x.amountKobo, details: x.details, paidAt: x.paidAt, recordedBy: x.recordedBy
+        })),
         rooms: state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
           const r = state.rooms.find(x => x.id === br.roomId)!;
           return { roomId: r.id, room: r.number, type: state.roomTypes.find(t => t.id === r.typeId)!.name, rate: br.rateKobo };
@@ -337,6 +360,34 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       brs.forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "occupied"; });
       issueCards({ bookingId: b.id, rooms: brs.map(br => br.roomId) });
       return ok() as T;
+    }
+
+    case "booking_extend": {
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      if (!b) throw "Booking not found";
+      if (b.status === "checked_out") throw "A completed stay cannot be extended";
+      if (b.status === "cancelled") throw "A cancelled booking cannot be extended";
+      const newCo = argStr(args, "newCheckOut");
+      if (newCo <= b.checkOut) throw "Pick a later date than the current check-out to extend the stay";
+      const rooms = state.bookingRooms.filter(br => br.bookingId === b.id);
+      for (const br of rooms) {
+        const room = state.rooms.find(r => r.id === br.roomId)!;
+        if (room.state === "out_of_order") throw `Room ${room.number} is out of order and cannot take the extra nights`;
+        let d = b.checkOut;
+        while (d < newCo) {
+          const clash = state.bookingRooms.some(x => {
+            if (x.roomId !== br.roomId || x.bookingId === b.id) return false;
+            const ob = state.bookings.find(y => y.id === x.bookingId);
+            return !!ob && (ob.status === "reserved" || ob.status === "checked_in") && ob.checkIn < d && d < ob.checkOut;
+          });
+          if (clash) throw `Room ${room.number} is already booked for ${d}`;
+          d = addDays(d, 1);
+        }
+      }
+      b.nights = nightsBetween(b.checkIn, newCo);
+      b.checkOut = newCo;
+      for (const k of state.keycards.filter(x => x.bookingId === b.id && x.status === "active")) k.expiresAt = newCo + " " + state.profile.checkoutTime;
+      return { ok: true, id: b.id, nights: b.nights } as unknown as T;
     }
 
     case "booking_check_out": {

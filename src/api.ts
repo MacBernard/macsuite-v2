@@ -17,7 +17,7 @@ export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
 }
 
 export type ProfilePayload = {
-  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string };
+  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string };
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; roomTypes?: { name: string; rateKobo: number }[];
   rooms?: { number: string; typeName: string }[]; staff?: { fullName: string; username: string; role: string }[];
@@ -47,6 +47,8 @@ export const bookingGet = (id: string) => call("booking_get", { id });
 export const bookingCancel = (id: string) => call("booking_cancel", { id });
 export const bookingCheckIn = (id: string) => call("booking_check_in", { id });
 export const bookingCheckOut = (id: string) => call("booking_check_out", { id });
+export const bookingExtend = (id: string, newCheckOut: string) => call("booking_extend", { id, newCheckOut });
+export const profileUpdate = (payload: Record<string, unknown>) => call("profile_update", { payload });
 export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
 export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });

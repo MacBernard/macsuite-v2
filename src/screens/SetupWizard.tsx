@@ -22,6 +22,9 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [bankAccountName, setBankAccountName] = useState("");
+  const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [logo, setLogo] = useState("");
   const logoInput = useRef<HTMLInputElement>(null);
 
@@ -101,7 +104,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     setSaving(true);
     try {
       await completeSetup({
-        profile: { hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined, paletteBrand: palette.brand, paletteAccent: palette.accent },
+        profile: { hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined, paletteBrand: palette.brand, paletteAccent: palette.accent, bankName, bankAccountName, bankAccountNumber },
         features: {
           accommodation: !!features.accommodation, bar: !!features.bar,
           restaurant: !!features.restaurant, laundry: !!features.laundry,
@@ -161,6 +164,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                 <Field label="Address"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
                 <Field label="Phone"><Input value={phone} onChange={e => setPhone(e.target.value)} /></Field>
                 <Field label="Email"><Input value={email} onChange={e => setEmail(e.target.value)} /></Field>
+                {/* Bank details print on the guest invoice's payment section;
+                    optional here, editable later from Hotel details. */}
+                <Field label="Bank name (optional)"><Input value={bankName} onChange={e => setBankName(e.target.value)} placeholder="e.g. Moniepoint" /></Field>
+                <Field label="Account name (optional)"><Input value={bankAccountName} onChange={e => setBankAccountName(e.target.value)} /></Field>
+                <Field label="Account number (optional)"><Input value={bankAccountNumber} onChange={e => setBankAccountNumber(e.target.value)} /></Field>
               </div>
               <div className="mt-6 rounded-[var(--radius-card)] border border-border bg-surface p-4">
                 <div className="flex items-start gap-4">

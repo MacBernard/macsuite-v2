@@ -105,6 +105,9 @@ CREATE TABLE IF NOT EXISTS hotel_profile (
   features TEXT NOT NULL DEFAULT '{}',
   lock_vendor TEXT NOT NULL DEFAULT '',
   checkout_time TEXT NOT NULL DEFAULT '12:00',
+  bank_name TEXT NOT NULL DEFAULT '',
+  bank_account_name TEXT NOT NULL DEFAULT '',
+  bank_account_number TEXT NOT NULL DEFAULT '',
   terminal_ceiling INTEGER NOT NULL DEFAULT 40,
   setup_complete INTEGER NOT NULL DEFAULT 0,
   created_at TEXT,
@@ -267,6 +270,11 @@ impl Db {
         // some databases were created; add them in place when missing.
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN vip INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN preferences TEXT NOT NULL DEFAULT ''", []);
+        // Bank details for the printed invoice joined the profile after some
+        // dev databases were created; add them in place when missing.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_number TEXT NOT NULL DEFAULT ''", []);
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
@@ -341,10 +349,12 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?12, ?13)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, features=?10, lock_vendor=?11, setup_complete=1, updated_at=?12",
-        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features.to_string(), lock_vendor, now, node],
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15, ?15, ?16)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, features=?13, lock_vendor=?14, setup_complete=1, updated_at=?15",
+        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent,
+                profile["bankName"].as_str().unwrap_or(""), profile["bankAccountName"].as_str().unwrap_or(""),
+                profile["bankAccountNumber"].as_str().unwrap_or(""), features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
 
@@ -446,7 +456,7 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
@@ -459,7 +469,10 @@ pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
                 "paletteBrand": r.get::<_, String>(6)?,
                 "paletteAccent": r.get::<_, String>(7)?,
                 "features": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or(json!({})),
-                "checkoutTime": r.get::<_, String>(9)?
+                "checkoutTime": r.get::<_, String>(9)?,
+                "bankName": r.get::<_, String>(10)?,
+                "bankAccountName": r.get::<_, String>(11)?,
+                "bankAccountNumber": r.get::<_, String>(12)?
             }))
         },
     );
