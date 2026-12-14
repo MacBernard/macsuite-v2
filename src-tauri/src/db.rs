@@ -802,7 +802,7 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    room_type_add_impl(&mut conn, name, rate_kobo, actor)
+    room_type_add_impl(&mut conn, name, rate_kobo, token)
 }
 
 pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
@@ -834,7 +834,7 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, t
 #[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    room_add_impl(&mut conn, number, type_name, actor)
+    room_add_impl(&mut conn, number, type_name, token)
 }
 
 pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, token: String) -> CmdResult<Value> {
