@@ -161,7 +161,7 @@ fn checkin_guards(tx: &rusqlite::Transaction, booking_id: &str, today: &str) -> 
 /// auto-close. Checking out releases every night the guest has not used: the
 /// check-out date moves to today, the nights are recomputed and the bill is
 /// rebuilt from the nights actually stayed. Returns the released-night count.
-fn checkout_in_tx(
+pub fn checkout_in_tx(
     tx: &rusqlite::Transaction,
     id: &str,
     actor: &str,

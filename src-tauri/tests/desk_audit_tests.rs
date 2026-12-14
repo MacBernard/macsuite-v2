@@ -5,8 +5,8 @@
 //! their fixes land; the baseline tests must pass throughout.
 
 use macsuite_lib::desk::{
-    booking_check_in_impl, booking_check_out_impl, booking_create_impl, booking_extend_impl,
-    booking_move_impl,
+    booking_check_in_impl, booking_create_impl, booking_extend_impl, booking_move_impl,
+    checkout_in_tx,
 };
 use macsuite_lib::{lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
@@ -64,9 +64,16 @@ fn baseline_check_in_then_checkout_releases_nights_and_dirties_room() {
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(0), &day(2));
     booking_check_in_impl(&mut conn, id.clone(), "manager".to_string()).expect("check in");
-    booking_check_out_impl(&mut conn, id.clone(), "manager".to_string()).expect("check out");
+    // Tomorrow morning's desk checkout, driven through the same core the
+    // 12:00 auto-close uses (it takes `today` as a parameter).
+    {
+        let mut tx = conn.transaction().expect("tx");
+        let released = checkout_in_tx(&tx, &id, "manager", &day(1), "test").expect("check out");
+        assert_eq!(released, 1, "only the night from tomorrow onward is unused");
+        tx.commit().expect("commit");
+    }
     let live = live_nights(&conn, &id);
-    assert!(live.is_empty(), "nights must be released, got {live:?}");
+    assert_eq!(live, vec![day(0)], "the night already slept stays on record");
     let status: String = conn.query_row("SELECT status FROM bookings WHERE id = ?1", params![id], |r| r.get(0)).unwrap();
     assert_eq!(status, "checked_out");
     let room_state: String = conn.query_row("SELECT state FROM rooms WHERE id = 'r101'", [], |r| r.get(0)).unwrap();
@@ -153,7 +160,7 @@ fn aud12_foreign_keys_reject_orphan_financial_rows() {
     let conn = db();
     seed(&conn);
     let res = conn.execute(
-        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at, origin_node) VALUES ('c-orphan', 'no-such-booking', 'bar', 'x', 100, 'manager', '', '', 'node1')",
+        "INSERT INTO charges (id, booking_id, category, method, description, amount_kobo, recorded_by, created_at, updated_at, origin_node) VALUES ('c-orphan', 'no-such-booking', 'bar', 'cash', 'x', 100, 'manager', '', '', 'node1')",
         [],
     );
     assert!(res.is_err(), "a charge for a nonexistent booking must be rejected by the database");
