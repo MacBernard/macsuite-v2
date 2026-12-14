@@ -168,7 +168,7 @@ fn checkout_in_tx(
     today: &str,
     reason: &str,
 ) -> Result<i64, String> {
-    let (check_in, old_check_out, old_nights, code): (String, String, i64, String) = tx
+    let (check_in, old_check_out, old_nights, _code): (String, String, i64, String) = tx
         .query_row(
             "SELECT check_in, check_out, nights, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
             params![id],
@@ -284,6 +284,7 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResu
     // One person, one record: a returning guest matches on phone number or ID
     // number, and the desk tops their record up instead of duplicating it.
     let matched = match_guest(&tx, &phone, &id_number)?;
+    let was_matched = matched.is_some();
     let id = match matched {
         Some(gid) => {
             tx.execute(
@@ -325,19 +326,19 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResu
             nid
         }
     };
-    outbox(&tx, "guests", &id, if matched.is_some() { "update" } else { "create" }, &payload)?;
+    outbox(&tx, "guests", &id, if was_matched { "update" } else { "create" }, &payload)?;
     audit(
         &tx,
         &actor,
-        if matched.is_some() { "guest.update" } else { "guest.create" },
+        if was_matched { "guest.update" } else { "guest.create" },
         "guest",
         &id,
-        if matched.is_some() { "matched by phone or ID" } else { "" },
+        if was_matched { "matched by phone or ID" } else { "" },
         None,
         Some(&payload),
     )?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true, "id": id, "matched": matched.is_some() }))
+    Ok(json!({ "ok": true, "id": id, "matched": was_matched }))
 }
 
 // ---- Booking helpers --------------------------------------------------------
