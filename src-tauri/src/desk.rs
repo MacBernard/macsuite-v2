@@ -582,14 +582,15 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String) -
     let added = (new_date - old_date).num_days();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
-    let mut stmt = tx
-        .prepare("SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id")
-        .map_err(|e| e.to_string())?;
-    let room_rows: Vec<(String, String)> = stmt
-        .query_map(params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|e| e.to_string())?
-        .filter_map(|x| x.ok())
-        .collect();
+    let room_rows: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id")
+            .map_err(|e| e.to_string())?;
+        stmt.query_map(params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(|x| x.ok())
+            .collect()
+    };
     for (room_id, number) in &room_rows {
         let state: String = tx
             .query_row("SELECT state FROM rooms WHERE id = ?1", params![room_id], |r| r.get(0))
