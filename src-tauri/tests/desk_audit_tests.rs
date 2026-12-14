@@ -336,7 +336,7 @@ fn stage1_room_change_moves_nights_and_snapshots_the_new_rate() {
     // the change under a dedicated action.
     let rate: i64 = conn.query_row("SELECT rate_kobo FROM booking_rooms WHERE id = ?1", params![br_id], |r| r.get(0)).unwrap();
     assert_eq!(rate, 19250);
-    let audited: i64 = conn.query_row("SELECT COUNT(*) FROM audit WHERE action = 'booking.room_change'", [], |r| r.get(0)).unwrap();
+    let audited: i64 = conn.query_row("SELECT COUNT(*) FROM audit_log WHERE action = 'booking.room_change'", [], |r| r.get(0)).unwrap();
     assert_eq!(audited, 1);
 }
 
