@@ -1016,7 +1016,7 @@ pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, acto
         .map_err(|_| "The booking's check-in date is invalid".to_string())?;
     let new_in = chrono::NaiveDate::parse_from_str(&new_check_in, "%Y-%m-%d")
         .map_err(|_| "The new check-in date must be YYYY-MM-DD".to_string())?;
-    let today = chrono::NaiveDate::parse_from_str(&db::lagos_today(), "%Y-%m-%d")
+    let today = chrono::NaiveDate::parse_from_str(&crate::db::lagos_today(), "%Y-%m-%d")
         .map_err(|_| "Could not read today's date".to_string())?;
     if new_in < today {
         return Err("A reservation cannot move to a day that has passed".into());
