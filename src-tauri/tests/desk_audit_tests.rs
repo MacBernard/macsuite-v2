@@ -159,8 +159,12 @@ fn aud05_room_type_change_is_refused_without_authorization() {
 fn aud12_foreign_keys_reject_orphan_financial_rows() {
     let conn = db();
     seed(&conn);
+    // The fix under test is the explicit PRAGMA; the row itself is otherwise
+    // fully valid, so only the foreign key can reject it.
+    let fk_on: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+    assert_eq!(fk_on, 1, "foreign key enforcement must be explicitly on");
     let res = conn.execute(
-        "INSERT INTO charges (id, booking_id, category, method, description, amount_kobo, recorded_by, created_at, updated_at, origin_node) VALUES ('c-orphan', 'no-such-booking', 'bar', 'cash', 'x', 100, 'manager', '', '', 'node1')",
+        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at, origin_node) VALUES ('c-orphan', 'no-such-booking', 'bar', 'x', 100, 'manager', '', '', 'node1')",
         [],
     );
     assert!(res.is_err(), "a charge for a nonexistent booking must be rejected by the database");
