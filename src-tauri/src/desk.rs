@@ -239,7 +239,7 @@ fn checkout_in_tx(
         Some(&json!({ "checkOut": old_check_out, "nights": old_nights })),
         Some(&json!({ "checkOut": new_check_out, "nights": nights, "releasedNights": released })),
     )?;
-    Ok(released)
+    Ok(released as i64)
 }
 
 // ---- Guests -----------------------------------------------------------------
@@ -275,7 +275,7 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
 #[tauri::command]
 pub fn guest_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() { return Err("Guest name is required".into()); }
     let phone = payload["phone"].as_str().unwrap_or("").trim().to_string();
@@ -552,7 +552,7 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
 #[tauri::command]
 pub fn booking_create(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let today = crate::db::lagos_today();
     let check_in = payload["checkIn"].as_str().unwrap_or("").to_string();
     let check_out = payload["checkOut"].as_str().unwrap_or("").to_string();
@@ -789,7 +789,7 @@ pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 #[tauri::command]
 pub fn booking_cancel(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let (status, code): (String, String) = conn
         .query_row(
             "SELECT status, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
@@ -820,7 +820,7 @@ pub fn booking_cancel(db: tauri::State<Db>, id: String, actor: String) -> CmdRes
 #[tauri::command]
 pub fn booking_check_in(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
@@ -849,7 +849,7 @@ pub fn booking_check_in(db: tauri::State<Db>, id: String, actor: String) -> CmdR
 #[tauri::command]
 pub fn booking_check_out(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
@@ -921,7 +921,7 @@ pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let (status, check_in, old_check_out, code): (String, String, String, String) = conn
         .query_row(
             "SELECT status, check_in, check_out, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
@@ -1002,7 +1002,7 @@ pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String, acto
         return Err("Room state must be Ready (clean), Dirty or Out of order".into());
     }
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let before: String = tx
         .query_row("SELECT state FROM rooms WHERE id = ?1 AND deleted_at IS NULL", params![room_id], |r| r.get(0))
@@ -1160,7 +1160,7 @@ pub fn keycards_list(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn keycard_deactivate(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     tx.execute(
@@ -1255,7 +1255,7 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
     if !matches!(category, "deposit" | "payout") {
@@ -1312,7 +1312,7 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
 #[tauri::command]
 pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
     if !matches!(category, "restaurant" | "bar" | "laundry" | "other") {
@@ -1361,7 +1361,7 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdRes
 #[tauri::command]
 pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let now = now_utc();
     let booking_id: Option<String> = conn
         .query_row("SELECT booking_id FROM charges WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -1394,7 +1394,7 @@ pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResu
 #[tauri::command]
 pub fn profile_update(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, ADMIN_ROLES)?;
+    let actor = require_role(&conn, &actor, &ADMIN_ROLES)?;
     let now = now_utc();
     let changed = conn
         .execute(
@@ -1479,7 +1479,7 @@ pub fn housekeeping_list(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn housekeeping_create(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let room_id = payload["roomId"].as_str().ok_or("Room is required")?.to_string();
     let task = payload["task"].as_str().unwrap_or("clean").to_string();
     if !HOUSEKEEPING_TASKS.contains(&task.as_str()) {
@@ -1519,7 +1519,7 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String,
         return Err("Status must be Pending, In Progress or Done".into());
     }
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let (room_id, task, current): (String, String, String) = conn
         .query_row(
             "SELECT room_id, task, status FROM housekeeping_tasks WHERE id = ?1 AND deleted_at IS NULL",
@@ -1585,7 +1585,7 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String,
 #[tauri::command]
 pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let exists: Option<String> = conn
         .query_row("SELECT id FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
         .optional()
@@ -1692,7 +1692,7 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 #[tauri::command]
 pub fn guest_update(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let id = payload["id"].as_str().ok_or("Guest is required")?.to_string();
     let exists: Option<String> = conn
         .query_row("SELECT id FROM guests WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
