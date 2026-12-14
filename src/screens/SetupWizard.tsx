@@ -27,6 +27,13 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [logo, setLogo] = useState("");
   const logoInput = useRef<HTMLInputElement>(null);
+  // The manager's signature and the hotel stamp are e-signature/e-stamp
+  // images: uploaded at onboarding like the logo, stored on the profile.
+  const [directorEmail, setDirectorEmail] = useState("");
+  const [managerSignature, setManagerSignature] = useState("");
+  const [hotelStamp, setHotelStamp] = useState("");
+  const sigInput = useRef<HTMLInputElement>(null);
+  const stampInput = useRef<HTMLInputElement>(null);
 
   const [features, setFeatures] = useState<Record<string, boolean>>({
     restaurant: false, laundry: false, accounting: false, smartDoors: false, mailer: false
@@ -47,10 +54,10 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   // the login portal and every document's letterhead. It is downscaled to at
   // most 512px on the long edge so terminals load it instantly and the
   // database row stays small; transparency survives because PNG is kept.
-  const pickLogo = (file: File | undefined) => {
+  const pickImage = (file: File | undefined, label: string, apply: (dataUrl: string) => void) => {
     if (!file) return;
-    if (!file.type.startsWith("image/")) { setError("The logo must be an image file (PNG or JPG)."); return; }
-    if (file.size > 4 * 1024 * 1024) { setError("That image is too large. Choose a logo under 4 MB."); return; }
+    if (!file.type.startsWith("image/")) { setError(`The ${label} must be an image file (PNG or JPG).`); return; }
+    if (file.size > 4 * 1024 * 1024) { setError(`That image is too large. Choose a ${label} under 4 MB.`); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -64,7 +71,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
         const ctx = canvas.getContext("2d");
         if (!ctx) { setError("Could not read that image. Try a PNG or JPG."); return; }
         ctx.drawImage(img, 0, 0, w, h);
-        setLogo(canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.92));
+        apply(canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.92));
         setError("");
       };
       img.onerror = () => setError("Could not read that image. Try a PNG or JPG.");
@@ -72,6 +79,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     };
     reader.readAsDataURL(file);
   };
+  const pickLogo = (file: File | undefined) => pickImage(file, "logo", setLogo);
 
   const ink = contrast(palette.brand, "#FFFFFF") >= contrast(palette.brand, "#111111") ? "#FFFFFF" : "#111111";
   const contrastRatio = contrast(palette.brand, ink);
@@ -79,6 +87,8 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const validate = (): string => {
     if (step === 0 && !hotelName.trim()) return "The hotel name is required.";
+    if (step === 0 && directorEmail.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(directorEmail.trim()))
+      return "The director email does not look right.";
     if (step === 2 && features.smartDoors && (!lockVendor || lockVendor === "manual"))
       return "Smart cards are enabled, so pick the lock vendor this hotel uses. Hotels without smart keys can leave smart cards unticked.";
     if (step === 3 && rooms.length === 0) return "Add at least one room.";
@@ -104,7 +114,13 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     setSaving(true);
     try {
       await completeSetup({
-        profile: { hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined, paletteBrand: palette.brand, paletteAccent: palette.accent, bankName, bankAccountName, bankAccountNumber },
+        profile: {
+          hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined,
+          paletteBrand: palette.brand, paletteAccent: palette.accent, bankName, bankAccountName, bankAccountNumber,
+          directorEmail: directorEmail.trim() || undefined,
+          managerSignatureDataUrl: managerSignature || undefined,
+          hotelStampDataUrl: hotelStamp || undefined
+        },
         features: {
           accommodation: !!features.accommodation, bar: !!features.bar,
           restaurant: !!features.restaurant, laundry: !!features.laundry,
@@ -169,6 +185,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                 <Field label="Bank name (optional)"><Input value={bankName} onChange={e => setBankName(e.target.value)} placeholder="e.g. Moniepoint" /></Field>
                 <Field label="Account name (optional)"><Input value={bankAccountName} onChange={e => setBankAccountName(e.target.value)} /></Field>
                 <Field label="Account number (optional)"><Input value={bankAccountNumber} onChange={e => setBankAccountNumber(e.target.value)} /></Field>
+                <Field label="Director email (optional)"><Input value={directorEmail} onChange={e => setDirectorEmail(e.target.value)} placeholder="director@hotel.com" /></Field>
               </div>
               <div className="mt-6 rounded-[var(--radius-card)] border border-border bg-surface p-4">
                 <div className="flex items-start gap-4">
@@ -187,6 +204,32 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                       {logo && <Button variant="ghost" size="sm" onClick={() => setLogo("")}>Remove</Button>}
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {([["managerSignature", "Manager's signature", sigInput, setManagerSignature, "E-signature image (PNG or JPG). It signs the hotel's documents.", "Signature"],
+                     ["hotelStamp", "Hotel stamp", stampInput, setHotelStamp, "E-stamp image (PNG or JPG). It stamps the hotel's documents.", "Stamp"]] as const).map(([key, label, ref, setter, hint, box]) => (
+                    <div key={key} className="flex items-start gap-4">
+                      {(key === "managerSignature" ? managerSignature : hotelStamp) ? (
+                        <img src={key === "managerSignature" ? managerSignature : hotelStamp} alt={`${label} preview`} className="h-16 w-16 shrink-0 rounded-[var(--radius-sm)] border border-border bg-surface-2 object-contain p-1" />
+                      ) : (
+                        <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-dashed border-border bg-surface-2 text-center text-[10px] leading-tight text-muted">{box}</span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-text">{label}</p>
+                        <p className="mt-0.5 text-xs text-muted">{hint}</p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <input ref={ref} type="file" accept="image/png,image/jpeg" className="hidden"
+                            onChange={(e) => { pickImage(e.target.files?.[0], key === "managerSignature" ? "signature" : "stamp", setter); e.target.value = ""; }} />
+                          <Button variant="ghost" size="sm" onClick={() => ref.current?.click()}>Upload</Button>
+                          {(key === "managerSignature" ? managerSignature : hotelStamp) &&
+                            <Button variant="ghost" size="sm" onClick={() => setter("")}>Remove</Button>}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { bookingExtend } from "../api";
+import { bookingExtend, bookingMove } from "../api";
 import { addDays, dateLabel, fmtLongDate, fmtDateTime, naira, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
@@ -21,7 +21,10 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   // the check-in, the drop point the last night of the stay.
   const [dragFrom, setDragFrom] = useState<{ roomId: string; idx: number } | null>(null);
   const [dragTo, setDragTo] = useState<number | null>(null);
-  const [dragExtend, setDragExtend] = useState<string | null>(null); // booking id being dragged to extend
+  const [dragExtend, setDragExtend] = useState<string | null>(null); // in-house stay being dragged to extend
+  // A reservation being dragged to a different date: the whole stay slides
+  // (same nights, same rooms), so the anchor is the bar's first column.
+  const [dragMove, setDragMove] = useState<{ id: string; roomId: string } | null>(null);
   const [error, setError] = useState("");
   const [memos, setMemos] = useState<Memo[]>([]);
   const [memoDraft, setMemoDraft] = useState("");
@@ -67,6 +70,17 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     } catch (e) { setError(String(e)); }
   };
 
+  // Dropping a reservation bar onto a free night moves the whole reservation
+  // to start on that day: same nights, same rooms, new dates.
+  const dropMove = async (bookingId: string, dateIdx: number) => {
+    if (!grid) return;
+    setError("");
+    try {
+      await bookingMove(bookingId, grid.dates[dateIdx]);
+      await load();
+    } catch (e) { setError(String(e)); }
+  };
+
   const markClean = async (roomId: string) => {
     setError("");
     try { await roomSetState(roomId, "ready"); await load(); } catch (e) { setError(String(e)); }
@@ -92,7 +106,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
             <div className="flex items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-reserved" /> Reserved</span>
-              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag across free nights for a range · drag a guest bar to extend</span>
+              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag across free nights for a range · drag a reserved bar to its new date · drag a guest bar to extend</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>
@@ -153,11 +167,14 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                             return (
                               <td key={d} colSpan={p.len} className="border-b border-border/70 p-[2px]">
                                 <div
-                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut} (drag this bar onto a free day to extend the stay)`}
+                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}${p.span.status === "reserved" ? " (drag this bar to another date to move the reservation)" : " (drag this bar onto a free day to extend the stay)"}`}
                                   draggable
-                                  onDragStart={() => setDragExtend(p.span.bookingId)}
-                                  onDragEnd={() => setDragExtend(null)}
-                                  onClick={() => onQuickBook({ openBookingId: p.span.bookingId })}
+                                  onDragStart={() => {
+                                    if (p.span.status === "reserved") setDragMove({ id: p.span.bookingId, roomId: row.roomId });
+                                    else setDragExtend(p.span.bookingId);
+                                  }}
+                                  onDragEnd={() => { setDragExtend(null); setDragMove(null); }}
+                                  onClick={() => onQuickBook({ openBookingId: p.span.bookingId, nav: p.span.status === "reserved" ? "reservations" : "bookings" })}
                                   className={`tnum flex h-7 cursor-pointer items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
@@ -174,6 +191,8 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                           // a room occupied elsewhere in the window.
                           const freeNight = d >= today && row.state !== "out_of_order";
                           const extendable = dragExtend !== null && freeNight;
+                          const movable = dragMove !== null && dragMove.roomId === row.roomId && freeNight;
+                          const accepting = extendable || movable;
                           // While a range drag is live on this room, every
                           // free night between the anchor and the cursor
                           // lights up as part of the coming stay.
@@ -184,13 +203,14 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                               <div
                                 draggable={!extendable}
                                 onDragStart={() => { setDragFrom({ roomId: row.roomId, idx: i }); setDragTo(i); }}
-                                onDragEnd={() => { setDragFrom(null); setDragTo(null); setDragExtend(null); }}
+                                onDragEnd={() => { setDragFrom(null); setDragTo(null); setDragExtend(null); setDragMove(null); }}
                                 onDragOver={e => {
-                                  if (dragExtend !== null) { e.preventDefault(); return; }
+                                  if (dragExtend !== null || movable) { e.preventDefault(); return; }
                                   if (dragFrom && dragFrom.roomId === row.roomId && freeNight) { e.preventDefault(); setDragTo(i); }
                                 }}
                                 onDrop={() => {
                                   if (dragExtend !== null) { const b = dragExtend; setDragExtend(null); setDragFrom(null); setDragTo(null); dropExtend(b, i); return; }
+                                  if (dragMove !== null) { const m = dragMove; setDragMove(null); setDragFrom(null); setDragTo(null); dropMove(m.id, i); return; }
                                   if (dragFrom && dragFrom.roomId === row.roomId) {
                                     const from = dragFrom;
                                     setDragFrom(null); setDragTo(null);
@@ -205,11 +225,13 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                       ? "This day has passed"
                                       : extendable
                                         ? "Drop to extend this stay through this night"
-                                        : d === today
+                                        : movable
+                                          ? "Drop to move this reservation to start on this day"
+                                          : d === today
                                           ? "Click for a one-night check-in, or drag across free nights to book the range"
                                           : "Click for a one-night reservation, or drag across free nights to book the range"
                                 }
-                                className={`h-7 rounded-[6px] border border-dashed ${freeNight ? (inRange ? "border-ok bg-ok/20" : extendable ? "cursor-copy border-ok bg-ok/10" : "cursor-pointer border-border hover:border-brand hover:bg-brand-soft") : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
+                                className={`h-7 rounded-[6px] border border-dashed ${freeNight ? (inRange ? "border-ok bg-ok/20" : accepting ? "cursor-copy border-ok bg-ok/10" : "cursor-pointer border-border hover:border-brand hover:bg-brand-soft") : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
                               />
                             </td>
                           );

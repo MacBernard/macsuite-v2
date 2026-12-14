@@ -27,7 +27,7 @@ export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
 }
 
 export type ProfilePayload = {
-  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string };
+  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string; directorEmail?: string; managerSignatureDataUrl?: string; hotelStampDataUrl?: string };
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; roomTypes?: { name: string; rateKobo: number }[];
   rooms?: { number: string; typeName: string }[]; staff?: { fullName: string; username: string; role: string }[];
@@ -58,6 +58,9 @@ export const bookingCancel = (id: string) => call("booking_cancel", { id });
 export const bookingCheckIn = (id: string) => call("booking_check_in", { id });
 export const bookingCheckOut = (id: string) => call("booking_check_out", { id });
 export const bookingExtend = (id: string, newCheckOut: string) => call("booking_extend", { id, newCheckOut });
+// A reservation whose guest shifted their arrival: the whole stay slides to
+// the new date, same nights, same rooms.
+export const bookingMove = (id: string, newCheckIn: string) => call("booking_move", { id, newCheckIn });
 export const profileUpdate = (payload: Record<string, unknown>) => call("profile_update", { payload });
 export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
 export const roomsBoard = () => call("rooms_board");
@@ -84,7 +87,7 @@ export const guestMatch = (phone: string, idNumber: string) =>
 export const deskAutoclose = () => call<{ closed: number; failed: number }>("desk_autoclose");
 
 export const VERSION_LABEL = "MacSuite v2.0.0 (Foundation)";
-export const BUILD_INFO = "build 2026-12-14 (aa527d1)";
+export const BUILD_INFO = "build 2026-12-14 (9ce3913)";
 
 export const LAUNDRY_SEED = [
   { name: "T-shirt", service: "Washing", price: 300 },

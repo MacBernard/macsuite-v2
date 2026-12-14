@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend,
-  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, sessionUser
+  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser
 } from "../api";
 import { FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -16,7 +16,7 @@ import type { BillLine, BookingCharge, BookingDetail, BookingDetailKeycard, Book
 
 export type NewBookingPrefill =
   | { roomId: string; checkIn: string; checkOut: string; source?: "walk_in" | "reservation" }
-  | { openBookingId: string };
+  | { openBookingId: string; nav?: "bookings" | "reservations" };
 
 const STATUS_LABEL: Record<string, string> = {
   reserved: "Reserved", checked_in: "Checked in", checked_out: "Checked out", cancelled: "Cancelled"
@@ -59,7 +59,11 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
     onPrefillDone?.();
   }, [prefill]);
 
-  const open = async (id: string) => setDetail((await bookingGet(id)) as BookingDetail);
+  const open = async (id: string) => {
+    setError("");
+    try { setDetail((await bookingGet(id)) as BookingDetail); }
+    catch (e) { setError(String(e)); }
+  };
 
   const act = async (fn: () => Promise<unknown>, id: string) => {
     setError("");
@@ -247,10 +251,15 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const [chgCategory, setChgCategory] = useState("restaurant");
   const [chgAmount, setChgAmount] = useState("");
   const [chgDescription, setChgDescription] = useState("");
+  // The guest's details stay editable straight from the card: everything
+  // collected at check-in (and on a reservation) can be corrected without
+  // opening the guest book.
+  const [guestEdit, setGuestEdit] = useState(false);
+  const [guestForm, setGuestForm] = useState<Record<string, string>>({});
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError("");
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -293,6 +302,20 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
     setPayOpen(false); setPayAmount(""); setPayDetails("");
   };
 
+  const startGuestEdit = () => {
+    setGuestForm({
+      fullName: b.guestName ?? "", phone: b.guestPhone ?? "", email: b.guestEmail ?? "",
+      address: b.guestAddress ?? "", idType: b.guestIdType ?? "", idNumber: b.guestIdNumber ?? "",
+      gender: b.guestGender ?? "", state: b.guestState ?? "", country: b.guestCountry ?? ""
+    });
+    setGuestEdit(true);
+  };
+  const saveGuest = async () => {
+    if (!guestForm.fullName.trim()) { setLocalError("The guest's name is required."); return; }
+    await act(() => guestUpdate({ id: b.guestId, ...guestForm }));
+    setGuestEdit(false);
+  };
+
   return (
     <Drawer open width={docView ? "max-w-6xl" : "max-w-xl"} onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
@@ -321,7 +344,33 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           </div>
         )}
         <div className={cn("min-w-0", docView && "min-h-0 overflow-y-auto pr-1")}>
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
+        {!guestEdit && (
+          <Button variant="ghost" size="sm" onClick={startGuestEdit} title="Edit the guest's details: phone, address, email and more">Edit details</Button>
+        )}
+      </div>
+      {guestEdit ? (
+        <div className="mb-5 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          {([["fullName", "Full name"], ["phone", "Phone"], ["email", "Email"], ["address", "Address"], ["idType", "ID type"], ["idNumber", "ID number"], ["gender", "Gender"], ["state", "State"], ["country", "Country"]] as const).map(([k, label]) => (
+            <Field key={k} label={label}>
+              {k === "gender" ? (
+                <Select value={guestForm[k]} onChange={e => setGuestForm({ ...guestForm, [k]: e.target.value })}>
+                  <option value="">Select…</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </Select>
+              ) : (
+                <Input value={guestForm[k]} onChange={e => setGuestForm({ ...guestForm, [k]: e.target.value })} />
+              )}
+            </Field>
+          ))}
+          <div className="col-span-2 flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setGuestEdit(false)}>Cancel</Button>
+            <Button size="sm" disabled={busy} onClick={saveGuest}>Save guest details</Button>
+          </div>
+        </div>
+      ) : (
       <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
         <div><span className="text-muted">Name</span><div className="font-medium text-text">{b.guestName}</div></div>
         <div><span className="text-muted">Phone</span><div className="text-text">{b.guestPhone || "-"}</div></div>
@@ -333,6 +382,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <div><span className="text-muted">Country</span><div className="text-text">{b.guestCountry || "-"}</div></div>
         <div><span className="text-muted">Guest type</span><div className="text-text">{b.source === "walk_in" ? "Walk-in" : "Reservation"}</div></div>
       </div>
+      )}
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
       <DataTable className="mb-5">

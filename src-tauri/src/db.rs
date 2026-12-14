@@ -108,6 +108,9 @@ CREATE TABLE IF NOT EXISTS hotel_profile (
   bank_name TEXT NOT NULL DEFAULT '',
   bank_account_name TEXT NOT NULL DEFAULT '',
   bank_account_number TEXT NOT NULL DEFAULT '',
+  director_email TEXT NOT NULL DEFAULT '',
+  manager_signature TEXT NOT NULL DEFAULT '',
+  hotel_stamp TEXT NOT NULL DEFAULT '',
   terminal_ceiling INTEGER NOT NULL DEFAULT 40,
   setup_complete INTEGER NOT NULL DEFAULT 0,
   created_at TEXT,
@@ -292,6 +295,9 @@ impl Db {
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN country TEXT NOT NULL DEFAULT 'Nigeria'", []);
         // The RC number prints on the letterhead of every client document.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN hotel_stamp TEXT NOT NULL DEFAULT ''", []);
         // The room state narrowed to housekeeping only (ready, dirty,
         // out_of_order); occupancy and reservations now come from the booking
         // calendar, so legacy stored states are normalized once here.
@@ -385,6 +391,15 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     if logo_data_url.len() > 3_000_000 {
         return Err("The hotel logo is too large. Choose a smaller image; logos are resized to 512px on upload.".into());
     }
+    let director_email = profile["directorEmail"].as_str().unwrap_or("").to_string();
+    let manager_signature = profile["managerSignatureDataUrl"].as_str().unwrap_or("").to_string();
+    let hotel_stamp = profile["hotelStampDataUrl"].as_str().unwrap_or("").to_string();
+    if manager_signature.len() > 3_000_000 {
+        return Err("The manager's signature image is too large. Choose a smaller image; it is resized to 512px on upload.".into());
+    }
+    if hotel_stamp.len() > 3_000_000 {
+        return Err("The hotel stamp image is too large. Choose a smaller image; it is resized to 512px on upload.".into());
+    }
     let palette_brand = profile["paletteBrand"].as_str().unwrap_or("#1E5B3F").to_string();
     let palette_accent = profile["paletteAccent"].as_str().unwrap_or("#B8892B").to_string();
     let features = payload["features"].clone();
@@ -402,12 +417,13 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, ?16, ?16, ?17)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, rc_number=?13, features=?14, lock_vendor=?15, setup_complete=1, updated_at=?16",
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1, ?19, ?19, ?20)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, rc_number=?13, director_email=?14, manager_signature=?15, hotel_stamp=?16, features=?17, lock_vendor=?18, setup_complete=1, updated_at=?19",
         params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent,
                 profile["bankName"].as_str().unwrap_or(""), profile["bankAccountName"].as_str().unwrap_or(""),
                 profile["bankAccountNumber"].as_str().unwrap_or(""), profile["rcNumber"].as_str().unwrap_or(""),
+                director_email, manager_signature, hotel_stamp,
                 features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
@@ -510,7 +526,7 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
@@ -527,7 +543,10 @@ pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
                 "bankName": r.get::<_, String>(10)?,
                 "bankAccountName": r.get::<_, String>(11)?,
                 "bankAccountNumber": r.get::<_, String>(12)?,
-                "rcNumber": r.get::<_, String>(13)?
+                "rcNumber": r.get::<_, String>(13)?,
+                "directorEmail": r.get::<_, String>(14)?,
+                "managerSignature": r.get::<_, String>(15)?,
+                "hotelStamp": r.get::<_, String>(16)?
             }))
         },
     );

@@ -39,6 +39,9 @@ export default function Guests() {
 
   const [profile, setProfile] = useState<GuestProfile | null>(null);
   const [crm, setCrm] = useState({ vip: false, preferences: "", notes: "" });
+  // Every detail collected at check-in is editable from the profile drawer.
+  const [editing, setEditing] = useState(false);
+  const [detailForm, setDetailForm] = useState({ ...EMPTY });
   const [saving, setSaving] = useState(false);
 
   const load = async (q = "") => setRows((await guestsList(q)) as Guest[]);
@@ -80,7 +83,15 @@ export default function Guests() {
       const p = (await guestGet(g.id)) as unknown as GuestProfile;
       setProfile(p);
       setCrm({ vip: !!p.guest.vip, preferences: p.guest.preferences, notes: p.guest.notes });
+      setEditing(false);
     } catch (e) { setError(String(e)); }
+  };
+
+  const startEdit = () => {
+    if (!profile) return;
+    const g = profile.guest;
+    setDetailForm({ fullName: g.fullName, phone: g.phone, email: g.email, address: g.address, idType: g.idType, idNumber: g.idNumber, gender: g.gender, state: g.state, country: g.country, notes: g.notes });
+    setEditing(true);
   };
 
   const saveProfile = async () => {
@@ -88,10 +99,11 @@ export default function Guests() {
     setSaving(true);
     setError("");
     try {
-      await guestUpdate({ id: profile.guest.id, vip: crm.vip, preferences: crm.preferences, notes: crm.notes });
+      await guestUpdate({ id: profile.guest.id, vip: crm.vip, preferences: crm.preferences, notes: crm.notes, ...(editing ? detailForm : {}) });
       const p = (await guestGet(profile.guest.id)) as unknown as GuestProfile;
       setProfile(p);
       setCrm({ vip: !!p.guest.vip, preferences: p.guest.preferences, notes: p.guest.notes });
+      setEditing(false);
       await load(filter);
     } catch (e) { setError(String(e)); }
     setSaving(false);
@@ -178,12 +190,39 @@ export default function Guests() {
       >
         {profile ? (
           <div className="space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest details</h3>
+              <Button variant="ghost" size="sm" onClick={() => (editing ? setEditing(false) : startEdit())}>
+                {editing ? "Cancel edit" : "Edit details"}
+              </Button>
+            </div>
+            {editing ? (
+              <div className="grid grid-cols-2 gap-3">
+                {([["fullName", "Full name"], ["phone", "Phone"], ["email", "Email"], ["address", "Address"], ["idType", "ID type"], ["idNumber", "ID number"], ["gender", "Gender"], ["state", "State"], ["country", "Country"]] as const).map(k => (
+                  <Field key={k[0]} label={k[1]}>
+                    {k[0] === "gender" ? (
+                      <Select value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })}>
+                        <option value="">Select…</option>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                      </Select>
+                    ) : (
+                      <Input value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })} />
+                    )}
+                  </Field>
+                ))}
+              </div>
+            ) : (
             <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
               <div><span className="text-muted">Phone: </span><span className="text-text">{profile.guest.phone || "—"}</span></div>
               <div><span className="text-muted">Email: </span><span className="text-text">{profile.guest.email || "—"}</span></div>
               <div><span className="text-muted">Address: </span><span className="text-text">{profile.guest.address || "—"}</span></div>
               <div><span className="text-muted">ID: </span><span className="text-text">{[profile.guest.idType, profile.guest.idNumber].filter(Boolean).join(" ") || "—"}</span></div>
+              <div><span className="text-muted">Gender: </span><span className="text-text">{profile.guest.gender || "—"}</span></div>
+              <div><span className="text-muted">State: </span><span className="text-text">{profile.guest.state || "—"}</span></div>
+              <div><span className="text-muted">Country: </span><span className="text-text">{profile.guest.country || "—"}</span></div>
             </div>
+            )}
 
             <div className="grid grid-cols-3 gap-3">
               <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">

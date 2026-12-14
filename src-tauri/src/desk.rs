@@ -345,7 +345,7 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResu
 
 fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
-        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at,
+        "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
                 g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country
          FROM bookings b JOIN guests g ON g.id = b.guest_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
@@ -357,13 +357,13 @@ fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
                 "checkIn": r.get::<_, String>(4)?, "checkOut": r.get::<_, String>(5)?,
                 "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, i64>(7)?,
                 "notes": r.get::<_, String>(8)?, "createdBy": r.get::<_, String>(9)?,
-                "createdAt": r.get::<_, String>(10)?,
-                "guestName": r.get::<_, String>(11)?, "guestPhone": r.get::<_, String>(12)?,
-                "guestEmail": r.get::<_, String>(13)?,
-                "guestAddress": r.get::<_, String>(14)?,
-                "guestIdType": r.get::<_, String>(15)?, "guestIdNumber": r.get::<_, String>(16)?,
-                "guestGender": r.get::<_, String>(17)?, "guestState": r.get::<_, String>(18)?,
-                "guestCountry": r.get::<_, String>(19)?
+                "createdAt": r.get::<_, String>(10)?, "guestId": r.get::<_, String>(11)?,
+                "guestName": r.get::<_, String>(12)?, "guestPhone": r.get::<_, String>(13)?,
+                "guestEmail": r.get::<_, String>(14)?,
+                "guestAddress": r.get::<_, String>(15)?,
+                "guestIdType": r.get::<_, String>(16)?, "guestIdNumber": r.get::<_, String>(17)?,
+                "guestGender": r.get::<_, String>(18)?, "guestState": r.get::<_, String>(19)?,
+                "guestCountry": r.get::<_, String>(20)?
             }))
         },
     )
@@ -993,6 +993,88 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, a
     Ok(json!({ "ok": true, "nights": nights }))
 }
 
+/// Moving a reservation: the guest shifted their arrival, so the desk drags
+/// the stay to its new date on the rack. Only a reservation moves (an
+/// in-house stay is extended instead); the whole stay shifts by the same
+/// number of nights, every room's calendar is checked for the new span, and
+/// the old nights leave the calendar at once.
+#[tauri::command]
+pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, actor: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, &DESK_ROLES)?;
+    let (status, check_in, check_out, code): (String, String, String, String) = conn
+        .query_row(
+            "SELECT status, check_in, check_out, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|_| "Booking not found".to_string())?;
+    if status != "reserved" {
+        return Err("Only a reservation can be moved to a new date; an in-house stay is extended instead".into());
+    }
+    let old_in = chrono::NaiveDate::parse_from_str(&check_in, "%Y-%m-%d")
+        .map_err(|_| "The booking's check-in date is invalid".to_string())?;
+    let new_in = chrono::NaiveDate::parse_from_str(&new_check_in, "%Y-%m-%d")
+        .map_err(|_| "The new check-in date must be YYYY-MM-DD".to_string())?;
+    let today = chrono::NaiveDate::parse_from_str(&db::lagos_today(), "%Y-%m-%d")
+        .map_err(|_| "Could not read today's date".to_string())?;
+    if new_in < today {
+        return Err("A reservation cannot move to a day that has passed".into());
+    }
+    let delta = (new_in - old_in).num_days();
+    if delta == 0 {
+        return Ok(json!({ "ok": true, "moved": false }));
+    }
+    let old_out = chrono::NaiveDate::parse_from_str(&check_out, "%Y-%m-%d")
+        .map_err(|_| "The booking's check-out date is invalid".to_string())?;
+    let new_check_out = (old_out + chrono::Duration::days(delta)).format("%Y-%m-%d").to_string();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let room_rows: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(|x| x.ok())
+            .collect();
+        rows
+    };
+    // The stay's own old nights leave the calendar first, so a shift that
+    // keeps any of the same nights does not collide with itself.
+    tx.execute(
+        "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND deleted_at IS NULL",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    let mut date = new_in;
+    while date < old_out {
+        let day = date.format("%Y-%m-%d").to_string();
+        for (room_id, number) in &room_rows {
+            let nid = uuid_v7();
+            if tx.execute(
+                "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![nid, id, room_id, day, now, node_id(&tx)],
+            )
+            .is_err()
+            {
+                return Err(format!("Room {} is already booked for {}", number, day));
+            }
+        }
+        date = date + chrono::Duration::days(1);
+    }
+    tx.execute(
+        "UPDATE bookings SET check_in = ?2, check_out = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+        params![id, new_check_in, new_check_out, now],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(&tx, "bookings", &id, "move", &json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "shiftedNights": delta }))?;
+    audit(&tx, &actor, "booking.move", "booking", &id, &format!("{} moved to {} - {}", code, new_check_in, new_check_out), None, Some(&json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out })))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "checkIn": new_check_in, "checkOut": new_check_out }))
+}
+
 // ---- Rooms & rack -----------------------------------------------------------
 
 #[tauri::command]
@@ -1187,7 +1269,7 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
         .prepare(
             "SELECT b.id, b.code, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
              FROM bookings b JOIN guests g ON g.id = b.guest_id
-             WHERE b.deleted_at IS NULL AND b.status IN ('reserved','checked_in')
+             WHERE b.deleted_at IS NULL AND b.status IN ('checked_in','checked_out')
              ORDER BY b.check_in, b.code",
         )
         .map_err(|e| e.to_string())?;
@@ -1402,7 +1484,8 @@ pub fn profile_update(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
             "UPDATE hotel_profile SET
                 hotel_name = ?2, tagline = ?3, address = ?4, phone = ?5, email = ?6,
                 bank_name = ?7, bank_account_name = ?8, bank_account_number = ?9,
-                rc_number = ?10, updated_at = ?11, rev = rev + 1
+                rc_number = ?10, director_email = ?11, manager_signature = ?12, hotel_stamp = ?13,
+                updated_at = ?14, rev = rev + 1
              WHERE id = (SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1)",
             params![
                 now,
@@ -1415,6 +1498,9 @@ pub fn profile_update(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
                 payload["bankAccountName"].as_str().unwrap_or(""),
                 payload["bankAccountNumber"].as_str().unwrap_or(""),
                 payload["rcNumber"].as_str().unwrap_or(""),
+                payload["directorEmail"].as_str().unwrap_or(""),
+                payload["managerSignatureDataUrl"].as_str().unwrap_or(""),
+                payload["hotelStampDataUrl"].as_str().unwrap_or(""),
                 now
             ],
         )

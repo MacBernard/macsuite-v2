@@ -64,7 +64,7 @@ export type BookingDetail = {
   id: string; code: string; status: string; source: string; checkIn: string; checkOut: string;
   nights: number; discountPerNight: number; notes: string; createdBy: string; createdAt: string;
   guestName: string; guestPhone: string; guestEmail: string;
-  guestAddress: string; guestIdType: string; guestIdNumber: string;
+  guestId: string; guestAddress: string; guestIdType: string; guestIdNumber: string;
   guestGender?: string; guestState?: string; guestCountry?: string;
   rooms: BookingDetailRoom[]; bill: Bill; keycards: BookingDetailKeycard[];
   payments?: BookingDetailPayment[];
@@ -103,6 +103,7 @@ export type Profile = {
   hotelName: string; tagline: string; address: string; phone: string; email: string;
   logoDataUrl: string | null; paletteBrand: string; paletteAccent: string;
   bankName: string; bankAccountName: string; bankAccountNumber: string; rcNumber?: string;
+  directorEmail?: string; managerSignature?: string; hotelStamp?: string;
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
 };

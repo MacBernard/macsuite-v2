@@ -7,8 +7,11 @@ import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type Col
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import type { Profile } from "../lib/types";
+import type { NewBookingPrefill } from "./Bookings";
 
-export default function Reservations({ profile }: { profile?: Profile | null }) {
+export default function Reservations({ profile, prefill, onPrefillDone }: {
+  profile?: Profile | null; prefill?: NewBookingPrefill | null; onPrefillDone?: () => void;
+}) {
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
@@ -19,6 +22,18 @@ export default function Reservations({ profile }: { profile?: Profile | null }) 
     setRows(all.filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn)));
   };
   useEffect(() => { load(); }, []);
+
+  // Clicking a reservation bar on the rack opens its card here, in its own tab.
+  useEffect(() => {
+    if (prefill && "openBookingId" in prefill) {
+      onPrefillDone?.();
+      (async () => {
+        setError("");
+        try { setDetail((await bookingGet(prefill.openBookingId)) as BookingDetailT); }
+        catch (e) { setError(String(e)); }
+      })();
+    }
+  }, [prefill]);
 
   const columns = useMemo<ColumnDef<BookingRow>[]>(() => [
     { accessorKey: "code", header: "Code" },

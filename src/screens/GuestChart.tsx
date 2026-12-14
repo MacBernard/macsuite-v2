@@ -48,8 +48,12 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
   const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
   const [cardError, setCardError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
-  const load = () => chartLedger().then((r) => { setRows(r as Row[]); setLoaded(true); });
+  const load = () =>
+    chartLedger()
+      .then((r) => { setRows(r as Row[]); setLoaded(true); setLoadError(""); })
+      .catch((e) => { setLoadError(String(e)); setLoaded(true); });
   useEffect(() => { load(); }, []);
 
   // Every row on the chart is the guest: clicking one opens the guest card,
@@ -115,7 +119,7 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
                   title="Open this guest's card: folio, invoice, receipt and payments">
                   <Td>
                     <div className="font-medium text-text">{r.guest}</div>
-                    <div className="text-[11px] text-muted">{r.code} · {r.status === "checked_in" ? "In house" : "Reserved"}</div>
+                    <div className="text-[11px] text-muted">{r.code} · {r.status === "checked_in" ? "In house" : "Checked out"}</div>
                   </Td>
                   <Td className="tnum">{r.rooms}</Td>
                   <Td className="tnum">{r.checkIn}</Td>
@@ -133,6 +137,8 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
           </tbody>
         </DataTable>
       )}
+
+      {loadError && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">The guest chart could not load: {loadError}</p>}
 
       {cardError && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{cardError}</p>}
 

@@ -47,6 +47,7 @@ pub fn run() {
             desk::booking_check_in,
             desk::booking_check_out,
             desk::booking_extend,
+            desk::booking_move,
             desk::room_set_state,
             desk::rooms_board,
             desk::rack_grid,
