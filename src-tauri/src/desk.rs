@@ -70,7 +70,7 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 const DESK_ROLES: [&str; 2] = ["Manager", "Reception"];
 const ADMIN_ROLES: [&str; 1] = ["Manager"];
 
-fn require_role(conn: &Connection, actor: &str, allowed: &[&str]) -> Result<String, String> {
+pub fn require_role(conn: &Connection, actor: &str, allowed: &[&str]) -> Result<String, String> {
     let actor = actor.trim().to_string();
     if actor.is_empty() {
         return Err("Sign in again before doing this: the server needs to know who is acting".into());

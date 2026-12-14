@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
+use crate::desk::require_role;
+
 pub struct Db(pub Mutex<Connection>);
 
 pub const SCHEMA_VERSION: &str = "7";
@@ -390,6 +392,9 @@ pub fn terminal_code(conn: &Connection) -> String {
 
 type CmdResult<T> = Result<T, String>;
 
+/// Who may change rates and room configuration: the hotel's manager only.
+const ADMIN_ROLES: [&str; 1] = ["Manager"];
+
 #[tauri::command]
 pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
@@ -745,12 +750,13 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64) -> CmdResult<Value> {
+pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    room_type_add_impl(&mut conn, name, rate_kobo)
+    room_type_add_impl(&mut conn, name, rate_kobo, actor)
 }
 
-pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64) -> CmdResult<Value> {
+pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, actor: String) -> CmdResult<Value> {
+    let actor = require_role(&conn, &actor, &ADMIN_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     let existing: Option<String> = tx
@@ -769,18 +775,20 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64) -
         )
         .map_err(|e| e.to_string())?,
     };
+    audit(&tx, &actor, "room_type.upsert", "room_type", &name, "", None, Some(&json!({ "name": name, "rateKobo": rate_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 
 #[tauri::command]
-pub fn room_add(db: tauri::State<Db>, number: String, type_name: String) -> CmdResult<Value> {
+pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    room_add_impl(&mut conn, number, type_name)
+    room_add_impl(&mut conn, number, type_name, actor)
 }
 
-pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String) -> CmdResult<Value> {
+pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, actor: String) -> CmdResult<Value> {
+    let actor = require_role(&conn, &actor, &ADMIN_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let tid: String = tx
         .query_row("SELECT id FROM room_types WHERE name = ?1", params![type_name], |r| r.get(0))
@@ -790,6 +798,7 @@ pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String) -
         params![uuid_v7(), number, tid, now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "room.add", "room", &number, "", None, Some(&json!({ "number": number, "typeName": type_name })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

@@ -149,8 +149,12 @@ fn aud02_repeated_setup_is_refused_and_keeps_rooms() {
 fn aud05_room_type_change_is_refused_without_authorization() {
     let mut conn = db();
     seed(&conn);
-    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000).unwrap_err();
-    assert!(err.contains("not allowed") || err.contains("Sign in"), "got: {err}");
+    // Reception may not touch rates; the manager may, and it persists.
+    let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, "reception".to_string()).unwrap_err();
+    assert!(err.contains("not allowed"), "got: {err}");
+    room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, "manager".to_string()).expect("manager may set rates");
+    let rate: i64 = conn.query_row("SELECT rate_kobo FROM room_types WHERE name = 'Suite'", [], |r| r.get(0)).unwrap();
+    assert_eq!(rate, 50_000, "the authorized rate change must persist");
 }
 
 // ---- AUD-12: foreign keys are declared but unenforced ----
