@@ -184,7 +184,8 @@ fn stage0_payment_write_rolls_back_when_the_audit_fails() {
         "CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'test: audit write fails'); END;",
     ).unwrap();
     let pay = json!({"bookingId": id, "category": "deposit", "method": "cash", "amountKobo": 30000, "details": "", "paidAt": "2026-12-14T10:00:00Z"});
-    let err = payment_record_impl(&mut conn, pay, session(&conn, "manager")).unwrap_err();
+    let tok = session(&conn, "manager");
+    let err = payment_record_impl(&mut conn, pay, tok).unwrap_err();
     assert!(!err.is_empty(), "the failure must surface, not vanish");
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM payments", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 0, "a failed audit write must roll the payment back too");
@@ -201,7 +202,8 @@ fn stage0_charge_write_rolls_back_when_the_audit_fails() {
         "CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'test: audit write fails'); END;",
     ).unwrap();
     let chg = json!({"bookingId": id, "category": "bar", "amountKobo": 100, "description": "coke"});
-    let err = charge_add_impl(&mut conn, chg, session(&conn, "manager")).unwrap_err();
+    let tok = session(&conn, "manager");
+    let err = charge_add_impl(&mut conn, chg, tok).unwrap_err();
     assert!(!err.is_empty(), "the failure must surface, not vanish");
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM charges", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 0, "a failed audit write must roll the charge back too");
@@ -213,9 +215,11 @@ fn stage0_hotel_details_save_requires_manager_and_persists() {
     seed(&conn);
     let payload = json!({"hotelName": "Cactus Hotel Gombe", "phone": "08012345678", "address": "12 Emergency Road, Gombe"});
     // Reception is refused; the manager's save lands and persists.
-    let err = profile_update_impl(&mut conn, payload.clone(), session(&conn, "reception")).unwrap_err();
+    let tok_r = session(&conn, "reception");
+    let err = profile_update_impl(&mut conn, payload.clone(), tok_r).unwrap_err();
     assert!(err.contains("not allowed"), "got: {err}");
-    profile_update_impl(&mut conn, payload, session(&conn, "manager")).expect("manager saves");
+    let tok_m = session(&conn, "manager");
+    profile_update_impl(&mut conn, payload, tok_m).expect("manager saves");
     let (name, phone): (String, String) = conn.query_row(
         "SELECT hotel_name, phone FROM hotel_profile WHERE id = 'p1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(name, "Cactus Hotel Gombe");
@@ -229,10 +233,10 @@ fn stage0_database_persists_across_close_and_reopen() {
     let db_path = dir.join("macsuite.db");
     {
         let mut handle = macsuite_lib::Db::open(&db_path).expect("first open");
-        let conn = handle.0.lock().unwrap();
+        let mut conn = handle.0.lock().unwrap();
         seed(&conn);
         let tok = issue_session(&conn, "manager", 1).unwrap();
-        let res = booking_create_impl(conn, booking_payload("r101", &day(6), &day(8)), tok).expect("booking seeds");
+        let res = booking_create_impl(&mut conn, booking_payload("r101", &day(6), &day(8)), tok).expect("booking seeds");
         assert!(res["id"].as_str().is_some());
     } // the connection is dropped here: the app has "closed"
     {
