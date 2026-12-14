@@ -1368,7 +1368,11 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
 /// correction is a new reversing entry with a reason, never an edit.
 #[tauri::command]
 pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
+    let mut conn = db.0.lock().unwrap();
+    payment_record_impl(&mut conn, payload, actor)
+}
+
+pub fn payment_record_impl(conn: &mut Connection, payload: Value, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
@@ -1399,14 +1403,15 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
     let details = payload["details"].as_str().unwrap_or("").to_string();
     // The signed-in user is recorded by the server, not by the client.
     let recorded_by = actor;
-    conn.execute(
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "INSERT INTO payments (id, booking_id, category, method, amount_kobo, details, paid_at, recorded_by, updated_at, origin_node)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![pid, booking_id, category, method, amount, details, paid_at, recorded_by, now_utc(), node_id(&conn)],
+        params![pid, booking_id, category, method, amount, details, paid_at, recorded_by, now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
     audit(
-        &conn,
+        &tx,
         &recorded_by,
         "payment.record",
         "payment",
@@ -1419,13 +1424,18 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
     Ok(json!({ "ok": true, "id": pid }))
 }
 
+
 /// Post an extra charge to a stay's folio: restaurant, bar, laundry or
 /// another division the guest incurred. Everything the guest runs up outside
 /// the room rate lands here and flows onto the folio, invoice, receipt and
 /// the guest card totals automatically.
 #[tauri::command]
 pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
+    let mut conn = db.0.lock().unwrap();
+    charge_add_impl(&mut conn, payload, actor)
+}
+
+pub fn charge_add_impl(conn: &mut Connection, payload: Value, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
@@ -1450,14 +1460,15 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdRes
     let cid = uuid_v7();
     let description = payload["description"].as_str().unwrap_or("").to_string();
     let recorded_by = actor;
-    conn.execute(
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at, origin_node)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![cid, booking_id, category, description, amount, recorded_by, now_utc(), now_utc(), node_id(&conn)],
+        params![cid, booking_id, category, description, amount, recorded_by, now_utc(), now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
     audit(
-        &conn,
+        &tx,
         &recorded_by,
         "charge.post",
         "charge",
@@ -1470,11 +1481,16 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdRes
     Ok(json!({ "ok": true, "id": cid }))
 }
 
+
 /// Reverse a posted charge (soft delete). The line leaves the folio and the
 /// totals; the reversal is logged, never a silent edit.
 #[tauri::command]
 pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
+    let mut conn = db.0.lock().unwrap();
+    charge_delete_impl(&mut conn, id, actor)
+}
+
+pub fn charge_delete_impl(conn: &mut Connection, id: String, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let now = now_utc();
     let booking_id: Option<String> = conn
@@ -1482,13 +1498,14 @@ pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResu
         .optional()
         .map_err(|e| e.to_string())?;
     let booking_id = booking_id.ok_or("Charge not found")?;
-    conn.execute(
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "UPDATE charges SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE id = ?1",
         params![id, now],
     )
     .map_err(|e| e.to_string())?;
     audit(
-        &conn,
+        &tx,
         &actor,
         "charge.reverse",
         "charge",
@@ -1500,6 +1517,7 @@ pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResu
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "bookingId": booking_id }))
 }
+
 
 /// Edit the hotel profile after setup: the letterhead fields and the bank
 /// details the invoice prints. The brand palette and modules stay where they
