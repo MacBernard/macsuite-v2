@@ -119,7 +119,16 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
     setSaving(false);
   };
 
+  // Escape closes the full-window document viewer.
+  useEffect(() => {
+    if (!stayDoc) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setStayDoc(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stayDoc]);
+
   return (
+    <>
     <Drawer
       open={!!guestId}
       onOpenChange={o => { if (!o) onClose(); }}
@@ -212,22 +221,6 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                     <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
                   )}
                 </div>
-
-                {stayDoc && (
-                  <div className="overflow-hidden border border-border">
-                    <div className="flex items-center justify-between border-b border-border bg-surface-2/60 px-3 py-2">
-                      <span className="text-sm font-semibold text-text">{stayDoc === "bill" ? "Guest bill" : "Guest invoice"}</span>
-                      <div className="flex items-center gap-2">
-                        <Button size="sm" onClick={() => window.print()}>Print</Button>
-                        <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
-                      </div>
-                    </div>
-                    <div className="max-h-[60vh] overflow-y-auto p-2">
-                      {stayDoc === "bill" && <BillSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
-                      {stayDoc === "invoice" && <InvoiceSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
-                    </div>
-                  </div>
-                )}
 
                 {stayPayOpen && (
                   <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
@@ -353,5 +346,26 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         </div>
       )}
     </Drawer>
+
+    {/* The stay documents open full-window over everything, the sheet at
+        true A4 width and the actions pinned at the top. */}
+    {stayDoc && stayDetail && (
+      <div className="fixed inset-0 z-[70] flex flex-col bg-surface-2">
+        <div className="no-print flex items-center justify-between gap-2 border-b border-border bg-surface px-5 py-3">
+          <span className="text-sm font-semibold text-text">
+            {stayDoc === "bill" ? "Guest bill" : "Guest invoice"} · {stayDetail.code}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => window.print()}>Print</Button>
+            <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          {stayDoc === "bill" && <BillSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+          {stayDoc === "invoice" && <InvoiceSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+        </div>
+      </div>
+    )}
+    </>
   );
 }
