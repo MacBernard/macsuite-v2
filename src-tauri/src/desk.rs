@@ -1,5 +1,5 @@
 use crate::billing;
-use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, require_session, staff_role, terminal_code, uuid_v7, Db};
+use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, require_session, terminal_code, uuid_v7, Db};
 use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -69,20 +69,6 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 // hotel-wide settings stay with the Manager.
 const DESK_ROLES: [&str; 2] = ["Manager", "Reception"];
 const ADMIN_ROLES: [&str; 1] = ["Manager"];
-
-pub fn require_role(conn: &Connection, actor: &str, allowed: &[&str]) -> Result<String, String> {
-    let actor = actor.trim().to_string();
-    if actor.is_empty() {
-        return Err("Sign in again before doing this: the server needs to know who is acting".into());
-    }
-    let role = staff_role(conn, &actor)
-        .ok_or_else(|| "Sign in again: the signed-in user is not recognised by the server".to_string())?;
-    if role == "Developer" || allowed.contains(&role.as_str()) {
-        Ok(actor)
-    } else {
-        Err(format!("Your role ({}) is not allowed to do this; sign in with an account that can", role))
-    }
-}
 
 fn naira_str(kobo: i64) -> String {
     let sign = if kobo < 0 { "-" } else { "" };
@@ -556,7 +542,7 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
 #[tauri::command]
 pub fn booking_create(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_create_impl(&mut conn, payload, actor)
+    booking_create_impl(&mut conn, payload, token)
 }
 
 pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
@@ -829,7 +815,7 @@ pub fn booking_cancel(db: tauri::State<Db>, id: String, token: String) -> CmdRes
 #[tauri::command]
 pub fn booking_check_in(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_check_in_impl(&mut conn, id, actor)
+    booking_check_in_impl(&mut conn, id, token)
 }
 
 pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
@@ -863,7 +849,7 @@ pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -
 #[tauri::command]
 pub fn booking_check_out(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_check_out_impl(&mut conn, id, actor)
+    booking_check_out_impl(&mut conn, id, token)
 }
 
 pub fn booking_check_out_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
@@ -940,7 +926,7 @@ pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_extend_impl(&mut conn, id, new_check_out, actor)
+    booking_extend_impl(&mut conn, id, new_check_out, token)
 }
 
 pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: String, token: String) -> CmdResult<Value> {
@@ -1024,7 +1010,7 @@ pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: Str
 #[tauri::command]
 pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_move_impl(&mut conn, id, new_check_in, actor)
+    booking_move_impl(&mut conn, id, new_check_in, token)
 }
 
 pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String, token: String) -> CmdResult<Value> {
@@ -1369,7 +1355,7 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn payment_record(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    payment_record_impl(&mut conn, payload, actor)
+    payment_record_impl(&mut conn, payload, token)
 }
 
 pub fn payment_record_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
@@ -1432,7 +1418,7 @@ pub fn payment_record_impl(conn: &mut Connection, payload: Value, token: String)
 #[tauri::command]
 pub fn charge_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    charge_add_impl(&mut conn, payload, actor)
+    charge_add_impl(&mut conn, payload, token)
 }
 
 pub fn charge_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
@@ -1487,7 +1473,7 @@ pub fn charge_add_impl(conn: &mut Connection, payload: Value, token: String) -> 
 #[tauri::command]
 pub fn charge_delete(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    charge_delete_impl(&mut conn, id, actor)
+    charge_delete_impl(&mut conn, id, token)
 }
 
 pub fn charge_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
