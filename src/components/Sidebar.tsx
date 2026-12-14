@@ -1,14 +1,15 @@
-import { BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Sun, Users, type LucideIcon } from "lucide-react";
+import { BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Sparkles, Sun, Users, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "guests" | "chart" | "keycards";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "keycards";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
   { key: "bookings", label: "Bookings", icon: CalendarCheck2 },
   { key: "rooms", label: "Rooms", icon: BedDouble },
   { key: "reservations", label: "Reservations", icon: Clock3 },
+  { key: "housekeeping", label: "Housekeeping", icon: Sparkles },
   { key: "guests", label: "Guests", icon: Users },
   { key: "chart", label: "Guest chart", icon: ScrollText },
   { key: "keycards", label: "Keycards", icon: CreditCard }

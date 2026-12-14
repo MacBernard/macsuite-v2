@@ -5,7 +5,7 @@
 import { todayStr, addDays, toKobo } from "../lib/utils";
 import { roomLineTotalKobo, vatExtractKobo } from "../lib/billing";
 import type {
-  Booking, BookingRoom, Guest, Keycard, Memo, Ok, Payment, Profile, Room, RoomType
+  Booking, BookingRoom, Guest, HousekeepingTask, Keycard, Memo, Ok, Payment, Profile, Room, RoomType
 } from "../lib/types";
 
 let uid = 0;
@@ -15,6 +15,7 @@ type State = {
   profile: Profile; uiMode: string;
   roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
   bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
+  housekeeping: HousekeepingTask[];
 };
 
 const state: State = {
@@ -36,7 +37,8 @@ const state: State = {
     { id: uuid(), name: "Luxury Suite", rateKobo: toKobo(31725) },
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ],
-  rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: []
+  rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: [],
+  housekeeping: []
 };
 
 function seed() {
@@ -94,6 +96,22 @@ function seed() {
 
   const memo: Memo = { id: uuid(), body: "Generator diesel delivered — 50L.", author: "Reception", createdAt: new Date().toISOString() };
   state.memos.push(memo);
+
+  // Housekeeping seed: the dirty and out-of-order rooms carry live tasks and
+  // one finished task shows today's servicing record.
+  const mins = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+  state.housekeeping.push(
+    { id: uuid(), roomId: state.rooms.find(r => r.number === "105")!.id, task: "clean", status: "in_progress", assignedTo: "dev-staff-2", notes: "Late checkout, deep clean", startedAt: mins(45), completedAt: null, createdAt: mins(50) },
+    { id: uuid(), roomId: state.rooms.find(r => r.number === "202")!.id, task: "maintenance", status: "pending", assignedTo: "", notes: "Air conditioner not cooling", startedAt: null, completedAt: null, createdAt: mins(120) },
+    { id: uuid(), roomId: state.rooms.find(r => r.number === "304")!.id, task: "clean", status: "done", assignedTo: "dev-staff-2", notes: "", startedAt: mins(150), completedAt: mins(122), createdAt: mins(160) }
+  );
+  // Guest CRM seed: two VIP profiles with stated preferences.
+  const yusufG = state.guests.find(x => x.fullName === "Mrs. Yusuf")!;
+  yusufG.vip = true;
+  yusufG.preferences = "High floor, quiet room";
+  const confG = state.guests.find(x => x.fullName === "GCDA Conference")!;
+  confG.vip = true;
+  confG.preferences = "Conference block billing, invoice to GCDA";
 }
 seed();
 
@@ -133,6 +151,11 @@ function issueCards(tx: { bookingId: string; rooms: string[] }) {
   });
 }
 
+const MOCK_STAFF = [
+  { id: "dev-staff-1", fullName: "Benedict Bernard", username: "bernard", role: "Developer" },
+  { id: "dev-staff-2", fullName: "Front Desk", username: "reception", role: "Receptionist" }
+];
+
 type Args = Record<string, unknown>;
 const argStr = (args: Args, key: string): string => args[key] as string;
 const argNum = (args: Args, key: string): number => args[key] as number;
@@ -141,6 +164,8 @@ type RecordPayload = {
   fullName?: string; phone?: string; email?: string; address?: string; idType?: string; idNumber?: string; notes?: string;
   source?: string; checkInNow?: boolean; checkIn?: string; checkOut?: string; roomIds?: string[]; adults?: number;
   discountPerNight?: number; createdBy?: string; guestId?: string;
+  vip?: boolean; preferences?: string;
+  id?: string;
   category?: string; method?: string; amountKobo?: number; details?: string; paidAt?: string; recordedBy?: string; bookingId?: string;
 };
 
@@ -318,7 +343,10 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       const b = state.bookings.find(x => x.id === argStr(args, "id"));
       if (!b) throw "Booking not found";
       b.status = "checked_out";
-      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "dirty"; });
+      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => {
+        state.rooms.find(r => r.id === br.roomId)!.state = "dirty";
+        state.housekeeping.push({ id: uuid(), roomId: br.roomId, task: "clean", status: "pending", assignedTo: "", notes: "Auto-opened at check-out", startedAt: null, completedAt: null, createdAt: new Date().toISOString() });
+      });
       state.keycards.filter(k => k.bookingId === b.id && k.status === "active").forEach(k => { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); });
       return ok() as T;
     }
@@ -361,10 +389,7 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     }
 
     case "staff_list":
-      return [
-        { id: "dev-staff-1", fullName: "Benedict Bernard", username: "bernard", role: "Developer" },
-        { id: "dev-staff-2", fullName: "Front Desk", username: "reception", role: "Receptionist" }
-      ] as T;
+      return MOCK_STAFF as T;
 
     case "memo_list":
       return [...state.memos].slice(-20).reverse() as T;
@@ -415,6 +440,101 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     case "keycard_deactivate": {
       const k = state.keycards.find(x => x.id === argStr(args, "id"));
       if (k) { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); }
+      return ok() as T;
+    }
+
+    case "housekeeping_list": {
+      const rank = (s: string) => (s === "pending" ? 0 : s === "in_progress" ? 1 : 2);
+      const staffOf = (id: string) => MOCK_STAFF.find(s => s.id === id)?.fullName ?? "";
+      return state.housekeeping
+        .slice()
+        .sort((a, b) => rank(a.status) - rank(b.status) || b.createdAt.localeCompare(a.createdAt))
+        .map(t => {
+          const room = state.rooms.find(r => r.id === t.roomId)!;
+          return {
+            id: t.id, roomId: t.roomId, room: room.number,
+            type: state.roomTypes.find(x => x.id === room.typeId)!.name,
+            task: t.task, status: t.status, assignedTo: t.assignedTo,
+            assignee: staffOf(t.assignedTo), notes: t.notes,
+            startedAt: t.startedAt, completedAt: t.completedAt, createdAt: t.createdAt
+          };
+        }) as T;
+    }
+
+    case "housekeeping_create": {
+      const roomId = (args.payload as Record<string, unknown>).roomId as string;
+      const task = ((args.payload as Record<string, unknown>).task as string) || "clean";
+      const notes = ((args.payload as Record<string, unknown>).notes as string) || "";
+      const room = state.rooms.find(r => r.id === roomId);
+      if (!room) throw "Room not found";
+      const t: HousekeepingTask = {
+        id: uuid(), roomId, task, status: "pending", assignedTo: "", notes,
+        startedAt: null, completedAt: null, createdAt: new Date().toISOString()
+      };
+      state.housekeeping.push(t);
+      return ok({ id: t.id }) as T;
+    }
+
+    case "housekeeping_set_status": {
+      const t = state.housekeeping.find(x => x.id === argStr(args, "id"));
+      if (!t) throw "Task not found";
+      const status = argStr(args, "status");
+      const now = new Date().toISOString();
+      if (status === "in_progress") t.startedAt = t.startedAt ?? now;
+      else if (status === "done") {
+        t.startedAt = t.startedAt ?? now;
+        t.completedAt = now;
+        if (t.task !== "inspection") {
+          const room = state.rooms.find(r => r.id === t.roomId)!;
+          if (["dirty", "out_of_order", "out_of_service"].includes(room.state)) room.state = "available";
+        }
+      } else if (status === "pending") t.completedAt = null;
+      t.status = status;
+      return ok() as T;
+    }
+
+    case "housekeeping_assign": {
+      const t = state.housekeeping.find(x => x.id === argStr(args, "id"));
+      if (!t) throw "Task not found";
+      t.assignedTo = argStr(args, "staffId");
+      return ok() as T;
+    }
+
+    case "guest_get": {
+      const g = state.guests.find(x => x.id === argStr(args, "id"));
+      if (!g) throw "Guest not found";
+      const visits = state.bookings
+        .filter(b => b.guestId === g.id)
+        .sort((a, b) => b.checkIn.localeCompare(a.checkIn))
+        .slice(0, 100)
+        .map(b => {
+          const rooms = state.bookingRooms.filter(br => br.bookingId === b.id)
+            .map(br => state.rooms.find(r => r.id === br.roomId)!.number).join(", ");
+          const paid = state.payments.filter(p => p.bookingId === b.id)
+            .reduce((t, p) => t + (p.category === "deposit" ? p.amountKobo : -p.amountKobo), 0);
+          return { id: b.id, code: b.code, status: b.status, checkIn: b.checkIn, checkOut: b.checkOut, nights: b.nights, adults: b.adults, rooms, paid };
+        });
+      return {
+        guest: { id: g.id, fullName: g.fullName, phone: g.phone, email: g.email, address: g.address, idType: g.idType, idNumber: g.idNumber, notes: g.notes, vip: !!g.vip, preferences: g.preferences ?? "", createdAt: null },
+        visits,
+        totalVisits: visits.length,
+        totalNights: visits.reduce((t, v) => t + v.nights, 0),
+        totalPaid: visits.reduce((t, v) => t + v.paid, 0)
+      } as T;
+    }
+
+    case "guest_update": {
+      const g = state.guests.find(x => x.id === p.id);
+      if (!g) throw "Guest not found";
+      if (p.fullName !== undefined) g.fullName = p.fullName;
+      if (p.phone !== undefined) g.phone = p.phone;
+      if (p.email !== undefined) g.email = p.email;
+      if (p.address !== undefined) g.address = p.address;
+      if (p.idType !== undefined) g.idType = p.idType;
+      if (p.idNumber !== undefined) g.idNumber = p.idNumber;
+      if (p.notes !== undefined) g.notes = p.notes;
+      if (p.preferences !== undefined) g.preferences = p.preferences;
+      if (p.vip !== undefined) g.vip = !!p.vip;
       return ok() as T;
     }
 

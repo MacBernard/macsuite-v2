@@ -9,6 +9,7 @@ import Bookings, { NewBooking, type NewBookingPrefill } from "./screens/Bookings
 import Rooms from "./screens/Rooms";
 import Reservations from "./screens/Reservations";
 import Guests from "./screens/Guests";
+import Housekeeping from "./screens/Housekeeping";
 import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import { Sidebar, type NavKey } from "./components/Sidebar";
@@ -20,6 +21,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   bookings: ["Bookings", "Every stay, from walk-in to departure"],
   rooms: ["Rooms", "Housekeeping and maintenance states"],
   reservations: ["Reservations", "Upcoming arrivals holding rooms"],
+  housekeeping: ["Housekeeping", "Room servicing tasks and timing"],
   guests: ["Guests", "This hotel's guest book"],
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   keycards: ["Keycards", "Smart keys issued, active and expired"]
@@ -132,6 +134,7 @@ export default function App() {
           {nav === "bookings" && <Bookings profile={profile} prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
           {nav === "rooms" && <Rooms />}
           {nav === "reservations" && <Reservations />}
+          {nav === "housekeeping" && <Housekeeping />}
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart />}
           {nav === "keycards" && features.smartDoors && <Keycards />}

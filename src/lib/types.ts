@@ -5,6 +5,13 @@
 export type Guest = {
   id: string; fullName: string; phone: string; email: string;
   address: string; idType: string; idNumber: string; notes: string;
+  vip?: boolean; preferences?: string;
+};
+
+export type HousekeepingTask = {
+  id: string; roomId: string; task: string; status: string;
+  assignedTo: string; notes: string;
+  startedAt: string | null; completedAt: string | null; createdAt: string;
 };
 
 export type RoomType = { id: string; name: string; rateKobo: number };

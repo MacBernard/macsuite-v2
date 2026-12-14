@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS guests (
   id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
   id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
-  notes TEXT NOT NULL DEFAULT '', created_at TEXT,
+  notes TEXT NOT NULL DEFAULT '', vip INTEGER NOT NULL DEFAULT 0, preferences TEXT NOT NULL DEFAULT '',
+  created_at TEXT,
   updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE TABLE IF NOT EXISTS bookings (
@@ -499,6 +500,27 @@ pub fn booking_check_out(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
         params![id, now],
     )
     .map_err(|e| e.to_string())?;
+    // Every room the guest slept in comes back dirty and opens a clean task,
+    // so housekeeping always has the day's work without anyone remembering.
+    {
+        let mut stmt = tx
+            .prepare("SELECT room_id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL")
+            .map_err(|e| e.to_string())?;
+        let room_ids = stmt
+            .query_map(params![id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|e| e.to_string())?;
+        for room_id in room_ids {
+            let tid = uuid_v7();
+            tx.execute(
+                "INSERT INTO housekeeping_tasks (id, room_id, task, status, notes, created_at, updated_at, origin_node)
+                 VALUES (?1, ?2, 'clean', 'pending', 'Auto-opened at check-out', ?3, ?3, ?4)",
+                params![tid, room_id, now, node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     outbox(&tx, "bookings", &id, "check_out", &json!({ "status": "checked_out" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
@@ -783,4 +805,319 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     )
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": pid }))
+}
+
+// ---- Housekeeping (proposal 3.6) -------------------------------------------
+// Room servicing tasks: a check-out marks the room dirty and opens a clean
+// task; housekeeping works the list, and completing a clean or maintenance
+// task returns the room to service. Timing is recorded on the task so
+// management can read servicing speed and staff performance.
+
+const HOUSEKEEPING_TASKS: [&str; 3] = ["clean", "maintenance", "inspection"];
+
+#[tauri::command]
+pub fn housekeeping_list(db: tauri::State<Db>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT h.id, h.room_id, r.number, t.name, h.task, h.status, h.assigned_to,
+                    s.full_name, h.notes, h.started_at, h.completed_at, h.created_at
+             FROM housekeeping_tasks h
+             JOIN rooms r ON r.id = h.room_id
+             JOIN room_types t ON t.id = r.type_id
+             LEFT JOIN staff s ON s.id = h.assigned_to
+             WHERE h.deleted_at IS NULL
+             ORDER BY CASE h.status WHEN 'pending' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+                      h.created_at DESC
+             LIMIT 300",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "roomId": r.get::<_, String>(1)?,
+                "room": r.get::<_, String>(2)?,
+                "type": r.get::<_, String>(3)?,
+                "task": r.get::<_, String>(4)?,
+                "status": r.get::<_, String>(5)?,
+                "assignedTo": r.get::<_, String>(6)?,
+                "assignee": r.get::<_, String>(7)?,
+                "notes": r.get::<_, String>(8)?,
+                "startedAt": r.get::<_, Option<String>>(9)?,
+                "completedAt": r.get::<_, Option<String>>(10)?,
+                "createdAt": r.get::<_, Option<String>>(11)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+
+#[tauri::command]
+pub fn housekeeping_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let room_id = payload["roomId"].as_str().ok_or("Room is required")?.to_string();
+    let task = payload["task"].as_str().unwrap_or("clean").to_string();
+    if !HOUSEKEEPING_TASKS.contains(&task.as_str()) {
+        return Err("Task must be Clean, Maintenance or Inspection".into());
+    }
+    let notes = payload["notes"].as_str().unwrap_or("").to_string();
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT id FROM rooms WHERE id = ?1 AND deleted_at IS NULL",
+            params![room_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Room not found".into());
+    }
+    let tid = uuid_v7();
+    let now = now_utc();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO housekeeping_tasks (id, room_id, task, status, notes, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?5, ?6)",
+        params![tid, room_id, task, notes, now, node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(&tx, "housekeeping_tasks", &tid, "insert", &json!({ "task": task }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": tid }))
+}
+
+#[tauri::command]
+pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String) -> CmdResult<Value> {
+    if !matches!(status.as_str(), "pending" | "in_progress" | "done") {
+        return Err("Status must be Pending, In Progress or Done".into());
+    }
+    let mut conn = db.0.lock().unwrap();
+    let (room_id, task, current): (String, String, String) = conn
+        .query_row(
+            "SELECT room_id, task, status FROM housekeeping_tasks WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "Task not found".to_string())?;
+    let now = now_utc();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    match status.as_str() {
+        "in_progress" => {
+            tx.execute(
+                "UPDATE housekeeping_tasks SET status='in_progress',
+                        started_at = COALESCE(started_at, ?2), updated_at=?2, rev=rev+1
+                 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        "done" => {
+            tx.execute(
+                "UPDATE housekeeping_tasks SET status='done',
+                        started_at = COALESCE(started_at, ?2), completed_at=?2, updated_at=?2, rev=rev+1
+                 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+            // A completed clean or maintenance task puts the room back in
+            // service; occupied rooms are never touched.
+            if task != "inspection" {
+                tx.execute(
+                    "UPDATE rooms SET state='available', updated_at=?2, rev=rev+1
+                     WHERE id=?1 AND state IN ('dirty','out_of_order','out_of_service')",
+                    params![room_id, now],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        _ => {
+            tx.execute(
+                "UPDATE housekeeping_tasks SET status='pending', completed_at=NULL, updated_at=?2, rev=rev+1 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "status": status }))?;
+    audit(
+        &tx,
+        "",
+        "housekeeping.status",
+        "housekeeping_task",
+        &id,
+        "",
+        Some(&json!({ "from": current })),
+        Some(&json!({ "to": status, "room": room_id })),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let exists: Option<String> = conn
+        .query_row("SELECT id FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Staff member not found".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE housekeeping_tasks SET assigned_to=?2, updated_at=?3, rev=rev+1 WHERE id=?1 AND deleted_at IS NULL",
+        params![id, staff_id, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "assignedTo": staff_id }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+// ---- Guest CRM (proposal 3.5) ----------------------------------------------
+// A guest profile is their registry record plus their history: past visits,
+// what they paid across those visits, stay patterns, VIP flag and preferences.
+
+#[tauri::command]
+pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let guest = conn
+        .query_row(
+            "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at
+             FROM guests WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| {
+                Ok(json!({
+                    "id": id,
+                    "fullName": r.get::<_, String>(0)?,
+                    "phone": r.get::<_, String>(1)?,
+                    "email": r.get::<_, String>(2)?,
+                    "address": r.get::<_, String>(3)?,
+                    "idType": r.get::<_, String>(4)?,
+                    "idNumber": r.get::<_, String>(5)?,
+                    "notes": r.get::<_, String>(6)?,
+                    "vip": r.get::<_, i64>(7)? != 0,
+                    "preferences": r.get::<_, String>(8)?,
+                    "createdAt": r.get::<_, Option<String>>(9)?
+                }))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(guest) = guest else {
+        return Err("Guest not found".into());
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT b.id, b.code, b.status, b.check_in, b.check_out, b.nights, b.adults,
+                    COALESCE((SELECT GROUP_CONCAT(r.number) FROM booking_rooms br
+                              JOIN rooms r ON r.id = br.room_id
+                              WHERE br.booking_id = b.id AND br.deleted_at IS NULL), '') AS rooms,
+                    COALESCE((SELECT SUM(CASE WHEN p.category = 'deposit' THEN p.amount_kobo ELSE -p.amount_kobo END)
+                              FROM payments p WHERE p.booking_id = b.id), 0) AS paid
+             FROM bookings b
+             WHERE b.guest_id = ?1 AND b.deleted_at IS NULL
+             ORDER BY b.check_in DESC
+             LIMIT 100",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![id], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "code": r.get::<_, String>(1)?,
+                "status": r.get::<_, String>(2)?,
+                "checkIn": r.get::<_, String>(3)?,
+                "checkOut": r.get::<_, String>(4)?,
+                "nights": r.get::<_, i64>(5)?,
+                "adults": r.get::<_, i64>(6)?,
+                "rooms": r.get::<_, String>(7)?,
+                "paid": r.get::<_, i64>(8)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut visits = Vec::new();
+    let mut total_nights = 0i64;
+    let mut total_paid = 0i64;
+    for row in rows {
+        let visit = row.map_err(|e| e.to_string())?;
+        total_nights += visit["nights"].as_i64().unwrap_or(0);
+        total_paid += visit["paid"].as_i64().unwrap_or(0);
+        visits.push(visit);
+    }
+    Ok(json!({
+        "guest": guest,
+        "visits": visits,
+        "totalVisits": visits.len(),
+        "totalNights": total_nights,
+        "totalPaid": total_paid
+    }))
+}
+
+#[tauri::command]
+pub fn guest_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let id = payload["id"].as_str().ok_or("Guest is required")?.to_string();
+    let exists: Option<String> = conn
+        .query_row("SELECT id FROM guests WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Guest not found".into());
+    }
+    let mut sets: Vec<String> = Vec::new();
+    let mut values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let map: [(&str, &str); 9] = [
+        ("fullName", "full_name"),
+        ("phone", "phone"),
+        ("email", "email"),
+        ("address", "address"),
+        ("idType", "id_type"),
+        ("idNumber", "id_number"),
+        ("notes", "notes"),
+        ("preferences", "preferences"),
+        ("vip", "vip"),
+    ];
+    for (key, column) in map {
+        if let Some(v) = payload.get(key) {
+            match key {
+                "vip" => {
+                    sets.push(format!("{} = ?", column));
+                    values.push(Box::new(if v.as_bool().unwrap_or(false) { 1i64 } else { 0i64 }));
+                }
+                _ => {
+                    if let Some(s) = v.as_str() {
+                        sets.push(format!("{} = ?", column));
+                        values.push(Box::new(s.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    if sets.is_empty() {
+        return Err("Nothing to update".into());
+    }
+    let mut sql = format!("UPDATE guests SET {}", sets.join(", "));
+    sql.push_str(", updated_at = ?XXX, rev = rev + 1 WHERE id = ?YYY AND deleted_at IS NULL");
+    // Replace the ordered placeholders with numbered ones.
+    let base = values.len();
+    sql = sql.replace("?XXX", &format!("?{}", base + 1));
+    sql = sql.replace("?YYY", &format!("?{}", base + 2));
+    values.push(Box::new(now_utc()));
+    values.push(Box::new(id.clone()));
+    let refs: Vec<&dyn rusqlite::types::ToSql> = values.iter().map(|v| v.as_ref()).collect();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
+        stmt.execute(refs.as_slice()).map_err(|e| e.to_string())?;
+    }
+    outbox(&tx, "guests", &id, "update", &json!({ "crm": true }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
 }

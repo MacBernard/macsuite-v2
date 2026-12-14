@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "4";
+pub const SCHEMA_VERSION: &str = "5";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS memos (
 CREATE TABLE IF NOT EXISTS guests (
   id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL DEFAULT '', id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
-  notes TEXT NOT NULL DEFAULT '', created_at TEXT,
+  notes TEXT NOT NULL DEFAULT '', vip INTEGER NOT NULL DEFAULT 0, preferences TEXT NOT NULL DEFAULT '',
+  created_at TEXT,
   __SYNC
 );
 CREATE TABLE IF NOT EXISTS bookings (
@@ -163,6 +164,14 @@ CREATE TABLE IF NOT EXISTS keycards (
   room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL DEFAULT '',
   issued_at TEXT, deactivated_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS housekeeping_tasks (
+  id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id),
+  task TEXT NOT NULL DEFAULT 'clean',
+  status TEXT NOT NULL DEFAULT 'pending',
+  assigned_to TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+  started_at TEXT, completed_at TEXT, created_at TEXT,
   __SYNC
 );
 -- Payments are append-only: a correction is a new reversing entry, never an
@@ -254,6 +263,10 @@ impl Db {
         // created; add the column in place when it is missing. Fresh
         // databases already have it from the CREATE TABLE above.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN logo_data_url TEXT NOT NULL DEFAULT ''", []);
+        // Guest CRM columns (vip, preferences) joined the guests table after
+        // some databases were created; add them in place when missing.
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN vip INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN preferences TEXT NOT NULL DEFAULT ''", []);
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))

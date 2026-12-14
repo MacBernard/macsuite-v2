@@ -1,13 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
-import { guestsList, guestAdd } from "../api";
+import { guestsList, guestAdd, guestGet, guestUpdate } from "../api";
 import { getCoreRowModel, getFilteredRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input } from "../components/ui/input";
+import { Badge } from "../components/ui/badge";
+import { naira } from "../lib/utils";
 import type { Guest } from "../lib/types";
 
+// Guests (proposal 3.5): the guest book plus the CRM drawer. Every profile
+// carries their history: past visits, what they paid across those visits,
+// stay patterns, VIP flag and preferences.
+
 const EMPTY = { fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", notes: "" };
+
+type Visit = {
+  id: string; code: string; status: string; checkIn: string; checkOut: string;
+  nights: number; adults: number; rooms: string; paid: number;
+};
+
+type GuestProfile = {
+  guest: {
+    id: string; fullName: string; phone: string; email: string; address: string;
+    idType: string; idNumber: string; notes: string; vip: boolean; preferences: string;
+  };
+  visits: Visit[];
+  totalVisits: number; totalNights: number; totalPaid: number;
+};
 
 export default function Guests() {
   const [rows, setRows] = useState<Guest[]>([]);
@@ -15,6 +35,10 @@ export default function Guests() {
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [error, setError] = useState("");
+
+  const [profile, setProfile] = useState<GuestProfile | null>(null);
+  const [crm, setCrm] = useState({ vip: false, preferences: "", notes: "" });
+  const [saving, setSaving] = useState(false);
 
   const load = async (q = "") => setRows((await guestsList(q)) as Guest[]);
   useEffect(() => { load(""); }, []);
@@ -29,7 +53,9 @@ export default function Guests() {
     { accessorKey: "phone", header: "Phone" },
     { accessorKey: "email", header: "Email" },
     { id: "id", accessorFn: r => [r.idType, r.idNumber].filter(Boolean).join(" "), header: "ID" },
-    { accessorKey: "address", header: "Address" }
+    { accessorKey: "address", header: "Address" },
+    { id: "vip", accessorFn: r => (r.vip ? "VIP" : ""), header: "VIP" },
+    { id: "actions", header: "", enableSorting: false }
   ], []);
   const table = useReactTable({
     data: rows, columns,
@@ -47,43 +73,193 @@ export default function Guests() {
     } catch (e) { setError(String(e)); }
   };
 
+  const openProfile = async (g: Guest) => {
+    setError("");
+    try {
+      const p = (await guestGet(g.id)) as unknown as GuestProfile;
+      setProfile(p);
+      setCrm({ vip: !!p.guest.vip, preferences: p.guest.preferences, notes: p.guest.notes });
+    } catch (e) { setError(String(e)); }
+  };
+
+  const saveProfile = async () => {
+    if (!profile) return;
+    setSaving(true);
+    setError("");
+    try {
+      await guestUpdate({ id: profile.guest.id, vip: crm.vip, preferences: crm.preferences, notes: crm.notes });
+      const p = (await guestGet(profile.guest.id)) as unknown as GuestProfile;
+      setProfile(p);
+      setCrm({ vip: !!p.guest.vip, preferences: p.guest.preferences, notes: p.guest.notes });
+      await load(filter);
+    } catch (e) { setError(String(e)); }
+    setSaving(false);
+  };
+
   return (
-    <div>
-      <div className="mb-3 flex items-center gap-3">
-        <Input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search name, phone or email" className="max-w-xs" />
-        <Button className="ml-auto" onClick={() => setShowAdd(true)}>New guest</Button>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-text">Guests</h1>
+          <p className="text-sm text-muted">The guest book. Open a profile for their history, spend and preferences.</p>
+        </div>
+        <Button onClick={() => { setError(""); setShowAdd(true); }}>Add guest</Button>
       </div>
+
+      {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
 
       <DataTable>
         <thead>
-          {table.getHeaderGroups().map(hg => (
-            <tr key={hg.id}>{hg.headers.map(h => <Th key={h.id}>{String(h.column.columnDef.header)}</Th>)}</tr>
-          ))}
+          <tr>
+            <Th>Name</Th>
+            <Th>Phone</Th>
+            <Th>Email</Th>
+            <Th>ID</Th>
+            <Th>Address</Th>
+            <Th className="w-16">VIP</Th>
+            <Th className="w-24 text-right" />
+          </tr>
         </thead>
         <tbody>
-          {table.getRowModel().rows.map(row => (
-            <tr key={row.id} className="hover:bg-brand-soft">
-              {row.getVisibleCells().map(c => <Td key={c.id}>{String(c.getValue() ?? "")}</Td>)}
-            </tr>
-          ))}
-          {table.getRowModel().rows.length === 0 && <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-muted">No guests found.</td></tr>}
+          {table.getRowModel().rows.map(row => {
+            const g = row.original;
+            return (
+              <tr key={g.id}>
+                <Td className="font-medium text-text">{g.fullName}</Td>
+                <Td className="text-sm text-muted">{g.phone || "—"}</Td>
+                <Td className="text-sm text-muted">{g.email || "—"}</Td>
+                <Td className="text-sm text-muted">{[g.idType, g.idNumber].filter(Boolean).join(" ") || "—"}</Td>
+                <Td className="text-sm text-muted">{g.address || "—"}</Td>
+                <Td>{g.vip ? <Badge tone="checked_in">VIP</Badge> : <span className="text-muted">—</span>}</Td>
+                <Td className="text-right">
+                  <Button variant="ghost" size="sm" onClick={() => openProfile(g)}>Profile</Button>
+                </Td>
+              </tr>
+            );
+          })}
         </tbody>
       </DataTable>
 
-      <Drawer open={showAdd} onOpenChange={setShowAdd} title="New guest" subtitle="Saved to this hotel's guest book.">
-        {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Full name"><Input value={form.fullName} onChange={e => setForm({ ...form, fullName: e.target.value })} /></Field>
-          <Field label="Phone"><Input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></Field>
-          <Field label="Email"><Input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></Field>
-          <Field label="Address"><Input value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} /></Field>
-          <Field label="ID type"><Input value={form.idType} onChange={e => setForm({ ...form, idType: e.target.value })} /></Field>
-          <Field label="ID number"><Input value={form.idNumber} onChange={e => setForm({ ...form, idNumber: e.target.value })} /></Field>
-          <Field label="Notes"><Input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></Field>
+      <Drawer
+        open={showAdd}
+        onOpenChange={setShowAdd}
+        title="Add guest"
+        subtitle="The details the front desk captures at booking time."
+      >
+        <div className="space-y-4">
+          {(["fullName", "phone", "email", "address", "idType", "idNumber", "notes"] as const).map(k => (
+            <Field key={k} label={k === "fullName" ? "Full name" : k === "idType" ? "ID type" : k === "idNumber" ? "ID number" : k.charAt(0).toUpperCase() + k.slice(1)}>
+              <Input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} />
+            </Field>
+          ))}
+          {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
+            <Button onClick={save}>Save guest</Button>
+          </div>
         </div>
-        <div className="mt-5 border-t border-border pt-4">
-          <Button size="lg" onClick={save}>Save guest</Button>
-        </div>
+      </Drawer>
+
+      <Drawer
+        open={!!profile}
+        onOpenChange={o => { if (!o) setProfile(null); }}
+        title={profile ? profile.guest.fullName : ""}
+        subtitle={profile ? "Guest profile, history and preferences" : ""}
+        width="max-w-2xl"
+      >
+        {profile ? (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+              <div><span className="text-muted">Phone: </span><span className="text-text">{profile.guest.phone || "—"}</span></div>
+              <div><span className="text-muted">Email: </span><span className="text-text">{profile.guest.email || "—"}</span></div>
+              <div><span className="text-muted">Address: </span><span className="text-text">{profile.guest.address || "—"}</span></div>
+              <div><span className="text-muted">ID: </span><span className="text-text">{[profile.guest.idType, profile.guest.idNumber].filter(Boolean).join(" ") || "—"}</span></div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
+                <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Visits</div>
+                <div className="mt-1 text-xl font-semibold text-text">{profile.totalVisits}</div>
+              </div>
+              <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
+                <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Nights</div>
+                <div className="mt-1 text-xl font-semibold text-text">{profile.totalNights}</div>
+              </div>
+              <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
+                <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Total paid</div>
+                <div className="mt-1 text-xl font-semibold text-text tnum">{naira(profile.totalPaid)}</div>
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-border pt-4">
+              <div className="flex items-center gap-2">
+                <input
+                  id="vip-flag"
+                  type="checkbox"
+                  checked={crm.vip}
+                  onChange={e => setCrm({ ...crm, vip: e.target.checked })}
+                  className="h-4 w-4 rounded border-border accent-[var(--brand)]"
+                />
+                <label htmlFor="vip-flag" className="text-sm font-medium text-text">VIP guest</label>
+              </div>
+              <Field label="Preferences" hint="Room choices, floor, breakfast, anything the front desk should honour.">
+                <textarea
+                  value={crm.preferences}
+                  onChange={e => setCrm({ ...crm, preferences: e.target.value })}
+                  rows={2}
+                  className="w-full rounded-[var(--radius-control)] border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted/60 focus:border-brand focus:outline-none"
+                />
+              </Field>
+              <Field label="Notes">
+                <textarea
+                  value={crm.notes}
+                  onChange={e => setCrm({ ...crm, notes: e.target.value })}
+                  rows={3}
+                  className="w-full rounded-[var(--radius-control)] border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted/60 focus:border-brand focus:outline-none"
+                />
+              </Field>
+              <div className="flex justify-end">
+                <Button onClick={saveProfile} disabled={saving}>{saving ? "Saving…" : "Save profile"}</Button>
+              </div>
+            </div>
+
+            <div>
+              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-muted">Visit history</h2>
+              <DataTable>
+                <thead>
+                  <tr>
+                    <Th>Code</Th>
+                    <Th>Status</Th>
+                    <Th>Check in</Th>
+                    <Th>Check out</Th>
+                    <Th className="w-16">Nights</Th>
+                    <Th>Rooms</Th>
+                    <Th className="text-right">Paid</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {profile.visits.map(v => (
+                    <tr key={v.id}>
+                      <Td className="font-medium text-text">{v.code}</Td>
+                      <Td><Badge tone={v.status}>{v.status === "checked_in" ? "In house" : v.status === "checked_out" ? "Checked out" : v.status === "reserved" ? "Reserved" : "Cancelled"}</Badge></Td>
+                      <Td className="text-sm text-muted">{v.checkIn}</Td>
+                      <Td className="text-sm text-muted">{v.checkOut}</Td>
+                      <Td className="tnum text-sm text-muted">{v.nights}</Td>
+                      <Td className="text-sm text-muted">{v.rooms || "—"}</Td>
+                      <Td className="tnum text-right text-sm font-medium text-text">{naira(v.paid)}</Td>
+                    </tr>
+                  ))}
+                  {profile.visits.length === 0 && (
+                    <tr><Td className="py-6 text-center text-sm text-muted" colSpan={7 as never}>No stays recorded yet.</Td></tr>
+                  )}
+                </tbody>
+              </DataTable>
+            </div>
+          </div>
+        ) : null}
       </Drawer>
     </div>
   );

@@ -49,7 +49,13 @@ pub fn run() {
             desk::keycards_list,
             desk::keycard_deactivate,
             desk::chart_ledger,
-            desk::payment_record
+            desk::payment_record,
+            desk::housekeeping_list,
+            desk::housekeeping_create,
+            desk::housekeeping_set_status,
+            desk::housekeeping_assign,
+            desk::guest_get,
+            desk::guest_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");

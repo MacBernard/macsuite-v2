@@ -55,6 +55,13 @@ export const paymentRecord = (payload: Record<string, unknown>) => call("payment
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 
+export const housekeepingList = () => call("housekeeping_list");
+export const housekeepingCreate = (payload: Record<string, unknown>) => call("housekeeping_create", { payload });
+export const housekeepingSetStatus = (id: string, status: string) => call("housekeeping_set_status", { id, status });
+export const housekeepingAssign = (id: string, staffId: string) => call("housekeeping_assign", { id, staffId });
+export const guestGet = (id: string) => call("guest_get", { id });
+export const guestUpdate = (payload: Record<string, unknown>) => call("guest_update", { payload });
+
 export const VERSION_LABEL = "MacSuite v2.0.0 (Foundation)";
 
 export const LAUNDRY_SEED = [
