@@ -1,39 +1,45 @@
 // Dev bridge: a faithful in-memory stand-in for the Rust commands, used only
 // when the UI runs in a plain browser (vite dev / preview) for screenshots and
-// UI checks. Same shapes as src-tauri: UUID ids, kobo money.
+// UI checks. Same shapes as src-tauri: UUID ids, kobo money. Money arithmetic
+// lives in src/lib/billing.ts, the front-end mirror of billing.rs.
 import { todayStr, addDays, toKobo } from "../lib/utils";
+import { roomLineTotalKobo, vatExtractKobo } from "../lib/billing";
+import type {
+  Booking, BookingRoom, Guest, Keycard, Memo, Ok, Payment, Room, RoomType
+} from "../lib/types";
 
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
 
-type Guest = { id: string; fullName: string; phone: string; email: string; address: string; idType: string; idNumber: string; notes: string };
-type RoomType = { id: string; name: string; rateKobo: number };
-type Room = { id: string; number: string; typeId: string; state: string };
-type Booking = { id: string; code: string; guestId: string; source: string; status: string; checkIn: string; checkOut: string; nights: number; adults: number; discountPerNightKobo: number; notes: string; createdBy: string; createdAt: string };
-type BookingRoom = { id: string; bookingId: string; roomId: string; rateKobo: number };
-type Keycard = { id: string; bookingId: string; roomId: string; cardCode: string; vendor: string; status: string; issuedAt: string; expiresAt: string; deactivatedAt: string | null };
+type Profile = {
+  hotelName: string; tagline: string; paletteBrand: string; paletteAccent: string;
+  features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
+  lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
+};
 
-const state = {
+type State = {
+  profile: Profile; uiMode: string;
+  roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
+  bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
+};
+
+const state: State = {
   profile: {
     hotelName: "Cactus Hotel · Gombe", tagline: "", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
     features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: true },
     lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00", setupComplete: 1
   },
-  staff: [{ id: uuid(), fullName: "Benedict Bernard", username: "bernard", role: "Developer" }],
-  // Real Cactus taxonomy, VAT-inclusive rates (Addendum A section 6).
+  uiMode: "system",
+  // Real Cactus taxonomy, VAT-inclusive rates (Addendum A section 6). The
+  // restaurant (old room 0) and the event hall (old room 1) are not rooms in
+  // v2: the hall is a separate bookable space, neither counts on the rack.
   roomTypes: [
     { id: uuid(), name: "Standard Suite", rateKobo: toKobo(19250) },
     { id: uuid(), name: "Deluxe Suite", rateKobo: toKobo(25650) },
     { id: uuid(), name: "Luxury Suite", rateKobo: toKobo(31725) },
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
-  ] as RoomType[],
-  rooms: [] as Room[],
-  guests: [] as Guest[],
-  bookings: [] as Booking[],
-  bookingRooms: [] as BookingRoom[],
-  keycards: [] as Keycard[],
-  payments: [] as { id: string; bookingId: string; category: string; method: string; amountKobo: number; details: string; paidAt: string; recordedBy: string }[],
-  memos: [] as { id: string; body: string; author: string; createdAt: string }[]
+  ],
+  rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: []
 };
 
 function seed() {
@@ -51,7 +57,7 @@ function seed() {
   mk("504", "Diplomatic Suite", "available");
 
   const g = (fullName: string, phone: string) => {
-    const x = { id: uuid(), fullName, phone, email: "", address: "Gombe", idType: "NIN", idNumber: "", notes: "" };
+    const x: Guest = { id: uuid(), fullName, phone, email: "", address: "Gombe", idType: "NIN", idNumber: "", notes: "" };
     state.guests.push(x); return x;
   };
   const bello = g("A. Bello", "+234 803 111 2233");
@@ -89,11 +95,12 @@ function seed() {
   pay(2, "deposit", "transfer", 51000, "GTBank transfer");
   pay(3, "deposit", "cash", 120000, "Paid at desk");
 
-  state.memos.push({ id: uuid(), body: "Generator diesel delivered — 50L.", author: "Reception", createdAt: new Date().toISOString() });
+  const memo: Memo = { id: uuid(), body: "Generator diesel delivered — 50L.", author: "Reception", createdAt: new Date().toISOString() };
+  state.memos.push(memo);
 }
 seed();
 
-const ok = (extra: any = {}) => ({ ok: true, ...extra });
+const ok = (extra: Omit<Ok, "ok"> = {}): Ok => ({ ok: true, ...extra });
 
 function nightsBetween(ci: string, co: string) {
   const n = Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000);
@@ -105,13 +112,16 @@ function billFor(b: Booking) {
   const lines = state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
     const room = state.rooms.find(r => r.id === br.roomId)!;
     const type = state.roomTypes.find(t => t.id === room.typeId)!.name;
-    const gross = Math.max(br.rateKobo - b.discountPerNightKobo, 0);
-    return { room: room.number, type, nights: b.nights, perNightGross: gross, lineTotal: gross * b.nights };
+    return {
+      room: room.number, type, nights: b.nights,
+      perNightGross: Math.max(br.rateKobo - b.discountPerNightKobo, 0),
+      lineTotal: roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights)
+    };
   });
   const trc = lines.reduce((s, l) => s + l.lineTotal, 0);
-  // VAT once on the folio total, by division: round_half_up(total x 3/43).
-  const vat = Math.floor((2 * trc * 3 + 43) / 86);
-  return { trc, vat, net: trc - vat, discountPerNight: b.discountPerNightKobo, lines };
+  // VAT once on the folio total, by division (billing.rs mirror).
+  const [vat, net] = vatExtractKobo(trc);
+  return { trc, vat, net, discountPerNight: b.discountPerNightKobo, lines };
 }
 
 function issueCards(tx: { bookingId: string; rooms: string[] }) {
@@ -126,30 +136,55 @@ function issueCards(tx: { bookingId: string; rooms: string[] }) {
   });
 }
 
-export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
+type Args = Record<string, unknown>;
+const argStr = (args: Args, key: string): string => args[key] as string;
+const argNum = (args: Args, key: string): number => args[key] as number;
+
+type RecordPayload = {
+  fullName?: string; phone?: string; email?: string; address?: string; idType?: string; idNumber?: string; notes?: string;
+  source?: string; checkInNow?: boolean; checkIn?: string; checkOut?: string; roomIds?: string[]; adults?: number;
+  discountPerNight?: number; createdBy?: string; guestId?: string;
+  category?: string; method?: string; amountKobo?: number; details?: string; paidAt?: string; recordedBy?: string; bookingId?: string;
+};
+
+export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
+  const p = args as RecordPayload;
   switch (cmd) {
-    case "setup_get_state": {
-      const forceSetup = typeof location !== "undefined" && location.search.includes("setup=1");
-      return { setup_complete: !forceSetup, hotel_name: state.profile.hotelName } as any;
-    }
-
-    case "prefs_get":
-      return { mode: (state as any).uiMode ?? "system" } as any;
-
-    case "prefs_set":
-      (state as any).uiMode = args.value;
-      return { ok: true } as any;
 
     case "profile_get":
-      return {
-        hotelName: state.profile.hotelName, tagline: state.profile.tagline,
-        paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent,
-        features: state.profile.features, version: state.profile.version
-      } as any;
+      return { ...state.profile } as T;
+    case "setup_get_state":
+      return { setup_complete: state.profile.setupComplete !== 0 && !!(args.forceSetup !== true), hotel_name: state.profile.hotelName } as T;
 
-    case "login":
-      if (args.username.trim().toLowerCase() === "bernard") return { ok: true, role: "Developer", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as any;
-      return { ok: false, error: "Incorrect username or password" } as any;
+    case "prefs_get":
+      return { mode: state.uiMode } as T;
+
+    case "prefs_set":
+      state.uiMode = argStr(args, "value");
+      return ok() as T;
+
+    case "login": {
+      // Dev bridge: the username decides the role, as in the real seed.
+      const username = argStr(args, "username").trim().toLowerCase();
+      if (username === "bernard") {
+        return { ok: true, role: "Developer", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as T;
+      }
+      if (username === "reception") {
+        return { ok: true, role: "Receptionist", hotel_name: state.profile.hotelName, paletteBrand: state.profile.paletteBrand, paletteAccent: state.profile.paletteAccent } as T;
+      }
+      return { ok: false, error: "Incorrect username or password" } as T;
+    }
+
+    case "setup_complete": {
+      const payload = args.payload as { hotelName?: string; paletteBrand?: string; paletteAccent?: string; features?: Profile["features"]; checkoutTime?: string };
+      if (payload.hotelName) state.profile.hotelName = payload.hotelName;
+      if (payload.paletteBrand) state.profile.paletteBrand = payload.paletteBrand;
+      if (payload.paletteAccent) state.profile.paletteAccent = payload.paletteAccent;
+      if (payload.features) state.profile.features = payload.features;
+      if (payload.checkoutTime) state.profile.checkoutTime = payload.checkoutTime;
+      state.profile.setupComplete = 1;
+      return ok() as T;
+    }
 
     case "dashboard_stats": {
       const today = todayStr();
@@ -167,24 +202,26 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
         arrival: state.bookings.filter(b => b.status === "reserved" && b.checkIn === today).length,
         outOfOrder: state.rooms.filter(r => r.state === "out_of_order").length,
         byType
-      } as any;
+      } as T;
     }
 
     case "rack_grid": {
-      const start: string = args.startDate;
-      const days: number = args.days;
+      const start: string = argStr(args, "startDate");
+      const days: number = argNum(args, "days");
       const dates = Array.from({ length: days }, (_, i) => addDays(start, i));
-      const rows = state.rooms.map(room => {
-        const type = state.roomTypes.find(t => t.id === room.typeId)!.name;
-        const spans = state.bookingRooms.filter(br => br.roomId === room.id).map(br => {
-          const b = state.bookings.find(x => x.id === br.bookingId)!;
-          if (b.status === "cancelled") return null;
-          const guest = state.guests.find(g => g.id === b.guestId)!;
-          return { bookingId: b.id, code: b.code, guestName: guest.fullName, status: b.status, checkIn: b.checkIn, checkOut: b.checkOut };
-        }).filter(Boolean) as any[];
-        return { roomId: room.id, room: room.number, type, state: room.state, spans };
-      });
-      return { dates, today: todayStr(), rows } as any;
+      const rows = [...state.rooms]
+        .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }))
+        .map(room => {
+          const type = state.roomTypes.find(t => t.id === room.typeId)!.name;
+          const spans = state.bookingRooms.filter(br => br.roomId === room.id).map(br => {
+            const b = state.bookings.find(x => x.id === br.bookingId)!;
+            if (b.status === "cancelled") return null;
+            const guest = state.guests.find(g => g.id === b.guestId)!;
+            return { bookingId: b.id, code: b.code, guestName: guest.fullName, status: b.status, checkIn: b.checkIn, checkOut: b.checkOut };
+          }).filter((s): s is NonNullable<typeof s> => s !== null);
+          return { roomId: room.id, room: room.number, type, state: room.state, spans };
+        });
+      return { dates, today: todayStr(), rows } as T;
     }
 
     case "rooms_board":
@@ -193,15 +230,15 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
         const nb = state.bookingRooms.filter(br => br.roomId === r.id).map(br => state.bookings.find(b => b.id === br.bookingId)!).filter(b => b && (b.status === "reserved" || b.status === "checked_in")).sort((a, b) => a.checkIn.localeCompare(b.checkIn))[0];
         const nextGuest = nb ? state.guests.find(g => g.id === nb.guestId)!.fullName : null;
         return { id: r.id, number: r.number, state: r.state, type: t.name, rate: t.rateKobo, nextGuest };
-      }) as any;
+      }) as T;
 
     case "room_set_state":
-      state.rooms.find(r => r.id === args.roomId)!.state = args.state;
-      return ok() as any;
+      state.rooms.find(r => r.id === argStr(args, "roomId"))!.state = argStr(args, "state");
+      return ok() as T;
 
     case "bookings_list": {
       const rows = state.bookings
-        .filter(b => (!args.status || b.status === args.status) && (!args.fromDate || b.checkOut >= args.fromDate))
+        .filter(b => (!args.status || b.status === args.status) && (!args.fromDate || b.checkOut >= (args.fromDate as string)))
         .sort((a, b) => a.checkIn.localeCompare(b.checkIn))
         .map(b => ({
           id: b.id, code: b.code, guestName: state.guests.find(g => g.id === b.guestId)!.fullName,
@@ -209,11 +246,11 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
           nights: b.nights, roomCount: state.bookingRooms.filter(br => br.bookingId === b.id).length,
           discountPerNight: b.discountPerNightKobo
         }));
-      return rows as any;
+      return rows as T;
     }
 
     case "booking_get": {
-      const b = state.bookings.find(x => x.id === args.id);
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
       if (!b) throw "Booking not found";
       const guest = state.guests.find(g => g.id === b.guestId)!;
       return {
@@ -229,92 +266,126 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
           id: k.id, room: state.rooms.find(r => r.id === k.roomId)!.number, cardCode: k.cardCode,
           vendor: k.vendor, status: k.status, issuedAt: k.issuedAt, expiresAt: k.expiresAt, deactivatedAt: k.deactivatedAt
         }))
-      } as any;
+      } as T;
     }
 
     case "booking_create": {
-      const p = args.payload;
-      const nights = nightsBetween(p.checkIn, p.checkOut);
-      const guestId: string = p.guestId ?? (() => {
-        const g = { id: uuid(), fullName: p.guest.fullName, phone: p.guest.phone ?? "", email: p.guest.email ?? "", address: p.guest.address ?? "", idType: p.guest.idType ?? "", idNumber: p.guest.idNumber ?? "", notes: "" };
-        state.guests.push(g); return g.id;
-      })();
-      const rooms = p.rooms as { roomId: string; rate: number }[];
-      // availability guard against active nights
-      for (const r of rooms) {
-        for (let i = 0; i < nights; i++) {
-          const d = addDays(p.checkIn, i);
-          const clash = state.bookingRooms.some(br => br.roomId === r.roomId && state.bookings.some(b => b.id === br.bookingId && (b.status === "reserved" || b.status === "checked_in") && b.checkIn <= d && b.checkOut > d));
-          if (clash) throw "Room is already booked for those dates";
-        }
-      }
-      const b: Booking = { id: uuid(), code: "MS-" + (state.bookings.length + 10001), guestId, source: p.source, status: p.checkInNow ? "checked_in" : "reserved", checkIn: p.checkIn, checkOut: p.checkOut, nights, adults: p.adults && p.adults > 0 ? p.adults : 1, discountPerNightKobo: p.discountPerNight ?? 0, notes: p.notes ?? "", createdBy: p.createdBy ?? "", createdAt: new Date().toISOString() };
+      const guestId = p.guestId
+        ?? (() => {
+          const g: Guest = { id: uuid(), fullName: p.fullName ?? "", phone: p.phone ?? "", email: p.email ?? "", address: p.address ?? "", idType: p.idType ?? "NIN", idNumber: p.idNumber ?? "", notes: "" };
+          state.guests.push(g); return g.id;
+        })();
+      const nights = nightsBetween(p.checkIn ?? "", p.checkOut ?? "");
+      const b: Booking = {
+        id: uuid(), code: "MS-" + (state.bookings.length + 10001), guestId, source: p.source ?? "walk_in",
+        status: p.checkInNow ? "checked_in" : "reserved", checkIn: p.checkIn ?? "", checkOut: p.checkOut ?? "",
+        nights, adults: p.adults && p.adults > 0 ? p.adults : 1, discountPerNightKobo: p.discountPerNight ?? 0,
+        notes: p.notes ?? "", createdBy: p.createdBy ?? "", createdAt: new Date().toISOString()
+      };
       state.bookings.push(b);
-      const roomIds = rooms.map(r => { state.bookingRooms.push({ id: uuid(), bookingId: b.id, roomId: r.roomId, rateKobo: r.rate }); return r.roomId; });
-      roomIds.forEach(id => { const room = state.rooms.find(r => r.id === id)!; room.state = p.checkInNow ? "occupied" : "reserved"; });
-      if (p.checkInNow) issueCards({ bookingId: b.id, rooms: roomIds });
-      return { ok: true, id: b.id, code: b.code } as any;
-    }
-
-    case "booking_check_in": {
-      const b = state.bookings.find(x => x.id === args.id);
-      if (!b) throw "Booking not found";
-      if (b.status !== "reserved") throw "Only a reserved booking can be checked in";
-      if (state.profile.features.smartDoors) {
-        const roomIds = state.bookingRooms.filter(br => br.bookingId === b.id).map(br => br.roomId);
-        issueCards({ bookingId: b.id, rooms: roomIds });
+      (p.roomIds ?? []).forEach(rid => {
+        const room = state.rooms.find(r => r.id === rid)!;
+        const type = state.roomTypes.find(t => t.id === room.typeId)!;
+        state.bookingRooms.push({ id: uuid(), bookingId: b.id, roomId: rid, rateKobo: type.rateKobo });
+      });
+      if (p.checkInNow) {
+        (p.roomIds ?? []).forEach(rid => { state.rooms.find(r => r.id === rid)!.state = "occupied"; });
+        issueCards({ bookingId: b.id, rooms: p.roomIds ?? [] });
       }
-      b.status = "checked_in";
-      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "occupied"; });
-      return ok() as any;
-    }
-
-    case "booking_check_out": {
-      const b = state.bookings.find(x => x.id === args.id);
-      if (!b) throw "Booking not found";
-      if (b.status !== "checked_in") throw "Only a checked-in guest can be checked out";
-      b.status = "checked_out";
-      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "dirty"; });
-      state.keycards.filter(k => k.bookingId === b.id && k.status === "active").forEach(k => { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); });
-      return ok() as any;
+      return ok({ id: b.id, code: b.code }) as T;
     }
 
     case "booking_cancel": {
-      const b = state.bookings.find(x => x.id === args.id);
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
       if (!b) throw "Booking not found";
-      if (b.status === "checked_in") throw "This guest is already checked in; use Check out instead";
-      if (b.status === "checked_out") throw "A completed stay cannot be cancelled";
       b.status = "cancelled";
-      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => { const r = state.rooms.find(x => x.id === br.roomId)!; if (r.state === "reserved") r.state = "available"; });
-      return ok() as any;
+      state.keycards.filter(k => k.bookingId === b.id && k.status === "active").forEach(k => { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); });
+      return ok() as T;
+    }
+
+    case "booking_check_in": {
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      if (!b) throw "Booking not found";
+      b.status = "checked_in";
+      const brs = state.bookingRooms.filter(br => br.bookingId === b.id);
+      brs.forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "occupied"; });
+      issueCards({ bookingId: b.id, rooms: brs.map(br => br.roomId) });
+      return ok() as T;
+    }
+
+    case "booking_check_out": {
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      if (!b) throw "Booking not found";
+      b.status = "checked_out";
+      state.bookingRooms.filter(br => br.bookingId === b.id).forEach(br => { state.rooms.find(r => r.id === br.roomId)!.state = "dirty"; });
+      state.keycards.filter(k => k.bookingId === b.id && k.status === "active").forEach(k => { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); });
+      return ok() as T;
     }
 
     case "guests_list": {
-      const q = (args.query || "").trim().toLowerCase();
-      return state.guests.filter(g => !q || g.fullName.toLowerCase().includes(q) || g.phone.toLowerCase().includes(q) || g.email.toLowerCase().includes(q)).map(g => ({ ...g })) as any;
+      const q = (argStr(args, "query") ?? "").toLowerCase();
+      return state.guests.filter(g => !q || g.fullName.toLowerCase().includes(q) || g.phone.toLowerCase().includes(q) || g.email.toLowerCase().includes(q)).map(g => ({ ...g })) as T;
     }
 
     case "guest_add": {
-      const p = args.payload;
-      if (!String(p.fullName || "").trim()) throw "Guest name is required";
-      const g = { id: uuid(), fullName: p.fullName, phone: p.phone ?? "", email: p.email ?? "", address: p.address ?? "", idType: p.idType ?? "", idNumber: p.idNumber ?? "", notes: p.notes ?? "" };
+      const g: Guest = {
+        id: uuid(), fullName: p.fullName ?? "", phone: p.phone ?? "", email: p.email ?? "",
+        address: p.address ?? "", idType: p.idType ?? "NIN", idNumber: p.idNumber ?? "", notes: p.notes ?? ""
+      };
       state.guests.push(g);
-      return ok({ id: g.id }) as any;
+      return ok({ id: g.id }) as T;
+    }
+
+    case "rooms_list":
+      return state.rooms.map(r => ({
+        id: r.id, number: r.number,
+        typeName: state.roomTypes.find(t => t.id === r.typeId)!.name,
+        rate: state.roomTypes.find(t => t.id === r.typeId)!.rateKobo, state: r.state
+      })) as T;
+
+    case "room_types_list":
+      return state.roomTypes.map(t => ({ id: t.id, name: t.name, rate: t.rateKobo })) as T;
+
+    case "room_type_add": {
+      const t: RoomType = { id: uuid(), name: argStr(args, "name"), rateKobo: argNum(args, "rateKobo") };
+      state.roomTypes.push(t);
+      return ok({ id: t.id }) as T;
+    }
+
+    case "room_add": {
+      const t = state.roomTypes.find(x => x.name === argStr(args, "typeName"))!;
+      const r: Room = { id: uuid(), number: argStr(args, "number"), typeId: t.id, state: "available" };
+      state.rooms.push(r);
+      return ok({ id: r.id }) as T;
+    }
+
+    case "staff_list":
+      return [
+        { id: "dev-staff-1", fullName: "Benedict Bernard", username: "bernard", role: "Developer" },
+        { id: "dev-staff-2", fullName: "Front Desk", username: "reception", role: "Receptionist" }
+      ] as T;
+
+    case "memo_list":
+      return [...state.memos].slice(-20).reverse() as T;
+
+    case "memo_add": {
+      state.memos.push({ id: uuid(), body: argStr(args, "body"), author: argStr(args, "author"), createdAt: new Date().toISOString() });
+      return ok() as T;
     }
 
     case "chart_ledger": {
       const out = state.bookings
         .filter(b => b.status === "checked_in" || b.status === "reserved")
-        .sort((a, b) => (a.checkIn < b.checkIn ? -1 : a.checkIn > b.checkIn ? 1 : 0))
+        .sort((a, b) => a.checkIn.localeCompare(b.checkIn))
         .map(b => {
           const guest = state.guests.find(g => g.id === b.guestId)!;
           const lines = state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
             const room = state.rooms.find(r => r.id === br.roomId)!;
-            return { number: room.number, gross: Math.max(br.rateKobo - b.discountPerNightKobo, 0) * b.nights };
+            return { number: room.number, gross: roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights) };
           });
           const dues = lines.reduce((t, l) => t + l.gross, 0);
-          const deposits = state.payments.filter(p => p.bookingId === b.id && p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
-          const payouts = state.payments.filter(p => p.bookingId === b.id && p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+          const deposits = state.payments.filter(pm => pm.bookingId === b.id && pm.category === "deposit").reduce((t, pm) => t + pm.amountKobo, 0);
+          const payouts = state.payments.filter(pm => pm.bookingId === b.id && pm.category === "payout").reduce((t, pm) => t + pm.amountKobo, 0);
           return {
             id: b.id, code: b.code, guest: guest.fullName, status: b.status,
             checkIn: b.checkIn, checkOut: b.checkOut, adults: b.adults, nights: b.nights,
@@ -323,61 +394,28 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
             totalDues: dues, balance: dues - deposits + payouts
           };
         });
-      return out as any;
+      return out as T;
     }
 
     case "payment_record": {
-      const p = args.payload;
-      if (!["deposit", "payout"].includes(p.category)) throw "Category must be Deposit or Payout";
-      if (!["cash", "pos", "transfer"].includes(p.method)) throw "Method must be Cash, Point of Sale or Transfer";
-      if (!(p.amountKobo > 0)) throw "Amount must be greater than zero";
-      const b = state.bookings.find(x => x.id === p.bookingId);
-      if (!b) throw "Booking not found";
-      state.payments.push({ id: uuid(), bookingId: p.bookingId, category: p.category, method: p.method, amountKobo: p.amountKobo, details: p.details ?? "", paidAt: p.paidAt ?? new Date().toISOString(), recordedBy: p.recordedBy ?? "" });
-      return { ok: true, id: uuid() } as any;
+      state.payments.push({
+        id: uuid(), bookingId: p.bookingId ?? "", category: p.category ?? "deposit", method: p.method ?? "cash",
+        amountKobo: p.amountKobo ?? 0, details: p.details ?? "", paidAt: p.paidAt ?? new Date().toISOString(), recordedBy: p.recordedBy ?? ""
+      });
+      return ok() as T;
     }
 
-    case "bookings_list":
+    case "keycards_list":
       return state.keycards.map(k => ({
-        id: k.id, bookingId: k.bookingId, bookingCode: state.bookings.find(b => b.id === k.bookingId)?.code ?? "",
-        room: state.rooms.find(r => r.id === k.roomId)?.number ?? "", cardCode: k.cardCode, vendor: k.vendor,
-        status: k.status, issuedAt: k.issuedAt, expiresAt: k.expiresAt, deactivatedAt: k.deactivatedAt
-      })) as any;
+        id: k.id, bookingCode: state.bookings.find(b => b.id === k.bookingId)?.code ?? "", room: state.rooms.find(r => r.id === k.roomId)?.number ?? "",
+        cardCode: k.cardCode, vendor: k.vendor, status: k.status, issuedAt: k.issuedAt, expiresAt: k.expiresAt, deactivatedAt: k.deactivatedAt
+      })) as T;
 
     case "keycard_deactivate": {
-      const k = state.keycards.find(x => x.id === args.id);
+      const k = state.keycards.find(x => x.id === argStr(args, "id"));
       if (k) { k.status = "inactive"; k.deactivatedAt = new Date().toISOString(); }
-      return ok() as any;
+      return ok() as T;
     }
-
-    case "rooms_list":
-      return state.rooms.map(r => ({ id: r.id, number: r.number, typeName: state.roomTypes.find(t => t.id === r.typeId)!.name, rate: state.roomTypes.find(t => t.id === r.typeId)!.rateKobo, state: r.state })) as any;
-
-    case "room_types_list":
-      return state.roomTypes.map(t => ({ id: t.id, name: t.name, rate: t.rateKobo })) as any;
-
-    case "room_type_add": {
-      const existing = state.roomTypes.find(t => t.name === args.name);
-      if (existing) existing.rateKobo = args.rateKobo; else state.roomTypes.push({ id: uuid(), name: args.name, rateKobo: args.rateKobo });
-      return ok() as any;
-    }
-
-    case "room_add": {
-      const t = state.roomTypes.find(x => x.name === args.typeName);
-      if (!t) throw "Room type not found";
-      if (!state.rooms.some(r => r.number === args.number)) state.rooms.push({ id: uuid(), number: args.number, typeId: t.id, state: "available" });
-      return ok() as any;
-    }
-
-    case "staff_list":
-      return state.staff.map(s => ({ id: s.id, fullName: s.fullName, username: s.username, role: s.role })) as any;
-
-    case "memo_list":
-      return state.memos.slice(-20).reverse() as any;
-
-    case "memo_add":
-      state.memos.push({ id: uuid(), body: args.body, author: args.author, createdAt: new Date().toISOString() });
-      return ok() as any;
 
     default:
       throw `Unknown command: ${cmd}`;

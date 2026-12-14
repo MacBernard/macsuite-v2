@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { bookingsList } from "../api";
+import type { BookingRow } from "../lib/types";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 
 export default function Reservations() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<BookingRow[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
   useEffect(() => {
     (async () => {
-      const all = (await bookingsList("", "")) as any[];
+      const all = (await bookingsList("", "")) as BookingRow[];
       setRows(all.filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn)));
     })();
   }, []);
 
-  const columns = useMemo<ColumnDef<any>[]>(() => [
+  const columns = useMemo<ColumnDef<BookingRow>[]>(() => [
     { accessorKey: "code", header: "Code" },
     { accessorKey: "guestName", header: "Guest" },
     { accessorKey: "checkIn", header: "Arriving" },

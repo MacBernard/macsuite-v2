@@ -2,36 +2,32 @@ import { useEffect, useMemo, useState } from "react";
 import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { dateLabel, naira, todayStr } from "../lib/utils";
+import { dateLabel, fmtLongDate, fmtDateTime, naira, todayStr } from "../lib/utils";
+import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 
-type Stats = {
-  totalRooms: number; occupied: number; available: number;
-  checkingOut: number; arrival: number; outOfOrder: number;
-  byType: { name: string; rate: number; total: number; occupied: number; available: number; checkingOut: number; outOfOrder: number }[];
-};
-
 const SPAN_TONE: Record<string, string> = {
-  checked_in: "bg-occupied/15 text-occupied border-l-4 border-occupied font-medium",
-  reserved: "bg-reserved/15 text-reserved border-l-4 border-reserved font-medium"
+  // Staying: solid house colour with light text; Reserved: solid amber.
+  checked_in: "bg-occupied text-surface font-semibold",
+  reserved: "bg-reserved text-surface font-semibold"
 };
 
-export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotelName: string; onQuickBook: (p: any) => void; refreshKey: number }) {
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [grid, setGrid] = useState<any>(null);
+export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotelName: string; onQuickBook: (p: NewBookingPrefill) => void; refreshKey: number }) {
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [grid, setGrid] = useState<RackGrid | null>(null);
   const [days, setDays] = useState(14);
   const [dragFrom, setDragFrom] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [memos, setMemos] = useState<any[]>([]);
+  const [memos, setMemos] = useState<Memo[]>([]);
   const [memoDraft, setMemoDraft] = useState("");
   const today = todayStr();
 
   const load = async () => {
-    setStats((await dashboardStats()) as Stats);
-    setGrid(await rackGrid(today, days));
+    setStats((await dashboardStats()) as DashboardStats);
+    setGrid((await rackGrid(today, days)) as RackGrid);
   };
   useEffect(() => { load(); }, [days, refreshKey]);
-  useEffect(() => { (async () => setMemos((await memoList()) as any[]))(); }, []);
+  useEffect(() => { (async () => setMemos((await memoList()) as Memo[]))(); }, []);
 
   const tiles = [
     { label: "Occupied", value: stats?.occupied ?? 0, tone: "bg-occupied/15 text-occupied border border-occupied/40" },
@@ -42,15 +38,16 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   ];
 
   // Column index lookup for the drop target.
-  const colIndex = useMemo(() => new Map<string, number>((grid?.dates ?? []).map((d: string, i: number) => [d as string, i as number])), [grid]);
+  const colIndex = useMemo(() => new Map<string, number>((grid?.dates ?? []).map((d, i) => [d, i])), [grid]);
 
   const openDrop = (roomId: string, dateIdx: number) => {
+    if (!grid) return;
     onQuickBook({ roomId, checkIn: grid.dates[dateIdx], checkOut: grid.dates[dateIdx + 1] ?? grid.dates[dateIdx] });
   };
 
   const markClean = async (roomId: string) => {
     setError("");
-    try { await roomSetState(roomId, "available"); await load(); } catch (e: any) { setError(String(e)); }
+    try { await roomSetState(roomId, "available"); await load(); } catch (e) { setError(String(e)); }
   };
 
   return (
@@ -67,12 +64,12 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
-        <section>
+        <section className="min-w-0">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack · drag an empty night to book</h2>
             <div className="flex items-center gap-2 text-xs text-muted">
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-brand" /> Staying</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-warn/90" /> Reserved</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-occupied" /> Staying</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-reserved" /> Reserved</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>
@@ -81,11 +78,15 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
           <div className="overflow-x-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
-              <table className="w-full border-collapse text-xs">
+              <table className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
+                <colgroup>
+                  <col className="w-[8.5rem]" />
+                  {grid.dates.map(d => <col key={d} />)}
+                </colgroup>
                 <thead>
                   <tr>
-                    <th className="sticky left-0 z-10 min-w-[7rem] border-b border-border bg-surface px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted">Room</th>
-                    {grid.dates.map((d: string, i: number) => (
+                    <th className="sticky left-0 z-10 border-b border-border bg-surface px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted">Room</th>
+                    {grid.dates.map((d, i) => (
                       <th key={d} className={`border-b border-border px-1 py-1.5 text-center font-medium ${d === today ? "bg-brand-soft text-brand-text" : "text-muted"}`}>
                         {dateLabel(d)}
                       </th>
@@ -93,15 +94,19 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                   </tr>
                 </thead>
                 <tbody>
-                  {grid.rows.map((row: any) => {
-                    // Render spans across the date columns; uncovered cells are bookable.
-                    const covered: boolean[] = new Array(grid.dates.length).fill(false);
-                    const placed: { span: any; start: number; len: number }[] = [];
+                  {grid.rows.map((row) => {
+                    // A stay is drawn as one bar spanning its nights. Stays that
+                    // began before the window are clamped to the first column,
+                    // stays running past it are clamped to the last, so an
+                    // in-house guest is always visible.
+                    const first = grid.dates[0];
+                    const placed: { span: RackSpan; start: number; len: number }[] = [];
                     for (const s of row.spans) {
-                      const start: number | undefined = colIndex.get(s.checkIn);
-                      if (start === undefined) continue;
+                      if (s.checkOut <= first) continue;
+                      const raw = colIndex.get(s.checkIn);
+                      const start = s.checkIn < first || raw === undefined ? 0 : raw;
                       let len = 0;
-                      for (let i = start; i < grid.dates.length && grid.dates[i] < s.checkOut; i++) { covered[i] = true; len++; }
+                      for (let i = start; i < grid.dates.length && grid.dates[i] < s.checkOut; i++) len++;
                       if (len > 0) placed.push({ span: s, start, len });
                     }
                     return (
@@ -119,22 +124,23 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                             {row.state === "out_of_order" && <span className="rounded-[var(--radius-pill)] border border-ooo/40 bg-ooo/15 px-2 py-0.5 text-[10px] text-muted">OOO</span>}
                           </div>
                         </td>
-                        {grid.dates.map((d: string, i: number) => {
-                          if (covered[i]) return null;
+                        {grid.dates.map((d, i) => {
                           const p = placed.find(x => x.start === i);
                           if (p) {
                             return (
                               <td key={d} colSpan={p.len} className="border-b border-border/70 p-[2px]">
                                 <div
                                   title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}`}
-                                  onClick={() => onQuickBook({ openBookingId: p.span.bookingId } as any)}
-                                  className={`tnum cursor-pointer truncate rounded-[6px] px-2 py-1.5 text-[11px] font-medium ${SPAN_TONE[p.span.status] ?? "bg-brand text-brand-ink"} ${p.span.checkIn === d ? "rounded-l-[var(--radius-pill)]" : ""} ${p.span.checkOut === grid.dates[i + p.len] || i + p.len === grid.dates.length ? "rounded-r-[var(--radius-pill)]" : ""}`}
+                                  onClick={() => onQuickBook({ openBookingId: p.span.bookingId })}
+                                  className={`tnum flex h-7 cursor-pointer items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
                                 </div>
                               </td>
                             );
                           }
+                          // Covered by a bar's colSpan: nothing to draw.
+                          if (placed.some(x => x.start < i && i < x.start + x.len)) return null;
                           const bookable = row.state === "available" || row.state === "dirty";
                           return (
                             <td key={d} className={`border-b border-border/70 p-[2px] ${d === today ? "bg-brand-soft" : ""}`}>
@@ -145,8 +151,8 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                 onDragOver={e => { if (dragFrom === row.roomId) e.preventDefault(); }}
                                 onDrop={() => { if (dragFrom === row.roomId) { setDragFrom(null); openDrop(row.roomId, i); } }}
                                 onClick={() => bookable && openDrop(row.roomId, i)}
-                                title={bookable ? "Click or drag to book this room from this date" : `Room ${row.state}`}
-                                className={`h-7 rounded-[6px] border border-dashed ${bookable ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent"} ${d === today ? "border-brand/60" : ""}`}
+                                title={bookable ? "Click or drag to book this room from this date" : `Room is ${row.state.replace("_", " ")}`}
+                                className={`h-7 rounded-[6px] border border-dashed ${bookable ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
                               />
                             </td>
                           );
@@ -166,7 +172,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
         <aside className="space-y-4">
           <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="text-sm font-semibold text-text">{hotelName}</div>
-            <div className="text-xs text-muted">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div>
+            <div className="text-xs text-muted">{fmtLongDate()} · WAT</div>
           </div>
           <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
@@ -175,7 +181,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
               {memos.map(m => (
                 <div key={m.id} className="rounded-[var(--radius-control)] bg-brand-soft px-3 py-2">
                   <div className="text-xs text-text">{m.body}</div>
-                  <div className="mt-0.5 text-[10px] text-muted">{m.author} · {new Date(m.createdAt).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} UTC</div>
+                  <div className="mt-0.5 text-[10px] text-muted">{m.author} · {fmtDateTime(m.createdAt)} WAT</div>
                 </div>
               ))}
             </div>
@@ -184,7 +190,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
               <Button size="sm" onClick={async () => {
                 if (!memoDraft.trim()) return;
                 await memoAdd(memoDraft.trim(), "Reception");
-                setMemos((await memoList()) as any[]); setMemoDraft("");
+                setMemos((await memoList()) as Memo[]); setMemoDraft("");
               }}>Post</Button>
             </div>
           </div>

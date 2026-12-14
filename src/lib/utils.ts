@@ -1,6 +1,9 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+/** Every date, "today" and display time in the app is hotel-local: West Africa Time. */
+export const HOTEL_TZ = "Africa/Lagos";
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -18,20 +21,33 @@ export function toKobo(nairaValue: number | string) {
   return Math.round(n * 100);
 }
 
-export const todayStr = () => {
-  const d = new Date();
-  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-};
+/** Today in Lagos, as YYYY-MM-DD, regardless of the machine's own zone. */
+export const todayStr = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: HOTEL_TZ }).format(new Date());
 
 export const addDays = (iso: string, n: number) => {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + n);
-  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  // Parse as noon UTC so the arithmetic never shifts across zones, then read
+  // the date parts back in UTC.
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
 };
 
 export const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export const dateLabel = (iso: string) => {
-  const d = new Date(iso + "T00:00:00");
-  return DAY_LABELS[d.getDay()] + " " + d.getDate();
+  const d = new Date(iso + "T12:00:00Z");
+  return DAY_LABELS[d.getUTCDay()] + " " + d.getUTCDate();
 };
+
+/** "14 Dec, 05:30" in Lagos time, from a stored UTC timestamp. */
+export const fmtDateTime = (iso: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: HOTEL_TZ, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false
+  }).format(new Date(iso));
+
+/** "Monday 14 December 2026" in Lagos time. */
+export const fmtLongDate = (d: Date = new Date()) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: HOTEL_TZ, weekday: "long", day: "numeric", month: "long", year: "numeric"
+  }).format(d);

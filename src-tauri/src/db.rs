@@ -13,6 +13,16 @@ pub struct Db(pub Mutex<Connection>);
 pub const SCHEMA_VERSION: &str = "4";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
+// The hotel's own clock: every date the back end produces ("today" on the
+// dashboard and rack, auto-close on the checkout date, backup names) is West
+// African time, never the machine's offset.
+pub fn lagos_today() -> String {
+    chrono::Utc::now()
+        .with_timezone(&chrono_tz::Africa::Lagos)
+        .date_naive()
+        .to_string()
+}
+
 pub fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
@@ -189,7 +199,9 @@ fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
             .unwrap_or(true);
         drop(probe);
         if legacy {
-            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            let stamp = chrono::Utc::now()
+                .with_timezone(&chrono_tz::Africa::Lagos)
+                .format("%Y%m%d-%H%M%S");
             let base = path.to_string_lossy().to_string();
             for suffix in ["", "-wal", "-shm"] {
                 let src = format!("{}{}", base, suffix);
@@ -429,7 +441,7 @@ pub fn prefs_set(db: tauri::State<Db>, username: String, key: String, value: Str
 #[tauri::command]
 pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    let today = chrono::Local::now().date_naive().to_string();
+    let today = lagos_today();
     let (checking_out, arrival): (i64, i64) = conn
         .query_row(
             "SELECT (SELECT COUNT(*) FROM bookings WHERE status='checked_in' AND check_out = ?1 AND deleted_at IS NULL),

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getState, profileGet, prefsGet, prefsSet, VERSION_LABEL } from "./api";
 import { applyTheme, type Mode } from "./theme";
+import type { Profile } from "./lib/types";
 import Login from "./screens/Login";
 import SetupWizard from "./screens/SetupWizard";
 import RackView from "./screens/RackView";
@@ -29,7 +30,7 @@ export default function App() {
   const [hotelName, setHotelName] = useState("");
   const [user, setUser] = useState("");
   const [role, setRole] = useState("");
-  const [profile, setProfile] = useState<any>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [nav, setNav] = useState<NavKey>("rack");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickBook, setQuickBook] = useState(false);
@@ -37,7 +38,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [mode, setModeState] = useState<Mode>("system");
 
-  const paletteOf = (p: any) => ({ brand: p?.paletteBrand ?? "#1E5B3F", accent: p?.paletteAccent ?? "#B8892B" });
+  const paletteOf = (p: Profile | null) => ({ brand: p?.paletteBrand ?? "#1E5B3F", accent: p?.paletteAccent ?? "#B8892B" });
 
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -47,7 +48,7 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const s: any = await getState();
+      const s = (await getState()) as { setup_complete: boolean; hotel_name: string };
       if (!s.setup_complete) { setPhase("setup"); return; }
       setPhase("login");
     })();
@@ -58,10 +59,10 @@ export default function App() {
   useEffect(() => {
     if (phase !== "app") return;
     (async () => {
-      const p: any = await profileGet();
+      const p = (await profileGet()) as Profile;
       setProfile(p);
       setHotelName(p.hotelName);
-      const prefs: any = await prefsGet(user || "bernard");
+      const prefs = (await prefsGet(user || "bernard")) as { mode: Mode };
       setModeState(((prefs.mode as Mode) || "system") as Mode);
     })();
   }, [phase, user]);
@@ -119,7 +120,7 @@ export default function App() {
           </div>
           <div className="ml-auto flex items-center gap-3">
             <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>
-            <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{role} · {VERSION_LABEL}</span>
+            <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{VERSION_LABEL}</span>
           </div>
         </header>
 

@@ -14,10 +14,10 @@ export default function Login({ onSignedIn }: { onSignedIn: (hotelName: string, 
     if (!username.trim() || !password) { setError("Enter your username and password."); return; }
     setBusy(true);
     try {
-      const res: any = await login(username.trim(), password);
-      if (res.ok) onSignedIn(res.hotel_name, res.role, username.trim());
+      const res = (await login(username.trim(), password)) as { ok?: boolean; error?: string; hotel_name?: string; role?: string };
+      if (res.ok) onSignedIn(res.hotel_name ?? "", res.role ?? "", username.trim());
       else setError(res.error || "Incorrect username or password");
-    } catch (e: any) { setError(String(e)); }
+    } catch (e) { setError(String(e)); }
     setBusy(false);
   };
 

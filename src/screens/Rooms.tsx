@@ -18,19 +18,21 @@ const CARD_TONE: Record<string, string> = {
   out_of_service: "border-ooo/50 bg-ooo/10"
 };
 
+import type { RoomBoardRow } from "../lib/types";
+
 export default function Rooms() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<RoomBoardRow[]>([]);
   const [error, setError] = useState("");
 
-  const load = async () => setRows((await roomsBoard()) as any[]);
+  const load = async () => setRows((await roomsBoard()) as RoomBoardRow[]);
   useEffect(() => { load(); }, []);
 
   const act = async (roomId: string, state: string) => {
     setError("");
-    try { await roomSetState(roomId, state); await load(); } catch (e: any) { setError(String(e)); }
+    try { await roomSetState(roomId, state); await load(); } catch (e) { setError(String(e)); }
   };
 
-  const actionsFor = (r: any): { label: string; state: string }[] => {
+  const actionsFor = (r: RoomBoardRow): { label: string; state: string }[] => {
     switch (r.state) {
       case "dirty": return [{ label: "Mark clean", state: "available" }];
       case "available": return [

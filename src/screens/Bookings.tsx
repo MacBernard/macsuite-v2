@@ -9,7 +9,8 @@ import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
-import { naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
+import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
+import type { BillLine, BookingDetail, BookingDetailKeycard, BookingDetailRoom, BookingRow, Guest, Ok, RoomBoardRow } from "../lib/types";
 
 export type NewBookingPrefill =
   | { roomId: string; checkIn: string; checkOut: string }
@@ -23,46 +24,46 @@ const fmtStamp = (iso?: string | null) => {
   if (!iso) return "-";
   const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
   if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return fmtDateTime(d.toISOString());
 };
 
 export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
   prefill?: NewBookingPrefill | null; onPrefillDone?: () => void; rackRefresh?: () => void;
 }) {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<BookingRow[]>([]);
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [detail, setDetail] = useState<any | null>(null);
+  const [detail, setDetail] = useState<BookingDetail | null>(null);
   const [showNew, setShowNew] = useState(false);
-  const [prefillState, setPrefillState] = useState<any>(null);
+  const [prefillState, setPrefillState] = useState<NewBookingPrefill | null>(null);
   const [error, setError] = useState("");
 
-  const load = async () => setRows((await bookingsList(status, "")) as any[]);
+  const load = async () => setRows((await bookingsList(status, "")) as BookingRow[]);
   useEffect(() => { load(); }, [status]);
 
   useEffect(() => {
     if (!prefill) return;
     if ("openBookingId" in prefill) {
       setDetail(null);
-      bookingGet(prefill.openBookingId).then(d => setDetail(d)).catch(() => {});
-    } else {
+      bookingGet(prefill.openBookingId).then(d => setDetail(d as BookingDetail)).catch(() => {});
+    } else if ("roomId" in prefill) {
       setPrefillState(prefill);
       setShowNew(true);
     }
     onPrefillDone?.();
   }, [prefill]);
 
-  const open = async (id: string) => setDetail((await bookingGet(id)) as any);
+  const open = async (id: string) => setDetail((await bookingGet(id)) as BookingDetail);
 
-  const act = async (fn: () => Promise<any>, id: string) => {
+  const act = async (fn: () => Promise<unknown>, id: string) => {
     setError("");
     try {
       await fn();
       await open(id);
       await load();
       rackRefresh?.();
-    } catch (e: any) { setError(String(e)); }
+    } catch (e) { setError(String(e)); }
   };
 
   const filtered = useMemo(
@@ -70,7 +71,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
     [rows, search]
   );
 
-  const columns = useMemo<ColumnDef<any>[]>(() => [
+  const columns = useMemo<ColumnDef<BookingRow>[]>(() => [
     { accessorKey: "code", header: "Code" },
     { accessorKey: "guestName", header: "Guest" },
     { accessorKey: "source", header: "Source", cell: i => (i.getValue() === "walk_in" ? "Walk-in" : "Reservation") },
@@ -151,7 +152,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh }: {
 }
 
 function BookingDetail({ detail, error, onClose, onAct }: {
-  detail: any; error: string; onClose: () => void; onAct: (fn: () => Promise<any>) => void;
+  detail: BookingDetail; error: string; onClose: () => void; onAct: (fn: () => Promise<unknown>) => void;
 }) {
   const b = detail;
   return (
@@ -162,7 +163,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rooms</h3>
       <DataTable className="mb-5">
         <thead><tr><Th>Room</Th><Th>Type</Th><Th className="text-right">Rate / night</Th></tr></thead>
-        <tbody>{(b.rooms || []).map((r: any, i: number) => (
+        <tbody>{(b.rooms ?? []).map((r: BookingDetailRoom, i: number) => (
           <tr key={i}><Td>{r.room}</Td><Td>{r.type}</Td><Td className="tnum text-right">{naira(r.rate)}</Td></tr>
         ))}</tbody>
       </DataTable>
@@ -170,7 +171,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
       <DataTable className="mb-2">
         <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
-        <tbody>{(b.bill?.lines || []).map((l: any, i: number) => (
+        <tbody>{(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
           <tr key={i}>
             <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}</Td>
             <Td className="tnum">{l.nights}</Td>
@@ -199,7 +200,7 @@ function BookingDetail({ detail, error, onClose, onAct }: {
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Keycards</h3>
           <DataTable className="mb-5">
             <thead><tr><Th>Room</Th><Th>Card</Th><Th>Status</Th><Th>Issued</Th><Th>Expires</Th><Th>Deactivated</Th></tr></thead>
-            <tbody>{b.keycards.map((k: any) => (
+            <tbody>{b.keycards.map((k: BookingDetailKeycard) => (
               <tr key={k.id}>
                 <Td>{k.room}</Td><Td className="tnum">{k.cardCode}</Td>
                 <Td><Badge tone={k.status === "active" ? "checked_in" : "checked_out"}>{k.status}</Badge></Td>
@@ -228,17 +229,17 @@ function BookingDetail({ detail, error, onClose, onAct }: {
 }
 
 export function NewBooking({ prefill, onClose, onSaved }: {
-  prefill: any; onClose: () => void; onSaved: (id: string) => void;
+  prefill: NewBookingPrefill | null; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const [source, setSource] = useState("walk_in");
   const [guestMode, setGuestMode] = useState<"new" | "existing">("new");
   const [guestQ, setGuestQ] = useState("");
-  const [guestHits, setGuestHits] = useState<any[]>([]);
+  const [guestHits, setGuestHits] = useState<Guest[]>([]);
   const [guestId, setGuestId] = useState<string | null>(null);
   const [guest, setGuest] = useState({ fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "" });
   const [checkIn, setCheckIn] = useState(todayStr());
   const [checkOut, setCheckOut] = useState(addDays(todayStr(), 1));
-  const [board, setBoard] = useState<any[]>([]);
+  const [board, setBoard] = useState<RoomBoardRow[]>([]);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [discount, setDiscount] = useState("");
   const [notes, setNotes] = useState("");
@@ -246,9 +247,9 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { (async () => {
-    const b = (await roomsBoard()) as any[];
+    const b = (await roomsBoard()) as RoomBoardRow[];
     setBoard(b);
-    if (prefill?.roomId) {
+    if (prefill && "roomId" in prefill) {
       const r = b.find(x => x.id === prefill.roomId);
       if (r) {
         setPicked({ [r.id]: r.rate });
@@ -258,11 +259,11 @@ export function NewBooking({ prefill, onClose, onSaved }: {
     }
   })(); }, []);
   useEffect(() => {
-    (async () => setGuestHits(guestQ.trim().length >= 2 ? (await guestsList(guestQ)) as any[] : []))();
+    (async () => setGuestHits(guestQ.trim().length >= 2 ? (await guestsList(guestQ)) as Guest[] : []))();
   }, [guestQ]);
 
   const selectable = board.filter(r => r.state === "available" || r.state === "dirty");
-  const toggleRoom = (r: any) => {
+  const toggleRoom = (r: RoomBoardRow) => {
     setPicked(p => {
       const n = { ...p };
       if (n[r.id] !== undefined) delete n[r.id]; else n[r.id] = r.rate;
@@ -281,7 +282,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
     if (roomIds.length === 0) { setError("Pick at least one room."); return; }
     setBusy(true);
     try {
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
         discountPerNight: toKobo(discount || "0"), notes,
@@ -289,9 +290,10 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         checkInNow: source === "walk_in"
       };
       if (guestMode === "existing") payload.guestId = guestId; else payload.guest = guest;
-      const res: any = await bookingCreate(payload);
+      const res = (await bookingCreate(payload)) as Ok;
+      if (!res.id) throw "Booking id missing after save";
       onSaved(res.id);
-    } catch (e: any) { setError(String(e)); setBusy(false); }
+    } catch (e) { setError(String(e)); setBusy(false); }
   };
 
   return (
@@ -306,7 +308,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
           </Select>
         </Field>
         <Field label="Guest">
-          <Select value={guestMode} onChange={e => setGuestMode(e.target.value as any)}>
+          <Select value={guestMode} onChange={e => setGuestMode(e.target.value as "new" | "existing")}>
             <option value="new">New guest</option>
             <option value="existing">Existing guest</option>
           </Select>

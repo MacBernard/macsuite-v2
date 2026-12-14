@@ -5,17 +5,18 @@ import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input } from "../components/ui/input";
+import type { Guest } from "../lib/types";
 
 const EMPTY = { fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", notes: "" };
 
 export default function Guests() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<Guest[]>([]);
   const [filter, setFilter] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [error, setError] = useState("");
 
-  const load = async (q = "") => setRows((await guestsList(q)) as any[]);
+  const load = async (q = "") => setRows((await guestsList(q)) as Guest[]);
   useEffect(() => { load(""); }, []);
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export default function Guests() {
     return () => clearTimeout(t);
   }, [filter]);
 
-  const columns = useMemo<ColumnDef<any>[]>(() => [
+  const columns = useMemo<ColumnDef<Guest>[]>(() => [
     { accessorKey: "fullName", header: "Name" },
     { accessorKey: "phone", header: "Phone" },
     { accessorKey: "email", header: "Email" },
@@ -43,7 +44,7 @@ export default function Guests() {
       setForm({ ...EMPTY });
       setShowAdd(false);
       await load(filter);
-    } catch (e: any) { setError(String(e)); }
+    } catch (e) { setError(String(e)); }
   };
 
   return (

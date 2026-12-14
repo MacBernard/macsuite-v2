@@ -70,7 +70,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     try {
       await completeSetup({
         profile: { hotelName, tagline, address, phone, email, paletteBrand: palette.brand, paletteAccent: palette.accent },
-        features,
+        features: {
+          accommodation: !!features.accommodation, bar: !!features.bar,
+          restaurant: !!features.restaurant, laundry: !!features.laundry,
+          smartDoors: !!features.smartDoors
+        },
         lockVendor: features.smartDoors ? lockVendor : "manual",
         roomTypes: roomTypes.filter(t => t.name.trim()).map(t => ({ name: t.name.trim(), rateKobo: toKobo(t.rate || "0") })),
         rooms: rooms.filter(r => r.number.trim()),
@@ -78,7 +82,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
         laundryItems: features.laundry ? laundryItems : []
       });
       onDone();
-    } catch (err: any) {
+    } catch (err) {
       setError(String(err));
       setSaving(false);
     }

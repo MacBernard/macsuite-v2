@@ -6,15 +6,26 @@ import { mockInvoke } from "./dev/mock";
 // (vite dev / preview) they go to the dev bridge in src/dev/mock.ts
 // so the real UI can be exercised and screenshotted without the shell.
 
-const IS_TAURI = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+declare global {
+  interface Window { __TAURI_INTERNALS__?: unknown }
+}
+const IS_TAURI = typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
-export function call<T = any>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (IS_TAURI) return invoke<T>(cmd, args ?? {});
   return mockInvoke<T>(cmd, args ?? {});
 }
 
-export const getState = () => call("setup_get_state");
-export const completeSetup = (payload: any) => call("setup_complete", { payload });
+export type ProfilePayload = {
+  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; paletteBrand?: string; paletteAccent?: string };
+  features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
+  lockVendor: string; roomTypes?: { name: string; rateKobo: number }[];
+  rooms?: { number: string; typeName: string }[]; staff?: { fullName: string; username: string; role: string }[];
+  laundryItems?: { name: string; service: string; price: number }[];
+};
+
+export const getState = () => call<{ setup_complete: boolean; hotel_name: string }>("setup_get_state");
+export const completeSetup = (payload: ProfilePayload) => call("setup_complete", { payload });
 export const login = (username: string, password: string) => call("login", { username, password });
 export const profileGet = () => call("profile_get");
 export const prefsGet = (username: string) => call("prefs_get", { username });
@@ -29,8 +40,8 @@ export const memoList = () => call("memo_list");
 export const memoAdd = (body: string, author: string) => call("memo_add", { body, author });
 
 export const guestsList = (query: string) => call("guests_list", { query });
-export const guestAdd = (payload: any) => call("guest_add", { payload });
-export const bookingCreate = (payload: any) => call("booking_create", { payload });
+export const guestAdd = (payload: Record<string, unknown>) => call("guest_add", { payload });
+export const bookingCreate = (payload: Record<string, unknown>) => call("booking_create", { payload });
 export const bookingsList = (status: string, fromDate: string) => call("bookings_list", { status, fromDate });
 export const bookingGet = (id: string) => call("booking_get", { id });
 export const bookingCancel = (id: string) => call("booking_cancel", { id });
@@ -40,7 +51,7 @@ export const roomSetState = (roomId: string, state: string) => call("room_set_st
 export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });
 export const chartLedger = () => call("chart_ledger");
-export const paymentRecord = (payload: any) => call("payment_record", { payload });
+export const paymentRecord = (payload: Record<string, unknown>) => call("payment_record", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 

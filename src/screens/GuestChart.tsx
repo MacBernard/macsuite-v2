@@ -45,7 +45,7 @@ export default function GuestChart() {
   const [page, setPage] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => { chartLedger().then((r: any) => { setRows(r as Row[]); setLoaded(true); }); }, []);
+  useEffect(() => { chartLedger().then((r) => { setRows(r as Row[]); setLoaded(true); }); }, []);
 
   const filtered = useMemo(
     () => rows.filter(r => !search || [r.code, r.guest, r.rooms].join(" ").toLowerCase().includes(search.toLowerCase())),
@@ -62,7 +62,7 @@ export default function GuestChart() {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input
           value={search}
-          onChange={(e: any) => { setSearch(e.target.value); setPage(0); }}
+          onChange={(e) => { setSearch(e.target.value); setPage(0); }}
           placeholder="Search guest, booking code or room…"
           className="w-72"
         />

@@ -3,24 +3,26 @@ import { keycardsList, keycardDeactivate } from "../api";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
+import { fmtDateTime } from "../lib/utils";
+import type { KeycardRow } from "../lib/types";
 
 const fmt = (iso?: string | null) => {
   if (!iso) return "-";
   const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
   if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return fmtDateTime(d.toISOString());
 };
 
 export default function Keycards() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<KeycardRow[]>([]);
   const [error, setError] = useState("");
 
-  const load = async () => setRows((await keycardsList()) as any[]);
+  const load = async () => setRows((await keycardsList()) as KeycardRow[]);
   useEffect(() => { load(); }, []);
 
   const kill = async (id: string) => {
     setError("");
-    try { await keycardDeactivate(id); await load(); } catch (e: any) { setError(String(e)); }
+    try { await keycardDeactivate(id); await load(); } catch (e) { setError(String(e)); }
   };
 
   return (

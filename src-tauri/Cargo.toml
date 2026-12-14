@@ -13,6 +13,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = "0.4"
+# Every date and "today" the back end produces is West African time, never
+# the machine's offset.
+chrono-tz = "0.9"
 uuid = { version = "1", features = ["v7"] }
 argon2 = "0.5"
 password-hash = { version = "0.5", features = ["rand_core"] }

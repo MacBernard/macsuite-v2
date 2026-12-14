@@ -611,7 +611,7 @@ pub fn rack_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdResu
             "roomId": room_id, "room": number, "state": state, "type": tname, "spans": row_spans
         }));
     }
-    Ok(json!({ "dates": dates, "today": chrono::Local::now().date_naive().to_string(), "rows": out }))
+    Ok(json!({ "dates": dates, "today": crate::db::lagos_today(), "rows": out }))
 }
 
 // ---- Keycards ---------------------------------------------------------------
