@@ -353,8 +353,6 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
-        Ok(Db(Mutex::new(conn)))
-    }
         Ok(())
     }
 }
