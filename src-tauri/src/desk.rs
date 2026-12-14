@@ -1054,7 +1054,10 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
     }
     let old_out = chrono::NaiveDate::parse_from_str(&check_out, "%Y-%m-%d")
         .map_err(|_| "The booking's check-out date is invalid".to_string())?;
-    let new_check_out = (old_out + chrono::Duration::days(delta)).format("%Y-%m-%d").to_string();
+    // The new span is the stay's own length from the new check-in: the
+    // calendar must hold exactly [new_in, new_out), never the old check-out.
+    let new_out = old_out + chrono::Duration::days(delta);
+    let new_check_out = new_out.format("%Y-%m-%d").to_string();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     let room_rows: Vec<(String, String)> = {
@@ -1076,7 +1079,7 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
     )
     .map_err(|e| e.to_string())?;
     let mut date = new_in;
-    while date < old_out {
+    while date < new_out {
         let day = date.format("%Y-%m-%d").to_string();
         for (room_id, number) in &room_rows {
             let nid = uuid_v7();
