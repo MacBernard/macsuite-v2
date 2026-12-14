@@ -19,7 +19,7 @@ export const sessionUser = () => SESSION_USER;
 
 export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_USER && !(cmd === "login" || cmd === "prefs_get" || cmd === "prefs_set" || cmd.startsWith("profile") || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types") || cmd.startsWith("staff_list") || cmd.startsWith("memo_") || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+  if (SESSION_USER && !(cmd === "login" || cmd === "prefs_get" || cmd === "prefs_set" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types") || cmd.startsWith("staff_list") || cmd.startsWith("memo_") || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
     merged.actor = SESSION_USER;
   }
   if (IS_TAURI) return invoke<T>(cmd, merged);
