@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { roomsBoard, roomSetState } from "../api";
-import { Button } from "../components/ui/button";
 import { naira, cn } from "../lib/utils";
 import type { RoomBoardRow } from "../lib/types";
 
@@ -82,7 +81,7 @@ export default function Rooms({ refreshKey = 0 }: { refreshKey?: number }) {
               className={cn("rounded-[var(--radius-card)] border border-black/10 p-4 shadow-sm text-room-ink", tone.card)}
               title={`${r.number}: ${tone.label}${hk ? " · " + hk.label : ""}`}>
               <div className="flex items-start justify-between gap-2">
-                <div className="text-3xl font-bold leading-none tracking-tight">{r.number}</div>
+                <div className="text-2xl font-semibold leading-none tracking-tight">{r.number}</div>
                 <span className="rounded-[var(--radius-pill)] bg-black/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
                   {tone.label}
                 </span>
@@ -98,9 +97,12 @@ export default function Rooms({ refreshKey = 0 }: { refreshKey?: number }) {
                 </div>
               )}
               {actionsFor(r).length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5 rounded-[var(--radius-control)] bg-white/75 p-1.5">
+                <div className="mt-3 flex flex-wrap gap-1.5">
                   {actionsFor(r).map(a => (
-                    <Button key={a.state} variant="ghost" size="sm" onClick={() => act(r.id, a.state)}>{a.label}</Button>
+                    <button key={a.state} type="button" onClick={() => act(r.id, a.state)}
+                      className="inline-flex h-7 items-center rounded-[var(--radius-control)] px-2.5 text-xs font-medium text-room-ink transition-colors hover:bg-black/10 disabled:opacity-50 disabled:pointer-events-none">
+                      {a.label}
+                    </button>
                   ))}
                 </div>
               )}
