@@ -945,8 +945,20 @@ pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: Str
         .map_err(|_| "The booking's current check-out date is invalid".to_string())?;
     let new_date = chrono::NaiveDate::parse_from_str(&new_check_out, "%Y-%m-%d")
         .map_err(|_| "The new check-out date must be YYYY-MM-DD".to_string())?;
-    if new_date <= old_date {
-        return Err("Pick a later date than the current check-out to extend the stay".into());
+    // The rack edge drag shortens a stay as well as growing it, so the
+    // check-out may move either way: the floor is one remaining night, and
+    // an in-house guest's check-out never lands in the past.
+    let check_in_date = chrono::NaiveDate::parse_from_str(&check_in, "%Y-%m-%d")
+        .map_err(|_| "The booking's check-in date is invalid".to_string())?;
+    if new_date <= check_in_date {
+        return Err("A stay must keep at least one night: pick a check-out after the check-in".into());
+    }
+    if status == "checked_in" {
+        let today = chrono::NaiveDate::parse_from_str(&crate::db::lagos_today(), "%Y-%m-%d")
+            .map_err(|_| "Could not read today's date".to_string())?;
+        if new_date < today {
+            return Err("An in-house stay's check-out cannot be moved into the past".into());
+        }
     }
     let nights = nights_between(&check_in, &new_check_out)?;
     let added = (new_date - old_date).num_days();
@@ -963,25 +975,34 @@ pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: Str
             .collect();
         rows
     };
-    for (room_id, number) in &room_rows {
-        let state: String = tx
-            .query_row("SELECT state FROM rooms WHERE id = ?1", params![room_id], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if state == "out_of_order" {
-            return Err(format!("Room {} is out of order and cannot take the extra nights", number));
-        }
-        for i in 0..added {
-            let date = (old_date + chrono::Duration::days(i)).format("%Y-%m-%d").to_string();
-            let nid = uuid_v7();
-            if tx.execute(
-                "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![nid, id, room_id, date, now, node_id(&tx)],
-            )
-            .is_err()
-            {
-                return Err(format!("Room {} is already booked for {}", number, date));
+    if added > 0 {
+        for (room_id, number) in &room_rows {
+            let state: String = tx
+                .query_row("SELECT state FROM rooms WHERE id = ?1", params![room_id], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            if state == "out_of_order" {
+                return Err(format!("Room {} is out of order and cannot take the extra nights", number));
+            }
+            for i in 0..added {
+                let date = (old_date + chrono::Duration::days(i)).format("%Y-%m-%d").to_string();
+                let nid = uuid_v7();
+                if tx.execute(
+                    "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![nid, id, room_id, date, now, node_id(&tx)],
+                )
+                .is_err()
+                {
+                    return Err(format!("Room {} is already booked for {}", number, date));
+                }
             }
         }
+    }
+    if added < 0 {
+        tx.execute(
+            "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND date >= ?3 AND deleted_at IS NULL",
+            params![id, now, new_check_out],
+        )
+        .map_err(|e| e.to_string())?;
     }
     tx.execute(
         "UPDATE bookings SET check_out = ?2, nights = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
@@ -1007,14 +1028,17 @@ pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: Str
 /// the stay to its new date on the rack. Only a reservation moves (an
 /// in-house stay is extended instead); the whole stay shifts by the same
 /// number of nights, every room's calendar is checked for the new span, and
-/// the old nights leave the calendar at once.
+/// the old nights leave the calendar at once. A drag may also land the
+/// reservation on another room: the assignment moves and is re-priced at
+/// the target room's own rate, and only a single-room booking moves this
+/// way from the rack.
 #[tauri::command]
-pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, token: String) -> CmdResult<Value> {
+pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, source_room_id: Option<String>, new_room_id: Option<String>, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    booking_move_impl(&mut conn, id, new_check_in, token)
+    booking_move_impl(&mut conn, id, new_check_in, source_room_id, new_room_id, token)
 }
 
-pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String, token: String) -> CmdResult<Value> {
+pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String, source_room_id: Option<String>, new_room_id: Option<String>, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let (status, check_in, check_out, code): (String, String, String, String) = conn
         .query_row(
@@ -1045,6 +1069,15 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
     // calendar must hold exactly [new_in, new_out), never the old check-out.
     let new_out = old_out + chrono::Duration::days(delta);
     let new_check_out = new_out.format("%Y-%m-%d").to_string();
+    // A drag can land the reservation on another room as well as another
+    // date: the old room's assignment leaves, a new one is written at the
+    // target room's own rate, and only that room's nights move. Only a
+    // single-room booking moves this way from the rack; a multi-room stay
+    // is rearranged from the booking card.
+    let changing_room = match (source_room_id.as_deref(), new_room_id.as_deref()) {
+        (Some(src), Some(dst)) if src != dst => Some((src.to_string(), dst.to_string())),
+        _ => None,
+    };
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     let room_rows: Vec<(String, String)> = {
@@ -1058,17 +1091,46 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
             .collect();
         rows
     };
+    if changing_room.is_some() && room_rows.len() > 1 {
+        return Err("This booking holds several rooms; move it from the booking card".into());
+    }
+    let target_room: Option<(String, String)> = match &changing_room {
+        Some((_, dst)) => {
+            let row: (String, String) = tx
+                .query_row("SELECT state, number FROM rooms WHERE id = ?1", params![dst], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|_| "The target room was not found".to_string())?;
+            if row.0 == "out_of_order" {
+                return Err(format!("Room {} is out of order and cannot take a guest", row.1));
+            }
+            Some((dst.clone(), row.1))
+        }
+        None => None,
+    };
     // The stay's own old nights leave the calendar first, so a shift that
-    // keeps any of the same nights does not collide with itself.
-    tx.execute(
-        "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND deleted_at IS NULL",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
+    // keeps any of the same nights does not collide with itself. A room
+    // change frees only that room's nights; the booking's other rooms keep
+    // theirs.
+    if let Some((src, _)) = &changing_room {
+        tx.execute(
+            "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND room_id = ?3 AND deleted_at IS NULL",
+            params![id, now, src],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        tx.execute(
+            "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND deleted_at IS NULL",
+            params![id, now],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let insert_rooms: Vec<(String, String)> = match &target_room {
+        Some((dst, number)) => vec![(dst.clone(), number.clone())],
+        None => room_rows,
+    };
     let mut date = new_in;
     while date < new_out {
         let day = date.format("%Y-%m-%d").to_string();
-        for (room_id, number) in &room_rows {
+        for (room_id, number) in &insert_rooms {
             let nid = uuid_v7();
             if tx.execute(
                 "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1086,8 +1148,31 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
         params![id, new_check_in, new_check_out, now],
     )
     .map_err(|e| e.to_string())?;
-    outbox(&tx, "bookings", &id, "move", &json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "shiftedNights": delta }))?;
-    audit(&tx, &actor, "booking.move", "booking", &id, &format!("{} moved to {} - {}", code, new_check_in, new_check_out), None, Some(&json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out })))?;
+    if let Some((src, dst)) = &changing_room {
+        tx.execute(
+            "UPDATE booking_rooms SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND room_id = ?3 AND deleted_at IS NULL",
+            params![id, now, src],
+        )
+        .map_err(|e| e.to_string())?;
+        let rate: i64 = tx
+            .query_row(
+                "SELECT rt.rate_kobo FROM rooms r JOIN room_types rt ON rt.id = r.type_id WHERE r.id = ?1",
+                params![dst],
+                |r| r.get(0),
+            )
+            .map_err(|_| "The target room's rate was not found".to_string())?;
+        tx.execute(
+            "INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![uuid_v7(), id, dst, rate, now, node_id(&tx)],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let moved_note = match &target_room {
+        Some((_, number)) => format!("{} moved to room {} ({} - {})", code, number, new_check_in, new_check_out),
+        None => format!("{} moved to {} - {}", code, new_check_in, new_check_out),
+    };
+    outbox(&tx, "bookings", &id, "move", &json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "shiftedNights": delta, "newRoomId": target_room.as_ref().map(|(d, _)| d.clone()) }))?;
+    audit(&tx, &actor, "booking.move", "booking", &id, &moved_note, None, Some(&json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "newRoomId": target_room.as_ref().map(|(d, _)| d.clone()) })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "checkIn": new_check_in, "checkOut": new_check_out }))
 }

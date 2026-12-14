@@ -70,7 +70,7 @@ export const bookingCheckOut = (id: string) => call("booking_check_out", { id })
 export const bookingExtend = (id: string, newCheckOut: string) => call("booking_extend", { id, newCheckOut });
 // A reservation whose guest shifted their arrival: the whole stay slides to
 // the new date, same nights, same rooms.
-export const bookingMove = (id: string, newCheckIn: string) => call("booking_move", { id, newCheckIn });
+export const bookingMove = (id: string, newCheckIn: string, sourceRoomId?: string, newRoomId?: string) => call("booking_move", { id, newCheckIn, sourceRoomId, newRoomId });
 // Moving a guest to another room: the new room must be free for every
 // night of the stay; the server re-snapshots the rate and, for an in-house
 // move, hands the key card over in the same transaction.

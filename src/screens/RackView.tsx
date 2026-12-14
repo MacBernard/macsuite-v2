@@ -14,21 +14,33 @@ const SPAN_TONE: Record<string, string> = {
   reserved: "bg-room-reserved text-room-ink font-semibold"
 };
 
-// A pointer drag on a rack bar: an edge drag extends the stay (check-out
-// moves to the day after the last covered night), a whole-bar drag moves a
-// reservation to a new date. previewTo is the column under the pointer,
-// null when the pointer is off the rack.
+// A pointer drag on a rack bar. An edge drag reshapes the stay: sweeping
+// right grows it, sweeping left shrinks it (never below one night), the
+// check-out always landing on the day after the last covered night. A
+// whole-bar drag moves a reservation to a new date or another room.
+// previewTo is the column under the pointer: -1 means the edge was dragged
+// fully left of the window (an in-house check-out moved to today), null
+// that there is no valid target under the pointer.
+type Geom = {
+  dates: string[];
+  cols: { x: number; w: number }[];
+  rows: { id: string; room: string; y: number; h: number }[];
+};
 type BarDrag = {
   kind: "extend" | "move";
   bookingId: string;
   code: string;
+  guestName: string;
+  status: string;
   roomId: string;
   checkIn: string;
   startIdx: number;
   endIdx: number;
   len: number;
-  others: { start: number; len: number }[];
+  geom: Geom;
+  placements: Map<string, { bookingId: string; start: number; len: number }[]>;
   previewTo: number | null;
+  previewRoomId: string | null;
 };
 
 export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotelName: string; onQuickBook: (p: NewBookingPrefill) => void; refreshKey: number }) {
@@ -40,12 +52,17 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   const [dragFrom, setDragFrom] = useState<{ roomId: string; idx: number } | null>(null);
   const [dragTo, setDragTo] = useState<number | null>(null);
   // Bar drags are pointer drags, not HTML5 drag-and-drop: pressing a bar's
-  // right edge and sweeping it over free nights extends the stay, pressing
-  // a reserved bar's body and sliding it moves the reservation to a new
-  // date. drag holds the live gesture for the preview; the refs carry it
-  // through the document-level listeners.
+  // right edge and sweeping it over the rack grows the stay (right) or
+  // shrinks it (left), and pressing a reserved bar's body and sliding it
+  // moves the reservation to a new date or another room. drag holds the
+  // live gesture for the ghost preview; the refs carry it through the
+  // document-level listeners.
   const [drag, setDrag] = useState<BarDrag | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
   const dragRef = useRef<BarDrag | null>(null);
+  // A drag that ends over the bar itself would otherwise read as a click
+  // and open the booking card; this flag swallows that one click.
+  const dragMovedRef = useRef(false);
   const downRef = useRef<{ x: number; y: number } | null>(null);
   const openRef = useRef<(() => void) | null>(null);
   const activeRef = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null);
@@ -72,6 +89,43 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   // Column index lookup for the drop target.
   const colIndex = useMemo(() => new Map<string, number>((grid?.dates ?? []).map((d, i) => [d, i])), [grid]);
 
+  // Where each stay sits on its row, clamped to the visible window: the
+  // bars and the drag geometry both read from this. Stays that began
+  // before the window clamp to the first column, stays running past it to
+  // the last, so an in-house guest is always visible.
+  const rowPlaced = useMemo(() => {
+    if (!grid) return [] as { roomId: string; placed: { span: RackSpan; start: number; len: number }[] }[];
+    const first = grid.dates[0];
+    return grid.rows.map((row) => {
+      const placed: { span: RackSpan; start: number; len: number }[] = [];
+      for (const s of row.spans) {
+        if (s.checkOut <= first) continue;
+        const raw = colIndex.get(s.checkIn);
+        const start = s.checkIn < first || raw === undefined ? 0 : raw;
+        let len = 0;
+        for (let i = start; i < grid.dates.length && grid.dates[i] < s.checkOut; i++) len++;
+        if (len > 0) placed.push({ span: s, start, len });
+      }
+      return { roomId: row.roomId, placed };
+    });
+  }, [grid, colIndex]);
+
+  // The drag geometry: one rect per date column and per room row, read off
+  // the live table when a drag starts.
+  const geom = (): Geom | null => {
+    const table = tableRef.current;
+    if (!table || !grid) return null;
+    const cols = Array.from(table.querySelectorAll("thead th")).slice(1).map((th) => {
+      const r = th.getBoundingClientRect();
+      return { x: r.x, w: r.width };
+    });
+    const rows = Array.from(table.querySelectorAll("tbody tr[data-room]")).map((tr) => {
+      const r = (tr as HTMLElement).getBoundingClientRect();
+      return { id: tr.getAttribute("data-room")!, room: tr.getAttribute("data-room-number") ?? "", y: r.y, h: r.height };
+    });
+    return { dates: grid.dates, cols, rows };
+  };
+
   const openDrop = (roomId: string, startIdx: number, endIdx?: number) => {
     if (!grid) return;
     const end = Math.max(startIdx, endIdx ?? startIdx);
@@ -83,23 +137,22 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     onQuickBook({ roomId, checkIn, checkOut, source: checkIn <= today ? "walk_in" : "reservation" });
   };
 
-  // Releasing an edge drag on a free night extends that stay through that
-  // night: the stay's check-out moves to the day after the drop target.
-  const dropExtend = async (bookingId: string, dateIdx: number) => {
-    if (!grid) return;
+  // Releasing an edge drag reshapes the stay: its check-out moves to the
+  // day after the last covered night, later or earlier.
+  const dropExtend = async (bookingId: string, newCheckOut: string) => {
     setError("");
     try {
-      await bookingExtend(bookingId, addDays(grid.dates[dateIdx], 1));
+      await bookingExtend(bookingId, newCheckOut);
       await load();
     } catch (e) { setError(String(e)); }
   };
 
-  // Releasing a moved reservation lands its whole span on the new check-in:
-  // same nights, same rooms, new dates.
-  const dropMove = async (bookingId: string, newCheckIn: string) => {
+  // Releasing a moved reservation lands its whole span on the new check-in,
+  // and on the new room when the drag crossed rows.
+  const dropMove = async (bookingId: string, newCheckIn: string, sourceRoomId?: string, newRoomId?: string) => {
     setError("");
     try {
-      await bookingMove(bookingId, newCheckIn);
+      await bookingMove(bookingId, newCheckIn, sourceRoomId, newRoomId);
       await load();
     } catch (e) { setError(String(e)); }
   };
@@ -125,18 +178,49 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     if (!d || !downRef.current) return;
     const moved = Math.abs(e.clientX - downRef.current.x) > 3 || Math.abs(e.clientY - downRef.current.y) > 3;
     let col: number | null = null;
+    let row: string | null = null;
     if (moved) {
-      const cell = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest?.("td[data-col]") as HTMLElement | null;
-      const row = cell?.closest("tr[data-room]") as HTMLElement | null;
-      if (cell && row && row.getAttribute("data-room") === d.roomId) {
-        col = Number(cell.getAttribute("data-col"));
-        // An extension only ever moves the check-out later; anything at or
-        // left of the bar's last night is not a drop target.
-        if (d.kind === "extend" && col <= d.endIdx) col = null;
+      dragMovedRef.current = true;
+      const g = d.geom;
+      for (let i = 0; i < g.cols.length; i++) {
+        if (e.clientX >= g.cols[i].x && e.clientX <= g.cols[i].x + g.cols[i].w) { col = i; break; }
+      }
+      if (col === null) {
+        // Left of the first column an in-house edge drag means the stay
+        // shrinks to nothing visible: check-out today. Right of the last
+        // column clamps to it.
+        if (e.clientX < g.cols[0].x) col = d.kind === "extend" && d.status === "checked_in" ? -1 : null;
+        else if (e.clientX > g.cols[g.cols.length - 1].x + g.cols[g.cols.length - 1].w) col = g.cols.length - 1;
+      }
+      for (const r of g.rows) {
+        if (e.clientY >= r.y && e.clientY <= r.y + r.h) { row = r.id; break; }
       }
     }
-    if (col !== d.previewTo) {
-      dragRef.current = { ...d, previewTo: col };
+    let previewTo: number | null = null;
+    let previewRoomId: string | null = null;
+    if (col !== null && row !== null) {
+      if (d.kind === "extend") {
+        if (row === d.roomId) {
+          // A reservation keeps at least one night; an in-house stay may
+          // shrink until its check-out is today. Growing into nights
+          // another guest holds is not a target.
+          const minCol = d.status === "reserved" ? d.startIdx : -1;
+          const newOut = col === -1 ? d.geom.dates[0] : addDays(d.geom.dates[col], 1);
+          const others = (d.placements.get(d.roomId) ?? []).filter((s) => s.bookingId !== d.bookingId);
+          const collides = col > d.endIdx && others.some((s) => s.start <= col && s.start + s.len - 1 >= d.endIdx + 1);
+          if (col >= minCol && newOut > d.checkIn && !collides) previewTo = col;
+        }
+      } else {
+        // A reservation may land on any row: the whole span shifts by the
+        // pointer's offset, and the target room must hold every night.
+        const newIn = addDays(d.checkIn, col - d.startIdx);
+        const others = (d.placements.get(row) ?? []).filter((s) => !(s.bookingId === d.bookingId && row === d.roomId));
+        const collides = others.some((s) => s.start <= col + d.len - 1 && s.start + s.len - 1 >= col);
+        if (newIn >= todayStr() && !collides) { previewTo = col; previewRoomId = row; }
+      }
+    }
+    if (previewTo !== d.previewTo || previewRoomId !== d.previewRoomId) {
+      dragRef.current = { ...d, previewTo, previewRoomId };
       setDrag(dragRef.current);
     }
   };
@@ -146,27 +230,23 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     const down = downRef.current;
     if (!d || !down) { endBarDrag(); return; }
     const moved = Math.abs(e.clientX - down.x) > 3 || Math.abs(e.clientY - down.y) > 3;
+    if (moved) setTimeout(() => { dragMovedRef.current = false; }, 60);
     if (!moved) { const open = openRef.current; endBarDrag(); open?.(); return; }
     const col = d.previewTo;
     if (col === null) { endBarDrag(); return; }
-    // The added or moved nights must be free: another stay on this row in
-    // the target range is refused here, the same rule the desk enforces.
-    const from = d.kind === "extend" ? d.endIdx + 1 : col;
-    const to = d.kind === "extend" ? col : col + d.len - 1;
-    if (d.others.some((s) => s.start <= to && s.start + s.len - 1 >= from)) {
-      setError("Those nights are already taken on this room");
-      endBarDrag();
-      return;
-    }
     if (d.kind === "extend") {
+      const newOut = col === -1 ? d.geom.dates[0] : addDays(d.geom.dates[col], 1);
       const id = d.bookingId;
       endBarDrag();
-      dropExtend(id, col);
+      dropExtend(id, newOut);
     } else {
+      const room = d.previewRoomId;
+      if (!room) { endBarDrag(); return; }
       const id = d.bookingId;
       const newIn = addDays(d.checkIn, col - d.startIdx);
       endBarDrag();
-      dropMove(id, newIn);
+      if (room === d.roomId) dropMove(id, newIn);
+      else dropMove(id, newIn, d.roomId, room);
     }
   };
 
@@ -179,18 +259,25 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     roomId: string,
     startIdx: number,
     len: number,
-    others: { start: number; len: number }[],
     kind: "extend" | "move",
     open: () => void
   ) => {
     if (e.button !== 0) return;
+    const g = geom();
+    if (!g) return;
     e.stopPropagation();
     e.preventDefault();
+    const placements = new Map<string, { bookingId: string; start: number; len: number }[]>();
+    for (const r of rowPlaced) {
+      placements.set(r.roomId, r.placed.map((pl) => ({ bookingId: pl.span.bookingId, start: pl.start, len: pl.len })));
+    }
     dragRef.current = {
-      kind, bookingId: span.bookingId, code: span.code, roomId,
-      checkIn: span.checkIn, startIdx, endIdx: startIdx + len - 1, len, others, previewTo: null
+      kind, bookingId: span.bookingId, code: span.code, guestName: span.guestName, status: span.status,
+      roomId, checkIn: span.checkIn, startIdx, endIdx: startIdx + len - 1, len, geom: g, placements,
+      previewTo: null, previewRoomId: null
     };
     downRef.current = { x: e.clientX, y: e.clientY };
+    dragMovedRef.current = false;
     openRef.current = open;
     setDrag(dragRef.current);
     const h = { move: onBarPointerMove, up: onBarPointerUp };
@@ -206,6 +293,26 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     setError("");
     try { await roomSetState(roomId, "ready"); await load(); } catch (e) { setError(String(e)); }
   };
+
+  // The ghost bar that follows an active drag: it shows exactly the span
+  // the stay will hold if released here, stretching, shrinking or landing
+  // on another room.
+  const ghost = (() => {
+    if (!drag || drag.previewTo === null || drag.previewTo < 0) return null;
+    if (drag.kind === "move" && !drag.previewRoomId) return null;
+    const g = drag.geom;
+    const from = drag.kind === "extend" ? drag.startIdx : drag.previewTo;
+    const to = drag.kind === "extend" ? drag.previewTo : drag.previewTo + drag.len - 1;
+    if (to < from) return null;
+    const roomId = drag.kind === "extend" ? drag.roomId : drag.previewRoomId!;
+    const row = g.rows.find((r) => r.id === roomId);
+    if (!row) return null;
+    const x = g.cols[from]?.x;
+    const last = g.cols[to];
+    if (x === undefined || !last) return null;
+    const label = drag.kind === "move" && roomId !== drag.roomId ? `${drag.guestName} → ${row.room}` : drag.guestName;
+    return { x, right: last.x + last.w, y: row.y, h: row.h, label, tone: SPAN_TONE[drag.status] ?? "bg-brand text-surface" };
+  })();
 
   return (
     <div>
@@ -227,7 +334,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
             <div className="flex items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
-              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag free nights for a range · drag a reserved bar to move its dates · drag any bar's right edge to extend</span>
+              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>
@@ -236,7 +343,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
           <div className="overflow-x-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
-              <table className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
+              <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
                   <col className="w-[8.5rem]" />
                   {grid.dates.map(d => <col key={d} />)}
@@ -252,23 +359,10 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                   </tr>
                 </thead>
                 <tbody>
-                  {grid.rows.map((row) => {
-                    // A stay is drawn as one bar spanning its nights. Stays that
-                    // began before the window are clamped to the first column,
-                    // stays running past it are clamped to the last, so an
-                    // in-house guest is always visible.
-                    const first = grid.dates[0];
-                    const placed: { span: RackSpan; start: number; len: number }[] = [];
-                    for (const s of row.spans) {
-                      if (s.checkOut <= first) continue;
-                      const raw = colIndex.get(s.checkIn);
-                      const start = s.checkIn < first || raw === undefined ? 0 : raw;
-                      let len = 0;
-                      for (let i = start; i < grid.dates.length && grid.dates[i] < s.checkOut; i++) len++;
-                      if (len > 0) placed.push({ span: s, start, len });
-                    }
+                  {grid.rows.map((row, ri) => {
+                    const placed = rowPlaced[ri]?.placed ?? [];
                     return (
-                      <tr key={row.roomId} data-room={row.roomId} className="h-9">
+                      <tr key={row.roomId} data-room={row.roomId} data-room-number={row.room} className="h-9">
                         <td className="sticky left-0 z-10 border-b border-border/70 bg-surface px-3 py-1.5">
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-semibold text-text">{row.room}</span>
@@ -285,20 +379,22 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                         {grid.dates.map((d, i) => {
                           const p = placed.find(x => x.start === i);
                           if (p) {
-                            const others = placed.filter((x) => x !== p).map((x) => ({ start: x.start, len: x.len }));
                             const open = () => onQuickBook({ openBookingId: p.span.bookingId, nav: p.span.status === "reserved" ? "reservations" : "bookings" });
                             return (
                               <td key={d} colSpan={p.len} className="border-b border-border/70 p-[2px]">
                                 <div
-                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}${p.span.status === "reserved" ? " (drag the bar to another date to move the reservation, or grab its right edge and drag right to extend it)" : " (grab the bar's right edge and drag right over the free days to extend the stay)"}`}
-                                  onClick={p.span.status === "reserved" ? undefined : open}
-                                  onPointerDown={p.span.status === "reserved" ? (e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, others, "move", open) : undefined}
+                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}${p.span.status === "reserved" ? " (drag the bar to another room or date, or grab its right edge to grow or shrink the stay)" : " (grab the bar's right edge and drag right to grow the stay, left to shrink it)"}`}
+                                  onClick={p.span.status === "reserved" ? undefined : (e) => {
+                                    if (dragMovedRef.current) { dragMovedRef.current = false; return; }
+                                    open();
+                                  }}
+                                  onPointerDown={p.span.status === "reserved" ? (e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, "move", open) : undefined}
                                   className={`tnum group relative flex h-7 select-none items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
                                   <span
-                                    title="Drag right to extend"
-                                    onPointerDown={(e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, others, "extend", open)}
+                                    title="Drag to grow or shrink the stay"
+                                    onPointerDown={(e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, "extend", open)}
                                     className="absolute right-0 top-0 flex h-full w-3 cursor-ew-resize items-center justify-center rounded-r-[var(--radius-pill)] opacity-40 transition-opacity group-hover:opacity-100"
                                   >
                                     <span className="h-3.5 w-0.5 rounded-full bg-current" />
@@ -315,15 +411,15 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                           // night opens a reservation for that date, even on
                           // a room occupied elsewhere in the window.
                           const freeNight = d >= today && row.state !== "out_of_order";
-                          // While an edge drag sweeps over this row, the
-                          // nights it would add light up in place: the
-                          // extension nights for an edge drag, the whole
-                          // destination span for a reservation being moved.
+                          // While a drag sweeps over the rack, the nights it
+                          // would take light up in place: the added nights for
+                          // an edge drag, the whole destination span for a
+                          // reservation being moved.
                           const preview =
-                            drag !== null && drag.roomId === row.roomId && drag.previewTo !== null && freeNight &&
+                            drag !== null && drag.previewTo !== null && drag.previewTo >= 0 && freeNight &&
                             (drag.kind === "extend"
-                              ? i > drag.endIdx && i <= drag.previewTo
-                              : i >= drag.previewTo && i < drag.previewTo + drag.len);
+                              ? drag.previewRoomId === null && row.roomId === drag.roomId && i > drag.endIdx && i <= drag.previewTo
+                              : drag.previewRoomId === row.roomId && i >= drag.previewTo && i < drag.previewTo + drag.len);
                           // While a range drag is live on this room, every
                           // free night between the anchor and the cursor
                           // lights up as part of the coming stay.
@@ -411,6 +507,14 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
           </div>
         </aside>
       </div>
+      {ghost && (
+        <div
+          className={`tnum pointer-events-none fixed z-40 flex items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] opacity-80 shadow-lg ${ghost.tone}`}
+          style={{ left: ghost.x, top: ghost.y, width: Math.max(ghost.right - ghost.x, 24), height: ghost.h }}
+        >
+          {ghost.label}
+        </div>
+      )}
     </div>
   );
 }

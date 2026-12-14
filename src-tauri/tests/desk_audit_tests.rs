@@ -107,7 +107,7 @@ fn aud01_moving_forward_holds_every_night_of_the_new_span() {
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
     let tok = session(&conn, "manager");
-    booking_move_impl(&mut conn, id.clone(), day(11), tok).expect("move forward");
+    booking_move_impl(&mut conn, id.clone(), day(11), None, None, tok).expect("move forward");
     assert_eq!(live_nights(&conn, &id), vec![day(11), day(12)], "a moved reservation must hold every night of its new span");
 }
 
@@ -117,7 +117,7 @@ fn aud01_moving_backward_holds_exactly_the_new_span() {
     seed(&conn);
     let id = make_booking(&mut conn, "r101", &day(6), &day(8));
     let tok = session(&conn, "manager");
-    booking_move_impl(&mut conn, id.clone(), day(1), tok).expect("move backward");
+    booking_move_impl(&mut conn, id.clone(), day(1), None, None, tok).expect("move backward");
     assert_eq!(live_nights(&conn, &id), vec![day(1), day(2)], "the room must not be held past the new check-out");
 }
 
@@ -128,9 +128,53 @@ fn aud01_moving_into_an_occupied_span_is_refused_and_rolls_back() {
     let a = make_booking(&mut conn, "r101", &day(6), &day(8));
     let _c = make_booking(&mut conn, "r101", &day(20), &day(22));
     let tok = session(&conn, "manager");
-    let err = booking_move_impl(&mut conn, a.clone(), day(20), tok).unwrap_err();
+    let err = booking_move_impl(&mut conn, a.clone(), day(20), None, None, tok).unwrap_err();
     assert!(err.contains("already booked"), "got: {err}");
     assert_eq!(live_nights(&conn, &a), vec![day(6), day(7)], "a refused move must roll back to the original nights");
+}
+
+// ---- Rack edge drag: shortening a stay ----
+
+#[test]
+fn rack_edge_drag_shortens_a_stay_and_frees_the_dropped_nights() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(10));
+    let tok = session(&conn, "manager");
+    booking_extend_impl(&mut conn, id.clone(), day(8), tok).expect("shorten");
+    assert_eq!(live_nights(&conn, &id), vec![day(6), day(7)], "shortening must release every night from the new check-out on");
+}
+
+#[test]
+fn rack_edge_drag_never_shortens_below_one_night() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let tok = session(&conn, "manager");
+    let err = booking_extend_impl(&mut conn, id.clone(), day(6), tok).unwrap_err();
+    assert!(err.contains("at least one night"), "got: {err}");
+    assert_eq!(live_nights(&conn, &id), vec![day(6), day(7)], "a refused shortening must keep the original nights");
+}
+
+// ---- Rack drag: moving a reservation to another room ----
+
+#[test]
+fn rack_drag_moves_a_reservation_to_another_room_at_its_rate() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    let tok = session(&conn, "manager");
+    booking_move_impl(&mut conn, id.clone(), day(9), Some("r101".into()), Some("r102".into()), tok).expect("move to another room");
+    assert_eq!(live_nights(&conn, &id), vec![day(9), day(10)]);
+    let (room, rate): (String, i64) = conn
+        .query_row(
+            "SELECT r.number, br.rate_kobo FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(room, "102", "the reservation must now hold room 102");
+    assert_eq!(rate, 19250, "the new room's own rate is written onto the assignment");
 }
 
 // ---- AUD-02: repeated setup wipes operational data ----

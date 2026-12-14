@@ -460,7 +460,11 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       if (b.status === "checked_out") throw "A completed stay cannot be extended";
       if (b.status === "cancelled") throw "A cancelled booking cannot be extended";
       const newCo = argStr(args, "newCheckOut");
-      if (newCo <= b.checkOut) throw "Pick a later date than the current check-out to extend the stay";
+      // The rack edge drag shortens a stay as well as growing it: the
+      // floor is one remaining night, and an in-house check-out never
+      // lands in the past.
+      if (newCo <= b.checkIn) throw "A stay must keep at least one night: pick a check-out after the check-in";
+      if (b.status === "checked_in" && newCo < todayStr()) throw "An in-house stay's check-out cannot be moved into the past";
       const rooms = state.bookingRooms.filter(br => br.bookingId === b.id);
       for (const br of rooms) {
         const room = state.rooms.find(r => r.id === br.roomId)!;
@@ -517,23 +521,41 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       if (b.status !== "reserved") throw "Only a reservation can be moved to a new date; an in-house stay is extended instead";
       const newIn = argStr(args, "newCheckIn");
       if (newIn < todayStr()) throw "A reservation cannot move to a day that has passed";
+      // A drag can land the reservation on another room as well as another
+      // date: the old room's assignment leaves and a new one is written at
+      // the target room's own rate. Only a single-room booking moves this
+      // way from the rack.
+      const srcRoomId = typeof args.sourceRoomId === "string" ? args.sourceRoomId : undefined;
+      const dstRoomId = typeof args.newRoomId === "string" ? args.newRoomId : undefined;
+      const changingRoom = !!(srcRoomId && dstRoomId && srcRoomId !== dstRoomId);
+      const rooms = state.bookingRooms.filter(br => br.bookingId === b.id);
+      const dstRoom = changingRoom ? state.rooms.find(r => r.id === dstRoomId) : undefined;
+      if (changingRoom && !dstRoom) throw "The target room was not found";
+      if (changingRoom && dstRoom!.state === "out_of_order") throw `Room ${dstRoom!.number} is out of order and cannot take a guest`;
+      if (changingRoom && rooms.length > 1) throw "This booking holds several rooms; move it from the booking card";
       const nights = nightsBetween(b.checkIn, b.checkOut);
       const newOut = addDays(newIn, nights);
-      const rooms = state.bookingRooms.filter(br => br.bookingId === b.id);
-      for (const br of rooms) {
-        const room = state.rooms.find(r => r.id === br.roomId)!;
+      const checkRooms: { id: string; number: string }[] = changingRoom
+        ? [{ id: dstRoom!.id, number: dstRoom!.number }]
+        : rooms.map(br => ({ id: br.roomId, number: state.rooms.find(r => r.id === br.roomId)!.number }));
+      for (const rm of checkRooms) {
         for (let i = 0; i < nights; i++) {
           const d = addDays(newIn, i);
           const clash = state.bookingRooms.some(x => {
-            if (x.roomId !== br.roomId || x.bookingId === b.id) return false;
+            if (x.roomId !== rm.id || x.bookingId === b.id) return false;
             const ob = state.bookings.find(y => y.id === x.bookingId);
             return !!ob && (ob.status === "reserved" || ob.status === "checked_in") && ob.checkIn <= d && d < ob.checkOut;
           });
-          if (clash) throw `Room ${room.number} is already booked for ${d}`;
+          if (clash) throw `Room ${rm.number} is already booked for ${d}`;
         }
       }
       b.checkIn = newIn;
       b.checkOut = newOut;
+      if (changingRoom) {
+        const br = rooms.find(x => x.roomId === srcRoomId)!;
+        br.roomId = dstRoom!.id;
+        br.rateKobo = state.roomTypes.find(t => t.id === dstRoom!.typeId)!.rateKobo;
+      }
       return { ok: true, checkIn: newIn, checkOut: newOut, nights } as unknown as T;
     }
 
