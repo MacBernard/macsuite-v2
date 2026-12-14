@@ -165,31 +165,31 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
               <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Visits</div>
-              <div className="tnum mt-1 text-xl font-semibold text-text">{data.totalVisits}</div>
+              <div className="tnum mt-1 text-lg font-semibold text-text">{data.totalVisits}</div>
             </div>
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
               <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Nights</div>
-              <div className="tnum mt-1 text-xl font-semibold text-text">{data.totalNights}</div>
+              <div className="tnum mt-1 text-lg font-semibold text-text">{data.totalNights}</div>
             </div>
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
               <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Total charges</div>
-              <div className="tnum mt-1 text-xl font-semibold text-text">{naira(data.totalBills ?? data.visits.reduce((t, v) => t + (v.totalBills ?? 0), 0))}</div>
+              <div className="tnum mt-1 text-lg font-semibold text-text">{naira(data.totalBills ?? data.visits.reduce((t, v) => t + (v.totalBills ?? 0), 0))}</div>
             </div>
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
               <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Total paid</div>
-              <div className="tnum mt-1 text-xl font-semibold text-text">{naira(data.totalPaid)}</div>
+              <div className="tnum mt-1 text-lg font-semibold text-text">{naira(data.totalPaid)}</div>
             </div>
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
               <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Outstanding</div>
-              <div className="tnum mt-1 text-xl font-semibold text-text">{naira(Math.max(data.totalBalance ?? (data.visits.reduce((t, v) => t + (v.balance ?? 0), 0)), 0))}</div>
+              <div className="tnum mt-1 text-lg font-semibold text-text">{naira(Math.max(data.totalBalance ?? (data.visits.reduce((t, v) => t + (v.balance ?? 0), 0)), 0))}</div>
             </div>
           </div>
 
