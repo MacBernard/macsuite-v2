@@ -6,9 +6,9 @@
 
 use macsuite_lib::desk::{
     booking_check_in_impl, booking_check_out_impl, booking_create_impl, booking_extend_impl,
-    booking_move_impl, room_type_add_impl, setup_complete_impl,
+    booking_move_impl,
 };
-use macsuite_lib::{lagos_today, open_in_memory};
+use macsuite_lib::{lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
 
@@ -23,7 +23,7 @@ fn seed(conn: &Connection) {
     }
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s2','Reception One','reception','Reception','x','2026-12-14T00:00:00Z')", []).unwrap();
-    conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1', 'Test Hotel', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '12:00', '{"accommodation":true}', 'manual', 1, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z', 'node1')", []).unwrap();
+    conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1','Test Hotel','','','','','','','','','','','','','','','12:00','{}','manual',1,'2026-12-14T00:00:00Z','2026-12-14T00:00:00Z','node1')", []).unwrap();
 }
 
 /// A date `offset` days from today (Lagos), so the tests never rot with the calendar.
