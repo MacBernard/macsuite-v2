@@ -32,7 +32,8 @@ None. Schema stays at SCHEMA_VERSION "7"; `db.rs` is untouched in Stage 1. Room 
 
 - 5 new Rust integration tests in desk_audit_tests.rs: room change moves the calendar nights and re-snapshots the new room's rate; refuses an out-of-order target; refuses a room another stay holds and rolls back cleanly (partial unique index); requires authorization; rooms_board status follows the status order. Full suite on CI: 19 integration tests + 11 billing unit tests (B1-B7 vectors), all passing.
 - Frontend: `tsc` clean, `vite build` clean.
-- Screenshots of the delivered interfaces taken from the dev bridge at 1366x768: `design/screens-stage1/01-rooms`, `02-reservation-detail`, `03-guest-profile`, `04-folio`, `05-invoice`.
+- Screenshots of the delivered interfaces taken from the dev bridge at 1366x768: `design/screens-stage1/01-rooms`, `02-reservation-detail`, `03-guest-profile`, `04-folio`, `05-invoice`, `06-receipt` (stay-wide guest receipt), `07-payment-receipt` (per-payment receipt), `08-guest-bill`.
+- Task 4D verified in the live build by clicking through: both the stay-wide Guest receipt and the per-payment Receipt button (payments table) open the print pane; the per-payment receipt prints that single payment only.
 
 ## Remaining limitations
 
