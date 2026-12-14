@@ -6,7 +6,7 @@
 
 use macsuite_lib::desk::{
     booking_check_in_impl, booking_create_impl, booking_extend_impl, booking_move_impl,
-    checkout_in_tx,
+    charge_add_impl, checkout_in_tx, payment_record_impl, profile_update_impl,
 };
 use macsuite_lib::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
@@ -169,6 +169,83 @@ fn aud05_room_type_change_is_refused_without_authorization() {
     room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, tok).expect("manager may set rates");
     let rate: i64 = conn.query_row("SELECT rate_kobo FROM room_types WHERE name = 'Suite'", [], |r| r.get(0)).unwrap();
     assert_eq!(rate, 50_000, "the authorized rate change must persist");
+}
+
+// ---- Stage 0 acceptance: operational verification on top of the fixes ----
+
+#[test]
+fn stage0_payment_write_rolls_back_when_the_audit_fails() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    // Simulate the storage layer failing at exactly the audit step: the money
+    // row and its audit entry must live or die together.
+    conn.execute_batch(
+        "CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'test: audit write fails'); END;",
+    ).unwrap();
+    let pay = json!({"bookingId": id, "category": "deposit", "method": "cash", "amountKobo": 30000, "details": "", "paidAt": "2026-12-14T10:00:00Z"});
+    let err = payment_record_impl(&mut conn, pay, session(&conn, "manager")).unwrap_err();
+    assert!(!err.is_empty(), "the failure must surface, not vanish");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM payments", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "a failed audit write must roll the payment back too");
+    let still: i64 = conn.query_row("SELECT COUNT(*) FROM bookings WHERE id = ?1", params![id], |r| r.get(0)).unwrap();
+    assert_eq!(still, 1, "the booking itself is untouched by the rollback");
+}
+
+#[test]
+fn stage0_charge_write_rolls_back_when_the_audit_fails() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(6), &day(8));
+    conn.execute_batch(
+        "CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'test: audit write fails'); END;",
+    ).unwrap();
+    let chg = json!({"bookingId": id, "category": "bar", "amountKobo": 100, "description": "coke"});
+    let err = charge_add_impl(&mut conn, chg, session(&conn, "manager")).unwrap_err();
+    assert!(!err.is_empty(), "the failure must surface, not vanish");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM charges", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "a failed audit write must roll the charge back too");
+}
+
+#[test]
+fn stage0_hotel_details_save_requires_manager_and_persists() {
+    let mut conn = db();
+    seed(&conn);
+    let payload = json!({"hotelName": "Cactus Hotel Gombe", "phone": "08012345678", "address": "12 Emergency Road, Gombe"});
+    // Reception is refused; the manager's save lands and persists.
+    let err = profile_update_impl(&mut conn, payload.clone(), session(&conn, "reception")).unwrap_err();
+    assert!(err.contains("not allowed"), "got: {err}");
+    profile_update_impl(&mut conn, payload, session(&conn, "manager")).expect("manager saves");
+    let (name, phone): (String, String) = conn.query_row(
+        "SELECT hotel_name, phone FROM hotel_profile WHERE id = 'p1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(name, "Cactus Hotel Gombe");
+    assert_eq!(phone, "08012345678");
+}
+
+#[test]
+fn stage0_database_persists_across_close_and_reopen() {
+    let dir = std::env::temp_dir().join(format!("macsuite-stage0-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("macsuite.db");
+    {
+        let mut handle = macsuite_lib::Db::open(&db_path).expect("first open");
+        let conn = handle.0.lock().unwrap();
+        seed(&conn);
+        let tok = issue_session(&conn, "manager", 1).unwrap();
+        let res = booking_create_impl(conn, booking_payload("r101", &day(6), &day(8)), tok).expect("booking seeds");
+        assert!(res["id"].as_str().is_some());
+    } // the connection is dropped here: the app has "closed"
+    {
+        let handle = macsuite_lib::Db::open(&db_path).expect("reopen");
+        let conn = handle.0.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM bookings WHERE deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "the booking survives close and reopen");
+        let hotel: String = conn.query_row("SELECT hotel_name FROM hotel_profile WHERE setup_complete = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(hotel, "Test Hotel", "the hotel setup survives close and reopen");
+        let nights: i64 = conn.query_row("SELECT COUNT(*) FROM booking_nights WHERE booking_id IN (SELECT id FROM bookings) AND deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(nights, 2, "the room-night holds survive close and reopen");
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 // ---- AUD-04: the backend issues and verifies sessions ----

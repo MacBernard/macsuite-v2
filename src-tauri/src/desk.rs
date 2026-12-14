@@ -1511,7 +1511,11 @@ pub fn charge_delete_impl(conn: &mut Connection, id: String, token: String) -> C
 /// email and bank details without re-running the wizard.
 #[tauri::command]
 pub fn profile_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
-    let conn = db.0.lock().unwrap();
+    let mut conn = db.0.lock().unwrap();
+    profile_update_impl(&mut conn, payload, token)
+}
+
+pub fn profile_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
     let now = now_utc();
     let changed = conn
@@ -1547,6 +1551,7 @@ pub fn profile_update(db: tauri::State<Db>, payload: Value, token: String) -> Cm
     audit(&conn, &actor, "profile.update", "profile", &pid, "letterhead, RC number or bank details edited", None, Some(&payload))?;
     Ok(json!({ "ok": true }))
 }
+
 
 // ---- Housekeeping (proposal 3.6) -------------------------------------------
 // Room servicing tasks: a check-out marks the room dirty and opens a clean
