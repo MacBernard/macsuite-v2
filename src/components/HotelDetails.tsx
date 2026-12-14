@@ -16,7 +16,7 @@ export default function HotelDetails({ profile, onSaved, onClose }: {
     hotelName: profile.hotelName, tagline: profile.tagline, address: profile.address,
     phone: profile.phone, email: profile.email,
     bankName: profile.bankName ?? "", bankAccountName: profile.bankAccountName ?? "",
-    bankAccountNumber: profile.bankAccountNumber ?? ""
+    bankAccountNumber: profile.bankAccountNumber ?? "", rcNumber: profile.rcNumber ?? ""
   });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,7 +26,7 @@ export default function HotelDetails({ profile, onSaved, onClose }: {
       hotelName: profile.hotelName, tagline: profile.tagline, address: profile.address,
       phone: profile.phone, email: profile.email,
       bankName: profile.bankName ?? "", bankAccountName: profile.bankAccountName ?? "",
-      bankAccountNumber: profile.bankAccountNumber ?? ""
+      bankAccountNumber: profile.bankAccountNumber ?? "", rcNumber: profile.rcNumber ?? ""
     });
   }, [profile]);
 
@@ -53,6 +53,7 @@ export default function HotelDetails({ profile, onSaved, onClose }: {
         <Field label="Address"><Input value={form.address} onChange={set("address")} /></Field>
         <Field label="Phone"><Input value={form.phone} onChange={set("phone")} /></Field>
         <Field label="Email"><Input value={form.email} onChange={set("email")} /></Field>
+        <Field label="RC number"><Input value={form.rcNumber} onChange={set("rcNumber")} placeholder="RC 1824470" /></Field>
       </div>
       <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-muted">Bank details (printed on the guest invoice)</h3>
       <div className="grid grid-cols-2 gap-4">

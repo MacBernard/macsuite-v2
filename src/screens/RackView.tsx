@@ -69,7 +69,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
   const markClean = async (roomId: string) => {
     setError("");
-    try { await roomSetState(roomId, "available"); await load(); } catch (e) { setError(String(e)); }
+    try { await roomSetState(roomId, "ready"); await load(); } catch (e) { setError(String(e)); }
   };
 
   return (
@@ -88,11 +88,11 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <section className="min-w-0">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack · click a free night to book, or drag across free nights to reserve the whole range; drag a guest bar to extend</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
             <div className="flex items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm bg-reserved" /> Reserved</span>
-              <span className="hidden lg:inline text-[11px]">drag across free nights for a range · drag a guest bar to extend</span>
+              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag across free nights for a range · drag a guest bar to extend</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>

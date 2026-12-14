@@ -4,7 +4,7 @@ import { getCoreRowModel, getFilteredRowModel, useReactTable, type ColumnDef } f
 import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
-import { Field, Input } from "../components/ui/input";
+import { Field, Input, Select } from "../components/ui/input";
 import { Badge } from "../components/ui/badge";
 import { naira } from "../lib/utils";
 import type { Guest } from "../lib/types";
@@ -13,7 +13,7 @@ import type { Guest } from "../lib/types";
 // carries their history: past visits, what they paid across those visits,
 // stay patterns, VIP flag and preferences.
 
-const EMPTY = { fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", notes: "" };
+const EMPTY = { fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", gender: "", state: "", country: "Nigeria", notes: "" };
 
 type Visit = {
   id: string; code: string; status: string; checkIn: string; checkOut: string;
@@ -23,7 +23,8 @@ type Visit = {
 type GuestProfile = {
   guest: {
     id: string; fullName: string; phone: string; email: string; address: string;
-    idType: string; idNumber: string; notes: string; vip: boolean; preferences: string;
+    idType: string; idNumber: string; notes: string; gender: string; state: string; country: string;
+    vip: boolean; preferences: string;
   };
   visits: Visit[];
   totalVisits: number; totalNights: number; totalPaid: number;
@@ -147,9 +148,17 @@ export default function Guests() {
         subtitle="The details the front desk captures at booking time."
       >
         <div className="space-y-4">
-          {(["fullName", "phone", "email", "address", "idType", "idNumber", "notes"] as const).map(k => (
-            <Field key={k} label={k === "fullName" ? "Full name" : k === "idType" ? "ID type" : k === "idNumber" ? "ID number" : k.charAt(0).toUpperCase() + k.slice(1)}>
-              <Input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} />
+          {(["fullName", "phone", "email", "address", "idType", "idNumber", "gender", "state", "country", "notes"] as const).map(k => (
+            <Field key={k} label={k === "fullName" ? "Full name" : k === "idType" ? "ID type" : k === "idNumber" ? "ID number" : k === "gender" ? "Gender" : k === "state" ? "State" : k === "country" ? "Country" : k.charAt(0).toUpperCase() + k.slice(1)}>
+              {k === "gender" ? (
+                <Select value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })}>
+                  <option value="">Select…</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </Select>
+              ) : (
+                <Input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} placeholder={k === "country" ? "Nigeria" : undefined} />
+              )}
             </Field>
           ))}
           {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}

@@ -5,6 +5,7 @@
 export type Guest = {
   id: string; fullName: string; phone: string; email: string;
   address: string; idType: string; idNumber: string; notes: string;
+  gender?: string; state?: string; country?: string;
   vip?: boolean; preferences?: string;
 };
 
@@ -64,13 +65,16 @@ export type BookingDetail = {
   nights: number; discountPerNight: number; notes: string; createdBy: string; createdAt: string;
   guestName: string; guestPhone: string; guestEmail: string;
   guestAddress: string; guestIdType: string; guestIdNumber: string;
+  guestGender?: string; guestState?: string; guestCountry?: string;
   rooms: BookingDetailRoom[]; bill: Bill; keycards: BookingDetailKeycard[];
   payments?: BookingDetailPayment[];
   charges?: BookingCharge[];
 };
 
 export type RoomBoardRow = {
-  id: string; number: string; state: string; type: string; rate: number; nextGuest: string | null;
+  id: string; number: string; state: string; type: string; rate: number;
+  occupancy: "occupied" | "reserved" | "free";
+  currentGuest: string | null; nextGuest: string | null;
 };
 
 export type RackSpan = {
@@ -93,12 +97,12 @@ export type ChartRow = {
 
 export type LoginResult = { ok: boolean; role?: string; hotel_name?: string; paletteBrand?: string; paletteAccent?: string; error?: string };
 
-export type Ok = { ok: boolean; id?: string; code?: string; error?: string };
+export type Ok = { ok: boolean; id?: string; code?: string; matched?: boolean; error?: string };
 
 export type Profile = {
   hotelName: string; tagline: string; address: string; phone: string; email: string;
   logoDataUrl: string | null; paletteBrand: string; paletteAccent: string;
-  bankName: string; bankAccountName: string; bankAccountNumber: string;
+  bankName: string; bankAccountName: string; bankAccountNumber: string; rcNumber?: string;
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; version: string; checkoutTime: string; setupComplete: number;
 };

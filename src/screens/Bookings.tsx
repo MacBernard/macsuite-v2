@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend,
-  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete
+  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, sessionUser
 } from "../api";
 import { FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -37,6 +37,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
   const [detail, setDetail] = useState<BookingDetail | null>(null);
+  const devDoc = (typeof window !== "undefined" && (window as unknown as { __DEV_SHOT__?: { doc?: string } }).__DEV_SHOT__?.doc || null) as PrintDoc | null;
   const [showNew, setShowNew] = useState(false);
   const [prefillState, setPrefillState] = useState<NewBookingPrefill | null>(null);
   const [error, setError] = useState("");
@@ -81,6 +82,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
   );
 
   const columns = useMemo<ColumnDef<BookingRow>[]>(() => [
+    { id: "sn", header: "S/N", cell: (i) => i.row.index + 1 },
     { accessorKey: "code", header: "Code" },
     { accessorKey: "guestName", header: "Guest" },
     { accessorKey: "source", header: "Source", cell: i => (i.getValue() === "walk_in" ? "Walk-in" : "Reservation") },
@@ -136,7 +138,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
             </tr>
           ))}
           {table.getRowModel().rows.length === 0 && (
-            <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No in-house or departed stays here. Reservations wait in their own tab until check-in.</td></tr>
+            <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-muted">No in-house or departed stays here. Reservations wait in their own tab until check-in.</td></tr>
           )}
         </tbody>
       </DataTable>
@@ -152,6 +154,7 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
       {detail && (
         <BookingDetail
           detail={detail}
+          initialDoc={devDoc}
           profile={profile}
           error={error}
           onClose={() => setDetail(null)}
@@ -222,9 +225,9 @@ export default function Bookings({ prefill, onPrefillDone, rackRefresh, profile 
   );
 }
 
-export function BookingDetail({ detail, profile, error, onClose, refresh }: {
+export function BookingDetail({ detail, profile, error, onClose, refresh, initialDoc = null }: {
   detail: BookingDetail; profile: Profile | null; error: string; onClose: () => void;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<void>; initialDoc?: PrintDoc | null;
 }) {
   const b = detail;
   const [busy, setBusy] = useState(false);
@@ -236,6 +239,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
   const [payMethod, setPayMethod] = useState("cash");
   const [payCategory, setPayCategory] = useState("deposit");
   const [payDetails, setPayDetails] = useState("");
+  const [payConfirm, setPayConfirm] = useState(false);
   // The document pane: folio, invoice or receipt rendered BESIDE the card,
   // never instead of it. The card stays open on the right the whole time.
   const [docView, setDocView] = useState<PrintDoc | null>(null);
@@ -244,7 +248,12 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
   const [chgAmount, setChgAmount] = useState("");
   const [chgDescription, setChgDescription] = useState("");
 
-  useEffect(() => { setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setDocView(null); }, [b.id, b.checkOut]);
+  const prevIdRef = useRef("");
+  useEffect(() => {
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError("");
+    if (prevIdRef.current !== b.id) setDocView(initialDoc);
+    prevIdRef.current = b.id;
+  }, [b.id, b.checkOut]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setLocalError(""); setBusy(true);
@@ -267,7 +276,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
     try {
       await chargeAdd({
         bookingId: b.id, category: chgCategory, description: chgDescription,
-        amountKobo: toKobo(chgAmount), recordedBy: "Reception"
+        amountKobo: toKobo(chgAmount), recordedBy: sessionUser() || "Reception"
       });
       setChargeOpen(false); setChgAmount(""); setChgDescription("");
       await refresh();
@@ -279,13 +288,13 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
     await act(() => paymentRecord({
       bookingId: b.id, category: payCategory, method: payMethod,
       amountKobo: toKobo(payAmount), details: payDetails,
-      paidAt: new Date().toISOString(), recordedBy: "Reception"
+      paidAt: new Date().toISOString(), recordedBy: sessionUser() || "Reception"
     }));
     setPayOpen(false); setPayAmount(""); setPayDetails("");
   };
 
   return (
-    <Drawer open onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
+    <Drawer open width={docView ? "max-w-6xl" : "max-w-xl"} onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
       {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
 
@@ -319,6 +328,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
         <div><span className="text-muted">Email</span><div className="text-text">{b.guestEmail || "-"}</div></div>
         <div><span className="text-muted">Address</span><div className="text-text">{b.guestAddress || "-"}</div></div>
         <div><span className="text-muted">ID</span><div className="text-text">{[b.guestIdType, b.guestIdNumber].filter(Boolean).join(" ") || "-"}</div></div>
+        <div><span className="text-muted">Gender</span><div className="text-text">{b.guestGender || "-"}</div></div>
+        <div><span className="text-muted">State</span><div className="text-text">{b.guestState || "-"}</div></div>
+        <div><span className="text-muted">Country</span><div className="text-text">{b.guestCountry || "-"}</div></div>
         <div><span className="text-muted">Guest type</span><div className="text-text">{b.source === "walk_in" ? "Walk-in" : "Reservation"}</div></div>
       </div>
 
@@ -465,7 +477,29 @@ export function BookingDetail({ detail, profile, error, onClose, refresh }: {
             <Input value={payDetails} onChange={e => setPayDetails(e.target.value)} placeholder="Reference, teller number…" />
           </Field>
           <div className="col-span-2 flex justify-end">
-            <Button onClick={recordPayment} disabled={busy}>{busy ? "Saving…" : "Save payment"}</Button>
+            <Button onClick={() => {
+              if (!(parseFloat(payAmount) > 0)) { setLocalError("Enter the amount being paid."); return; }
+              setPayConfirm(true);
+            }} disabled={busy}>{busy ? "Saving…" : "Save payment"}</Button>
+          </div>
+        </div>
+      )}
+
+      {/* A Yes/No confirmation stands between the desk and the ledger: the
+          payment posts only on Yes, and the record carries the signed-in
+          user's name. */}
+      {payConfirm && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
+            <h3 className="text-base font-semibold text-text">Confirm this payment</h3>
+            <p className="mt-2 text-sm text-muted">
+              Record <span className="tnum font-semibold text-text">{naira(toKobo(payAmount || "0"))}</span> {payCategory === "deposit" ? "deposit" : "refund"} by {payMethod === "pos" ? "Point of Sale" : payMethod === "transfer" ? "Transfer" : "Cash"} for {b.guestName} ({b.code})?
+            </p>
+            <p className="mt-1 text-xs text-muted">Recorded by {sessionUser() || "Reception"}.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setPayConfirm(false)}>No</Button>
+              <Button onClick={async () => { setPayConfirm(false); await recordPayment(); }} disabled={busy}>Yes</Button>
+            </div>
           </div>
         </div>
       )}
@@ -534,7 +568,8 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const [guestQ, setGuestQ] = useState("");
   const [guestHits, setGuestHits] = useState<Guest[]>([]);
   const [guestId, setGuestId] = useState<string | null>(null);
-  const [guest, setGuest] = useState({ fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "" });
+  const [guest, setGuest] = useState({ fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", gender: "", state: "", country: "Nigeria" });
+  const [matchedGuest, setMatchedGuest] = useState<string | null>(null);
   const [checkIn, setCheckIn] = useState(todayStr());
   const [checkOut, setCheckOut] = useState(addDays(todayStr(), 1));
   const [board, setBoard] = useState<RoomBoardRow[]>([]);
@@ -566,7 +601,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   // names the exact date of any clash.
   const futureStay = checkIn > todayStr();
   const selectable = board.filter(r =>
-    r.state !== "out_of_order" && (futureStay || r.state === "available" || r.state === "dirty"));
+    r.state !== "out_of_order" && (futureStay || r.state === "ready"));
   const toggleRoom = (r: RoomBoardRow) => {
     setPicked(p => {
       const n = { ...p };
@@ -639,11 +674,32 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-4">
           <Field label="Full name"><Input value={guest.fullName} onChange={e => setGuest({ ...guest, fullName: e.target.value })} /></Field>
-          <Field label="Phone"><Input value={guest.phone} onChange={e => setGuest({ ...guest, phone: e.target.value })} /></Field>
+          <Field label="Phone">
+            <Input value={guest.phone} onChange={e => setGuest({ ...guest, phone: e.target.value })}
+              onBlur={async () => {
+                const phone = guest.phone.trim();
+                if (!phone) { setMatchedGuest(null); return; }
+                const hit = await guestMatch(phone, "");
+                if (hit) {
+                  setMatchedGuest(hit.fullName);
+                  setGuest(g => ({ ...g, fullName: hit.fullName, email: hit.email || g.email, address: hit.address || g.address, idType: hit.idType || g.idType, idNumber: hit.idNumber || g.idNumber, gender: hit.gender || g.gender, state: hit.state || g.state, country: hit.country || g.country }));
+                } else setMatchedGuest(null);
+              }} />
+          </Field>
           <Field label="Email"><Input value={guest.email} onChange={e => setGuest({ ...guest, email: e.target.value })} /></Field>
           <Field label="Address"><Input value={guest.address} onChange={e => setGuest({ ...guest, address: e.target.value })} /></Field>
           <Field label="ID type"><Input value={guest.idType} onChange={e => setGuest({ ...guest, idType: e.target.value })} placeholder="NIN, Passport, Driver's licence" /></Field>
           <Field label="ID number"><Input value={guest.idNumber} onChange={e => setGuest({ ...guest, idNumber: e.target.value })} /></Field>
+          <Field label="Gender">
+            <Select value={guest.gender} onChange={e => setGuest({ ...guest, gender: e.target.value })}>
+              <option value="">Select…</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+            </Select>
+          </Field>
+          <Field label="State"><Input value={guest.state} onChange={e => setGuest({ ...guest, state: e.target.value })} placeholder="Gombe" /></Field>
+          <Field label="Country"><Input value={guest.country} onChange={e => setGuest({ ...guest, country: e.target.value })} placeholder="Nigeria" /></Field>
+          {matchedGuest && <div className="col-span-2 rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">Returning guest: {matchedGuest}. Saving keeps this one record and adds the stay.</div>}
         </div>
       )}
 
@@ -654,8 +710,13 @@ export function NewBooking({ prefill, onClose, onSaved }: {
               longer. */}
           <Input type="date" value={checkIn} onChange={e => {
             const v = e.target.value;
-            setCheckIn(v);
-            if (v) setCheckOut(addDays(v, 1));
+            if (v) {
+              // Moving the arrival keeps the stay length: check-out slides
+              // with the check-in by however many nights were set.
+              const keep = Math.max(1, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000));
+              setCheckIn(v);
+              setCheckOut(addDays(v, keep));
+            }
           }} />
         </Field>
         <Field label="Check out"><Input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>

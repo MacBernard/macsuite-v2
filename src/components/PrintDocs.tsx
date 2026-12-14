@@ -44,7 +44,10 @@ function GuestBlock({ b }: { b: BookingDetail }) {
     ["Email", b.guestEmail || "-"],
     ["Address", b.guestAddress || "-"],
     ["ID type", b.guestIdType || "-"],
-    ["ID number", b.guestIdNumber || "-"]
+    ["ID number", b.guestIdNumber || "-"],
+    ["Gender", b.guestGender || "-"],
+    ["State", b.guestState || "-"],
+    ["Country", b.guestCountry || "-"]
   ];
   return (
     <table className="mt-5 w-full text-sm">
@@ -77,7 +80,7 @@ function StayTotals({ b, profile }: { b: BookingDetail; profile: Profile }) {
     ["Total bills", naira(totalBills)],
     ["Payment made", naira(deposits)],
     ["Refund", naira(payouts)],
-    ["Closing balance", naira(balance)]
+    [balance > 0 ? "Balance due" : balance < 0 ? "Credit" : "Balance", naira(Math.abs(balance))]
   ];
   return (
     <>

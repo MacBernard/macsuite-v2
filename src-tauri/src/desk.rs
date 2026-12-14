@@ -1,5 +1,5 @@
 use crate::billing;
-use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, uuid_v7, Db};
+use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, staff_role, terminal_code, uuid_v7, Db};
 use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -62,6 +62,186 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 }
 
 
+// ---- Server-side roles and audit --------------------------------------------
+// Every state-changing command carries the signed-in user from the UI, and the
+// server checks the role itself: a button the frontend hides is not a
+// permission. Developer always passes; the desk roles cover front-desk work;
+// hotel-wide settings stay with the Manager.
+const DESK_ROLES: [&str; 2] = ["Manager", "Reception"];
+const ADMIN_ROLES: [&str; 1] = ["Manager"];
+
+fn require_role(conn: &Connection, actor: &str, allowed: &[&str]) -> Result<String, String> {
+    let actor = actor.trim().to_string();
+    if actor.is_empty() {
+        return Err("Sign in again before doing this: the server needs to know who is acting".into());
+    }
+    let role = staff_role(conn, &actor)
+        .ok_or_else(|| "Sign in again: the signed-in user is not recognised by the server".to_string())?;
+    if role == "Developer" || allowed.contains(&role.as_str()) {
+        Ok(actor)
+    } else {
+        Err(format!("Your role ({}) is not allowed to do this; sign in with an account that can", role))
+    }
+}
+
+fn naira_str(kobo: i64) -> String {
+    let sign = if kobo < 0 { "-" } else { "" };
+    let k = kobo.abs();
+    format!("{}\u{20a6}{}.{:02}", sign, k / 100, k % 100)
+}
+
+/// Find an existing guest by phone number or ID number so the same person is
+/// never entered twice. Blank values never match.
+fn match_guest(tx: &rusqlite::Transaction, phone: &str, id_number: &str) -> Result<Option<String>, String> {
+    let phone = phone.trim();
+    let id_number = id_number.trim();
+    if phone.is_empty() && id_number.is_empty() {
+        return Ok(None);
+    }
+    tx.query_row(
+        "SELECT id FROM guests WHERE deleted_at IS NULL
+           AND ((?1 <> '' AND phone = ?1) OR (?2 <> '' AND id_number = ?2))
+         ORDER BY created_at LIMIT 1",
+        params![phone, id_number],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// The three check-in guards: the arrival day has come, every room on the
+/// stay is in service (clean), and the previous guest has checked out. Shared
+/// by the desk's check-in button and the walk-in path that checks in on save.
+fn checkin_guards(tx: &rusqlite::Transaction, booking_id: &str, today: &str) -> Result<(), String> {
+    let check_in_date: String = tx
+        .query_row("SELECT check_in FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![booking_id], |r| r.get(0))
+        .map_err(|_| "Booking not found".to_string())?;
+    if check_in_date.as_str() > today {
+        return Err(format!("This reservation starts on {}; check-in opens on the arrival day", check_in_date));
+    }
+    let room_rows: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![booking_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(|x| x.ok())
+            .collect();
+        rows
+    };
+    for (room_id, number) in &room_rows {
+        let state: String = tx
+            .query_row("SELECT state FROM rooms WHERE id = ?1", params![room_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if state == "out_of_order" {
+            return Err(format!("Room {} is marked Out of order; it cannot take a guest until it is back in service", number));
+        }
+        if state == "dirty" {
+            return Err(format!("Room {} is marked Dirty (needs cleaning); housekeeping must clear it before check-in", number));
+        }
+        let other: Option<String> = tx
+            .query_row(
+                "SELECT b.code FROM booking_nights n JOIN bookings b ON b.id = n.booking_id
+                 WHERE n.room_id = ?1 AND n.deleted_at IS NULL AND b.id != ?2 AND b.deleted_at IS NULL
+                   AND b.status IN ('reserved','checked_in') AND n.date = ?3 LIMIT 1",
+                params![room_id, booking_id, today],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(other) = other {
+            return Err(format!("Room {} still holds stay {}, which has not checked out", number, other));
+        }
+    }
+    Ok(())
+}
+
+/// The single check-out path, used by the desk button and by the 12:00
+/// auto-close. Checking out releases every night the guest has not used: the
+/// check-out date moves to today, the nights are recomputed and the bill is
+/// rebuilt from the nights actually stayed. Returns the released-night count.
+fn checkout_in_tx(
+    tx: &rusqlite::Transaction,
+    id: &str,
+    actor: &str,
+    today: &str,
+    reason: &str,
+) -> Result<i64, String> {
+    let (check_in, old_check_out, old_nights, code): (String, String, i64, String) = tx
+        .query_row(
+            "SELECT check_in, check_out, nights, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|_| "Booking not found".to_string())?;
+    let now = now_utc();
+    let (new_check_out, released) = if old_check_out.as_str() > today {
+        // Early check-out: the unused nights leave the live calendar, so the
+        // room's future dates open up for new bookings at once.
+        let n = tx
+            .execute(
+                "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+                 WHERE booking_id = ?1 AND deleted_at IS NULL AND date >= ?3",
+                params![id, now, today],
+            )
+            .map_err(|e| e.to_string())?;
+        (today.to_string(), n)
+    } else {
+        (old_check_out.clone(), 0)
+    };
+    let nights = nights_between(&check_in, &new_check_out)?;
+    tx.execute(
+        "UPDATE bookings SET status='checked_out', check_out = ?2, nights = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+        params![id, new_check_out, nights, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE rooms SET state='dirty', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL) AND state != 'out_of_order'",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE keycards SET status='inactive', deactivated_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND status='active' AND deleted_at IS NULL",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    // Every room the guest slept in comes back dirty and opens a clean task,
+    // so housekeeping always has the day's work without anyone remembering.
+    {
+        let mut stmt = tx
+            .prepare("SELECT room_id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL")
+            .map_err(|e| e.to_string())?;
+        let room_ids = stmt
+            .query_map(params![id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|e| e.to_string())?;
+        for room_id in room_ids {
+            let tid = uuid_v7();
+            let note = if reason.is_empty() { "Auto-opened at check-out".to_string() } else { format!("Auto-opened at {} check-out", reason) };
+            tx.execute(
+                "INSERT INTO housekeeping_tasks (id, room_id, task, status, notes, created_at, updated_at, origin_node)
+                 VALUES (?1, ?2, 'clean', 'pending', ?3, ?4, ?4, ?5)",
+                params![tid, room_id, note, now, node_id(tx)],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    outbox(tx, "bookings", id, "check_out", &json!({ "status": "checked_out", "checkOut": new_check_out, "releasedNights": released }))?;
+    audit(
+        tx,
+        actor,
+        "booking.check_out",
+        "booking",
+        id,
+        reason,
+        Some(&json!({ "checkOut": old_check_out, "nights": old_nights })),
+        Some(&json!({ "checkOut": new_check_out, "nights": nights, "releasedNights": released })),
+    )?;
+    Ok(released)
+}
+
 // ---- Guests -----------------------------------------------------------------
 
 #[tauri::command]
@@ -70,7 +250,7 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
     let like = format!("%{}%", query.trim());
     let mut stmt = conn
         .prepare(
-            "SELECT id, full_name, phone, email, address, id_type, id_number, notes FROM guests
+            "SELECT id, full_name, phone, email, address, id_type, id_number, notes, gender, state, country FROM guests
              WHERE deleted_at IS NULL AND (?1 = '%%' OR full_name LIKE ?1 OR phone LIKE ?1 OR email LIKE ?1)
              ORDER BY created_at DESC LIMIT 200",
         )
@@ -81,7 +261,9 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
                 "id": r.get::<_, String>(0)?, "fullName": r.get::<_, String>(1)?,
                 "phone": r.get::<_, String>(2)?, "email": r.get::<_, String>(3)?,
                 "address": r.get::<_, String>(4)?, "idType": r.get::<_, String>(5)?,
-                "idNumber": r.get::<_, String>(6)?, "notes": r.get::<_, String>(7)?
+                "idNumber": r.get::<_, String>(6)?, "notes": r.get::<_, String>(7)?,
+                "gender": r.get::<_, String>(8)?, "state": r.get::<_, String>(9)?,
+                "country": r.get::<_, String>(10)?
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -91,24 +273,71 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn guest_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn guest_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() { return Err("Guest name is required".into()); }
+    let phone = payload["phone"].as_str().unwrap_or("").trim().to_string();
+    let id_number = payload["idNumber"].as_str().unwrap_or("").trim().to_string();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let id = uuid_v7();
-    tx.execute(
-        "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, created_at, updated_at, origin_node)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
-        params![id, name, payload["phone"].as_str().unwrap_or(""), payload["email"].as_str().unwrap_or(""),
-                payload["address"].as_str().unwrap_or(""), payload["idType"].as_str().unwrap_or(""),
-                payload["idNumber"].as_str().unwrap_or(""), payload["notes"].as_str().unwrap_or(""),
-                now_utc(), node_id(&tx)],
-    )
-    .map_err(|e| e.to_string())?;
-    outbox(&tx, "guests", &id, "create", &payload)?;
+    // One person, one record: a returning guest matches on phone number or ID
+    // number, and the desk tops their record up instead of duplicating it.
+    let matched = match_guest(&tx, &phone, &id_number)?;
+    let id = match matched {
+        Some(gid) => {
+            tx.execute(
+                "UPDATE guests SET
+                   full_name = CASE WHEN full_name = '' THEN ?1 ELSE full_name END,
+                   email = CASE WHEN email = '' AND ?2 <> '' THEN ?2 ELSE email END,
+                   address = CASE WHEN address = '' AND ?3 <> '' THEN ?3 ELSE address END,
+                   id_type = CASE WHEN id_type = '' AND ?4 <> '' THEN ?4 ELSE id_type END,
+                   id_number = CASE WHEN id_number = '' AND ?5 <> '' THEN ?5 ELSE id_number END,
+                   gender = CASE WHEN gender = '' AND ?6 <> '' THEN ?6 ELSE gender END,
+                   state = CASE WHEN state = '' AND ?7 <> '' THEN ?7 ELSE state END,
+                   country = CASE WHEN country = '' AND ?8 <> '' THEN ?8 ELSE country END,
+                   updated_at = ?9, rev = rev + 1
+                 WHERE id = ?10",
+                params![name, payload["email"].as_str().unwrap_or(""), payload["address"].as_str().unwrap_or(""),
+                        payload["idType"].as_str().unwrap_or(""), id_number, payload["gender"].as_str().unwrap_or(""),
+                        payload["state"].as_str().unwrap_or(""), payload["country"].as_str().unwrap_or(""),
+                        now_utc(), gid],
+            )
+            .map_err(|e| e.to_string())?;
+            if !phone.is_empty() {
+                tx.execute("UPDATE guests SET phone = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1 AND phone = ''",
+                    params![gid, phone, now_utc()]).map_err(|e| e.to_string())?;
+            }
+            gid
+        }
+        None => {
+            let nid = uuid_v7();
+            tx.execute(
+                "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, gender, state, country, created_at, updated_at, origin_node)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
+                params![nid, name, phone, payload["email"].as_str().unwrap_or(""),
+                        payload["address"].as_str().unwrap_or(""), payload["idType"].as_str().unwrap_or(""),
+                        id_number, payload["notes"].as_str().unwrap_or(""), payload["gender"].as_str().unwrap_or(""),
+                        payload["state"].as_str().unwrap_or(""), payload["country"].as_str().unwrap_or(""),
+                        now_utc(), node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+            nid
+        }
+    };
+    outbox(&tx, "guests", &id, if matched.is_some() { "update" } else { "create" }, &payload)?;
+    audit(
+        &tx,
+        &actor,
+        if matched.is_some() { "guest.update" } else { "guest.create" },
+        "guest",
+        &id,
+        if matched.is_some() { "matched by phone or ID" } else { "" },
+        None,
+        Some(&payload),
+    )?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true, "id": id }))
+    Ok(json!({ "ok": true, "id": id, "matched": matched.is_some() }))
 }
 
 // ---- Booking helpers --------------------------------------------------------
@@ -116,7 +345,7 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
 fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
         "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at,
-                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number
+                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country
          FROM bookings b JOIN guests g ON g.id = b.guest_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
         params![id],
@@ -131,7 +360,9 @@ fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
                 "guestName": r.get::<_, String>(11)?, "guestPhone": r.get::<_, String>(12)?,
                 "guestEmail": r.get::<_, String>(13)?,
                 "guestAddress": r.get::<_, String>(14)?,
-                "guestIdType": r.get::<_, String>(15)?, "guestIdNumber": r.get::<_, String>(16)?
+                "guestIdType": r.get::<_, String>(15)?, "guestIdNumber": r.get::<_, String>(16)?,
+                "guestGender": r.get::<_, String>(17)?, "guestState": r.get::<_, String>(18)?,
+                "guestCountry": r.get::<_, String>(19)?
             }))
         },
     )
@@ -319,8 +550,10 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
 // ---- Bookings ---------------------------------------------------------------
 
 #[tauri::command]
-pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn booking_create(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let today = crate::db::lagos_today();
     let check_in = payload["checkIn"].as_str().unwrap_or("").to_string();
     let check_out = payload["checkOut"].as_str().unwrap_or("").to_string();
     let nights = nights_between(&check_in, &check_out)?;
@@ -339,17 +572,47 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
         let g = &payload["guest"];
         let name = g["fullName"].as_str().unwrap_or("").trim().to_string();
         if name.is_empty() { return Err("Guest name is required".into()); }
-        let gid = uuid_v7();
-        tx.execute(
-            "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, created_at, updated_at, origin_node)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
-            params![gid, name, g["phone"].as_str().unwrap_or(""), g["email"].as_str().unwrap_or(""),
-                    g["address"].as_str().unwrap_or(""), g["idType"].as_str().unwrap_or(""),
-                    g["idNumber"].as_str().unwrap_or(""), g["notes"].as_str().unwrap_or(""),
-                    now_utc(), node],
-        )
-        .map_err(|e| e.to_string())?;
-        gid
+        let gphone = g["phone"].as_str().unwrap_or("").to_string();
+        let gidnum = g["idNumber"].as_str().unwrap_or("").to_string();
+        // One person, one record: a returning guest matches on phone or ID.
+        if let Some(existing) = match_guest(&tx, &gphone, &gidnum)? {
+            tx.execute(
+                "UPDATE guests SET
+                   full_name = CASE WHEN full_name = '' THEN ?1 ELSE full_name END,
+                   email = CASE WHEN email = '' AND ?2 <> '' THEN ?2 ELSE email END,
+                   address = CASE WHEN address = '' AND ?3 <> '' THEN ?3 ELSE address END,
+                   id_type = CASE WHEN id_type = '' AND ?4 <> '' THEN ?4 ELSE id_type END,
+                   id_number = CASE WHEN id_number = '' AND ?5 <> '' THEN ?5 ELSE id_number END,
+                   gender = CASE WHEN gender = '' AND ?6 <> '' THEN ?6 ELSE gender END,
+                   state = CASE WHEN state = '' AND ?7 <> '' THEN ?7 ELSE state END,
+                   country = CASE WHEN country = '' AND ?8 <> '' THEN ?8 ELSE country END,
+                   updated_at = ?9, rev = rev + 1
+                 WHERE id = ?10",
+                params![name, g["email"].as_str().unwrap_or(""), g["address"].as_str().unwrap_or(""),
+                        g["idType"].as_str().unwrap_or(""), gidnum, g["gender"].as_str().unwrap_or(""),
+                        g["state"].as_str().unwrap_or(""), g["country"].as_str().unwrap_or(""),
+                        now_utc(), existing],
+            )
+            .map_err(|e| e.to_string())?;
+            if !gphone.is_empty() {
+                tx.execute("UPDATE guests SET phone = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1 AND phone = ''",
+                    params![existing, gphone, now_utc()]).map_err(|e| e.to_string())?;
+            }
+            existing
+        } else {
+            let gid = uuid_v7();
+            tx.execute(
+                "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, gender, state, country, created_at, updated_at, origin_node)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
+                params![gid, name, gphone, g["email"].as_str().unwrap_or(""),
+                        g["address"].as_str().unwrap_or(""), g["idType"].as_str().unwrap_or(""),
+                        gidnum, g["notes"].as_str().unwrap_or(""), g["gender"].as_str().unwrap_or(""),
+                        g["state"].as_str().unwrap_or(""), g["country"].as_str().unwrap_or(""),
+                        now_utc(), node],
+            )
+            .map_err(|e| e.to_string())?;
+            gid
+        }
     };
     let bid = uuid_v7();
     let now = now_utc();
@@ -359,28 +622,45 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
          VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
         params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
                 check_in, check_out, nights, adults, discount_kobo,
-                payload["notes"].as_str().unwrap_or(""), payload["createdBy"].as_str().unwrap_or(""),
+                payload["notes"].as_str().unwrap_or(""), &actor,
                 now, node],
     )
     .map_err(|e| e.to_string())?;
 
+    // The rate is the server's room-type rate, snapshotted onto the booking:
+    // the desk cannot price a stay by editing the client, and a later rate
+    // change never rewrites an existing booking's bill.
+    let mut room_rows: Vec<(String, String, i64)> = Vec::new(); // (id, number, rate)
     for r in rooms {
         let room_id = r["roomId"].as_str().ok_or("A selected room is missing")?.to_string();
-        let rate_kobo: i64 = match r["rate"].as_i64() {
-            Some(v) => v,
-            None => tx
-                .query_row(
-                    "SELECT t.rate_kobo FROM rooms ro JOIN room_types t ON t.id = ro.type_id WHERE ro.id = ?1",
-                    params![room_id],
-                    |x| x.get(0),
-                )
-                .optional()
-                .map_err(|e| e.to_string())?
-                .ok_or("A selected room no longer exists")?,
-        };
-        let room_number: String = tx
-            .query_row("SELECT number FROM rooms WHERE id = ?1", params![room_id], |x| x.get(0))
-            .map_err(|_| "A selected room no longer exists".to_string())?;
+        let (number, rate_kobo): (String, i64) = tx
+            .query_row(
+                "SELECT ro.number, t.rate_kobo FROM rooms ro JOIN room_types t ON t.id = ro.type_id WHERE ro.id = ?1",
+                params![room_id],
+                |x| Ok((x.get::<_, String>(0)?, x.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or("A selected room no longer exists")?;
+        room_rows.push((room_id, number, rate_kobo));
+    }
+    if discount_kobo < 0 {
+        return Err("Discount per night cannot be negative".into());
+    }
+    let min_rate = room_rows.iter().map(|x| x.2).min().unwrap_or(0);
+    if discount_kobo >= min_rate {
+        return Err(format!(
+            "Discount per night {} cannot be equal to or above the room rate {} per night",
+            naira_str(discount_kobo),
+            naira_str(min_rate)
+        ));
+    }
+    // A walk-in that checks in on save passes the same three guards as the
+    // desk's check-in button: arrival day, clean rooms, previous guest gone.
+    if check_in_now {
+        checkin_guards(&tx, &bid, &today)?;
+    }
+    for (room_id, room_number, rate_kobo) in &room_rows {
         // Availability is enforced by booking_nights: one live row per room per
         // night. Any existing live row for the same room and date is a clash.
         let clash: Option<String> = tx
@@ -417,11 +697,6 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
                 return Err(format!("Room {} is already booked for {}", room_number, date));
             }
         }
-        tx.execute(
-            "UPDATE rooms SET state = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
-            params![room_id, if check_in_now { "occupied" } else { "reserved" }, now],
-        )
-        .map_err(|e| e.to_string())?;
     }
 
     if check_in_now {
@@ -432,8 +707,24 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
             issue_cards(&tx, &bid)?;
         }
     }
-    let code = format!("MS-{:05}", tx.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get::<_, i64>(0)).unwrap_or(1) + 10000);
+    // Booking codes carry the terminal that issued them, so two front-desk
+    // terminals on one LAN server can never mint the same code.
+    let seq: i64 = tx.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get::<_, i64>(0)).unwrap_or(1);
+    let code = format!("MS-{}-{:05}", terminal_code(&tx), seq + 10000);
     tx.execute("UPDATE bookings SET code = ?1 WHERE id = ?2", params![code, bid]).map_err(|e| e.to_string())?;
+    let room_numbers: Vec<String> = room_rows.iter().map(|x| x.1.clone()).collect();
+    audit(
+        &tx,
+        &actor,
+        "booking.create",
+        "booking",
+        &bid,
+        "",
+        None,
+        Some(&json!({ "code": code, "source": source, "checkIn": check_in, "checkOut": check_out,
+                      "rooms": room_numbers, "discountPerNight": discount_kobo,
+                      "status": if check_in_now { "checked_in" } else { "reserved" } })),
+    )?;
     outbox(&tx, "bookings", &bid, "create", &payload)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": bid, "code": code }))
@@ -496,10 +787,15 @@ pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn booking_cancel(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+pub fn booking_cancel(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
-    let status: String = conn
-        .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
+    let (status, code): (String, String) = conn
+        .query_row(
+            "SELECT status, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .map_err(|_| "Booking not found".to_string())?;
     if status == "checked_in" { return Err("This guest is already checked in; use Check out instead".into()); }
     if status == "checked_out" { return Err("A completed stay cannot be cancelled".into()); }
@@ -512,85 +808,110 @@ pub fn booking_cancel(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     // Nights tombstone out of the live index, freeing the rooms' calendar.
     tx.execute("UPDATE booking_nights SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
         .map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE rooms SET state='available', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1) AND state='reserved'",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
+    // Room state is derived from the booking calendar; cancelling frees the
+    // nights themselves, which is what reopens the dates.
+    audit(&tx, &actor, "booking.cancel", "booking", &id, &code,
+        Some(&json!({ "status": status })), Some(&json!({ "status": "cancelled" })))?;
     outbox(&tx, "bookings", &id, "cancel", &json!({ "status": "cancelled" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
-pub fn booking_check_in(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+pub fn booking_check_in(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
     if status != "reserved" { return Err("Only a reserved booking can be checked in".into()); }
+    let today = crate::db::lagos_today();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
+    let code: String = tx
+        .query_row("SELECT code FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    // The three guards: arrival day, clean rooms, previous guest gone.
+    checkin_guards(&tx, &id, &today)?;
     tx.execute("UPDATE bookings SET status='checked_in', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
         .map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE rooms SET state='occupied', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL)",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
+    // Room state is derived from the booking calendar; nothing to write here.
     if profile_smart_cards(&tx) {
         issue_cards(&tx, &id)?;
     }
+    audit(&tx, &actor, "booking.check_in", "booking", &id, &code,
+        Some(&json!({ "status": "reserved" })), Some(&json!({ "status": "checked_in", "checkedInOn": today })))?;
     outbox(&tx, "bookings", &id, "check_in", &json!({ "status": "checked_in" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
-pub fn booking_check_out(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+pub fn booking_check_out(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
         .map_err(|_| "Booking not found".to_string())?;
     if status != "checked_in" { return Err("Only a checked-in guest can be checked out".into()); }
+    let today = crate::db::lagos_today();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let now = now_utc();
-    tx.execute("UPDATE bookings SET status='checked_out', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
+    let released = checkout_in_tx(&tx, &id, &actor, &today, "")?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "releasedNights": released }))
+}
+
+/// The 12:00 auto-close (addendum 4.2): a stay whose check-out date has
+/// arrived closes itself once the hotel's checkout time has passed in Lagos
+/// time, and a stay left open from an earlier day closes immediately. Each
+/// closing releases the nights not used, exactly like a desk check-out, and
+/// the rooms come back dirty for housekeeping.
+#[tauri::command]
+pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let today = crate::db::lagos_today();
+    let lagos_time = chrono::Utc::now()
+        .with_timezone(&chrono_tz::Africa::Lagos)
+        .format("%H:%M")
+        .to_string();
+    let checkout_time: String = conn
+        .query_row(
+            "SELECT checkout_time FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|_| "12:00".to_string());
+    let cutoff = checkout_time.chars().take(5).collect::<String>();
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, check_out FROM bookings WHERE deleted_at IS NULL AND status = 'checked_in' AND check_out <= ?1",
+        )
         .map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE rooms SET state='dirty', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL)",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.execute(
-        "UPDATE keycards SET status='inactive', deactivated_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND status='active' AND deleted_at IS NULL",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
-    // Every room the guest slept in comes back dirty and opens a clean task,
-    // so housekeeping always has the day's work without anyone remembering.
-    {
-        let mut stmt = tx
-            .prepare("SELECT room_id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL")
-            .map_err(|e| e.to_string())?;
-        let room_ids = stmt
-            .query_map(params![id], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<String>, _>>()
-            .map_err(|e| e.to_string())?;
-        for room_id in room_ids {
-            let tid = uuid_v7();
-            tx.execute(
-                "INSERT INTO housekeeping_tasks (id, room_id, task, status, notes, created_at, updated_at, origin_node)
-                 VALUES (?1, ?2, 'clean', 'pending', 'Auto-opened at check-out', ?3, ?3, ?4)",
-                params![tid, room_id, now, node_id(&tx)],
-            )
-            .map_err(|e| e.to_string())?;
+    let candidates: Vec<(String, String)> = stmt
+        .query_map(params![today], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<(String, String)>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+    let mut closed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for (id, check_out) in candidates {
+        // Today's stays wait for the hotel's checkout time; earlier dates go now.
+        if check_out == today && lagos_time.as_str() < cutoff.as_str() {
+            continue;
+        }
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        match checkout_in_tx(&tx, &id, "system", &today, "auto-close") {
+            Ok(_) => {
+                tx.commit().map_err(|e| e.to_string())?;
+                closed.push(id);
+            }
+            Err(_) => {
+                failed.push(id);
+            }
         }
     }
-    outbox(&tx, "bookings", &id, "check_out", &json!({ "status": "checked_out" }))?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(json!({ "ok": true }))
+    Ok(json!({ "ok": true, "closed": closed.len(), "failed": failed.len() }))
 }
 
 /// Extend a stay: push the check-out date later and add the new nights to the
@@ -598,8 +919,9 @@ pub fn booking_check_out(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 /// booking_create, so a clash names the exact date instead of corrupting the
 /// stay. Active smart keys pick up the later expiry on the record.
 #[tauri::command]
-pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String) -> CmdResult<Value> {
+pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let (status, check_in, old_check_out, code): (String, String, String, String) = conn
         .query_row(
             "SELECT status, check_in, check_out, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
@@ -665,7 +987,7 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String) -
     )
     .map_err(|e| e.to_string())?;
     outbox(&tx, "bookings", &id, "extend", &json!({ "newCheckOut": new_check_out, "addedNights": added }))?;
-    audit(&tx, "system", "booking.extend", "booking", &id, &format!("{} extended to {}", code, new_check_out), None, Some(&json!({ "newCheckOut": new_check_out })))?;
+    audit(&tx, &actor, "booking.extend", "booking", &id, &format!("{} extended to {}", code, new_check_out), None, Some(&json!({ "newCheckOut": new_check_out })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "nights": nights }))
 }
@@ -673,16 +995,25 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String) -
 // ---- Rooms & rack -----------------------------------------------------------
 
 #[tauri::command]
-pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String) -> CmdResult<Value> {
-    let allowed = ["available", "dirty", "out_of_order", "out_of_service"];
-    if !allowed.contains(&state.as_str()) { return Err("Unsupported room state".into()); }
+pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String, actor: String) -> CmdResult<Value> {
+    // Only the housekeeping states live on the room now: occupied and
+    // reserved are derived from the booking calendar, never stored here.
+    if !matches!(state.as_str(), "ready" | "dirty" | "out_of_order") {
+        return Err("Room state must be Ready (clean), Dirty or Out of order".into());
+    }
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let before: String = tx
+        .query_row("SELECT state FROM rooms WHERE id = ?1 AND deleted_at IS NULL", params![room_id], |r| r.get(0))
+        .map_err(|_| "Room not found".to_string())?;
     tx.execute(
         "UPDATE rooms SET state=?2, updated_at=?3, rev=rev+1 WHERE id=?1 AND deleted_at IS NULL",
         params![room_id, state, now_utc()],
     )
     .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "room.state", "room", &room_id, "",
+        Some(&json!({ "state": before })), Some(&json!({ "state": state })))?;
     outbox(&tx, "rooms", &room_id, "update", &json!({ "state": state }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
@@ -694,20 +1025,37 @@ pub fn rooms_board(db: tauri::State<Db>) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT r.id, r.number, r.state, t.name, t.rate_kobo,
+                    (SELECT CASE b.status WHEN 'checked_in' THEN 'occupied' ELSE 'reserved' END
+                     FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id
+                     WHERE br.room_id = r.id AND br.deleted_at IS NULL AND b.deleted_at IS NULL
+                       AND b.status IN ('reserved','checked_in')
+                       AND b.check_in <= ?1 AND b.check_out > ?1
+                     ORDER BY CASE b.status WHEN 'checked_in' THEN 0 ELSE 1 END, b.check_in LIMIT 1) AS today_occupancy,
                     (SELECT g.full_name FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id
                      JOIN guests g ON g.id = b.guest_id
                      WHERE br.room_id = r.id AND br.deleted_at IS NULL AND b.deleted_at IS NULL
                        AND b.status IN ('reserved','checked_in')
+                       AND b.check_in <= ?1 AND b.check_out > ?1
+                     ORDER BY CASE b.status WHEN 'checked_in' THEN 0 ELSE 1 END, b.check_in LIMIT 1) AS today_guest,
+                    (SELECT g.full_name FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id
+                     JOIN guests g ON g.id = b.guest_id
+                     WHERE br.room_id = r.id AND br.deleted_at IS NULL AND b.deleted_at IS NULL
+                       AND b.status = 'reserved' AND b.check_in > ?1
                      ORDER BY b.check_in LIMIT 1) AS next_guest
              FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
         )
         .map_err(|e| e.to_string())?;
+    let today = crate::db::lagos_today();
     let rows = stmt
-        .query_map([], |r| {
+        .query_map(params![today], |r| {
+            let occ: Option<String> = r.get(5)?;
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "number": r.get::<_, String>(1)?,
                 "state": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?,
-                "rate": r.get::<_, i64>(4)?, "nextGuest": r.get::<_, Option<String>>(5)?
+                "rate": r.get::<_, i64>(4)?,
+                "occupancy": occ.unwrap_or_else(|| "free".to_string()),
+                "currentGuest": r.get::<_, Option<String>>(6)?,
+                "nextGuest": r.get::<_, Option<String>>(7)?
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -810,8 +1158,9 @@ pub fn keycards_list(db: tauri::State<Db>) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn keycard_deactivate(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+pub fn keycard_deactivate(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     tx.execute(
@@ -819,6 +1168,8 @@ pub fn keycard_deactivate(db: tauri::State<Db>, id: String) -> CmdResult<Value> 
         params![id, now],
     )
     .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "keycard.revoke", "keycard", &id, "",
+        None, Some(&json!({ "status": "inactive" })))?;
     outbox(&tx, "keycards", &id, "revoke", &json!({ "status": "inactive" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
@@ -902,8 +1253,9 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
 /// Record one payment (addendum 4.1 rules 11 and 12). Append-only: a
 /// correction is a new reversing entry with a reason, never an edit.
 #[tauri::command]
-pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn payment_record(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
     if !matches!(category, "deposit" | "payout") {
@@ -931,7 +1283,8 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let pid = uuid_v7();
     let paid_at = payload["paidAt"].as_str().unwrap_or("").to_string();
     let details = payload["details"].as_str().unwrap_or("").to_string();
-    let recorded_by = payload["recordedBy"].as_str().unwrap_or("").to_string();
+    // The signed-in user is recorded by the server, not by the client.
+    let recorded_by = actor;
     conn.execute(
         "INSERT INTO payments (id, booking_id, category, method, amount_kobo, details, paid_at, recorded_by, updated_at, origin_node)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -957,8 +1310,9 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
 /// the room rate lands here and flows onto the folio, invoice, receipt and
 /// the guest card totals automatically.
 #[tauri::command]
-pub fn charge_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn charge_add(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
     let category = payload["category"].as_str().unwrap_or("");
     if !matches!(category, "restaurant" | "bar" | "laundry" | "other") {
@@ -981,7 +1335,7 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
     }
     let cid = uuid_v7();
     let description = payload["description"].as_str().unwrap_or("").to_string();
-    let recorded_by = payload["recordedBy"].as_str().unwrap_or("Reception").to_string();
+    let recorded_by = actor;
     conn.execute(
         "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, updated_at, origin_node)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -1005,8 +1359,9 @@ pub fn charge_add(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
 /// Reverse a posted charge (soft delete). The line leaves the folio and the
 /// totals; the reversal is logged, never a silent edit.
 #[tauri::command]
-pub fn charge_delete(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
+pub fn charge_delete(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let now = now_utc();
     let booking_id: Option<String> = conn
         .query_row("SELECT booking_id FROM charges WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -1020,7 +1375,7 @@ pub fn charge_delete(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     .map_err(|e| e.to_string())?;
     audit(
         &conn,
-        "Reception",
+        &actor,
         "charge.reverse",
         "charge",
         &id,
@@ -1037,15 +1392,16 @@ pub fn charge_delete(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 /// were set at setup; this is the standing way to correct address, phone,
 /// email and bank details without re-running the wizard.
 #[tauri::command]
-pub fn profile_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn profile_update(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, ADMIN_ROLES)?;
     let now = now_utc();
     let changed = conn
         .execute(
             "UPDATE hotel_profile SET
                 hotel_name = ?2, tagline = ?3, address = ?4, phone = ?5, email = ?6,
                 bank_name = ?7, bank_account_name = ?8, bank_account_number = ?9,
-                updated_at = ?10, rev = rev + 1
+                rc_number = ?10, updated_at = ?11, rev = rev + 1
              WHERE id = (SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1)",
             params![
                 now,
@@ -1057,6 +1413,7 @@ pub fn profile_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
                 payload["bankName"].as_str().unwrap_or(""),
                 payload["bankAccountName"].as_str().unwrap_or(""),
                 payload["bankAccountNumber"].as_str().unwrap_or(""),
+                payload["rcNumber"].as_str().unwrap_or(""),
                 now
             ],
         )
@@ -1065,7 +1422,7 @@ pub fn profile_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let pid: String = conn
         .query_row("SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
         .unwrap_or_default();
-    audit(&conn, "system", "profile.update", "profile", &pid, "letterhead or bank details edited", None, Some(&payload))?;
+    audit(&conn, &actor, "profile.update", "profile", &pid, "letterhead, RC number or bank details edited", None, Some(&payload))?;
     Ok(json!({ "ok": true }))
 }
 
@@ -1120,8 +1477,9 @@ pub fn housekeeping_list(db: tauri::State<Db>) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn housekeeping_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn housekeeping_create(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let room_id = payload["roomId"].as_str().ok_or("Room is required")?.to_string();
     let task = payload["task"].as_str().unwrap_or("clean").to_string();
     if !HOUSEKEEPING_TASKS.contains(&task.as_str()) {
@@ -1148,17 +1506,20 @@ pub fn housekeeping_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Va
         params![tid, room_id, task, notes, now, node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "housekeeping.create", "housekeeping_task", &tid, "",
+        None, Some(&json!({ "room": room_id, "task": task })))?;
     outbox(&tx, "housekeeping_tasks", &tid, "insert", &json!({ "task": task }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": tid }))
 }
 
 #[tauri::command]
-pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String) -> CmdResult<Value> {
+pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String, actor: String) -> CmdResult<Value> {
     if !matches!(status.as_str(), "pending" | "in_progress" | "done") {
         return Err("Status must be Pending, In Progress or Done".into());
     }
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let (room_id, task, current): (String, String, String) = conn
         .query_row(
             "SELECT room_id, task, status FROM housekeeping_tasks WHERE id = ?1 AND deleted_at IS NULL",
@@ -1190,8 +1551,8 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String)
             // service; occupied rooms are never touched.
             if task != "inspection" {
                 tx.execute(
-                    "UPDATE rooms SET state='available', updated_at=?2, rev=rev+1
-                     WHERE id=?1 AND state IN ('dirty','out_of_order','out_of_service')",
+                    "UPDATE rooms SET state='ready', updated_at=?2, rev=rev+1
+                     WHERE id=?1 AND state IN ('dirty','out_of_order')",
                     params![room_id, now],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1208,7 +1569,7 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String)
     outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "status": status }))?;
     audit(
         &tx,
-        "",
+        &actor,
         "housekeeping.status",
         "housekeeping_task",
         &id,
@@ -1222,8 +1583,9 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String)
 }
 
 #[tauri::command]
-pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String) -> CmdResult<Value> {
+pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let exists: Option<String> = conn
         .query_row("SELECT id FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
         .optional()
@@ -1237,6 +1599,8 @@ pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String) -
         params![id, staff_id, now_utc()],
     )
     .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "housekeeping.assign", "housekeeping_task", &id, "",
+        None, Some(&json!({ "assignedTo": staff_id })))?;
     outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "assignedTo": staff_id }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
@@ -1251,7 +1615,7 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let guest = conn
         .query_row(
-            "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at
+            "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at, gender, state, country
              FROM guests WHERE id = ?1 AND deleted_at IS NULL",
             params![id],
             |r| {
@@ -1266,7 +1630,10 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
                     "notes": r.get::<_, String>(6)?,
                     "vip": r.get::<_, i64>(7)? != 0,
                     "preferences": r.get::<_, String>(8)?,
-                    "createdAt": r.get::<_, Option<String>>(9)?
+                    "createdAt": r.get::<_, Option<String>>(9)?,
+                    "gender": r.get::<_, String>(10)?,
+                    "state": r.get::<_, String>(11)?,
+                    "country": r.get::<_, String>(12)?
                 }))
             },
         )
@@ -1323,8 +1690,9 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub fn guest_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+pub fn guest_update(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    let actor = require_role(&conn, &actor, DESK_ROLES)?;
     let id = payload["id"].as_str().ok_or("Guest is required")?.to_string();
     let exists: Option<String> = conn
         .query_row("SELECT id FROM guests WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -1335,7 +1703,7 @@ pub fn guest_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
     }
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let map: [(&str, &str); 9] = [
+    let map: [(&str, &str); 12] = [
         ("fullName", "full_name"),
         ("phone", "phone"),
         ("email", "email"),
@@ -1345,6 +1713,9 @@ pub fn guest_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
         ("notes", "notes"),
         ("preferences", "preferences"),
         ("vip", "vip"),
+        ("gender", "gender"),
+        ("state", "state"),
+        ("country", "country"),
     ];
     for (key, column) in map {
         if let Some(v) = payload.get(key) {
@@ -1379,7 +1750,40 @@ pub fn guest_update(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
         let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
         stmt.execute(refs.as_slice()).map_err(|e| e.to_string())?;
     }
+    audit(&tx, &actor, "guest.update", "guest", &id, "", None, Some(&payload))?;
     outbox(&tx, "guests", &id, "update", &json!({ "crm": true }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
+}
+
+/// The desk looks a guest up by phone or ID before typing a fresh record, so
+/// a returning guest's details and history are found instead of duplicated.
+#[tauri::command]
+pub fn guest_match(db: tauri::State<Db>, phone: String, id_number: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let phone = phone.trim();
+    let id_number = id_number.trim();
+    if phone.is_empty() && id_number.is_empty() {
+        return Ok(Value::Null);
+    }
+    let guest: Option<Value> = conn
+        .query_row(
+            "SELECT id, full_name, phone, email, address, id_type, id_number, gender, state, country
+             FROM guests WHERE deleted_at IS NULL
+               AND ((?1 <> '' AND phone = ?1) OR (?2 <> '' AND id_number = ?2))
+             ORDER BY created_at LIMIT 1",
+            params![phone, id_number],
+            |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?, "fullName": r.get::<_, String>(1)?,
+                    "phone": r.get::<_, String>(2)?, "email": r.get::<_, String>(3)?,
+                    "address": r.get::<_, String>(4)?, "idType": r.get::<_, String>(5)?,
+                    "idNumber": r.get::<_, String>(6)?, "gender": r.get::<_, String>(7)?,
+                    "state": r.get::<_, String>(8)?, "country": r.get::<_, String>(9)?
+                }))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(guest.unwrap_or(Value::Null))
 }

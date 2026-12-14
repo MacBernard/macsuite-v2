@@ -18,10 +18,10 @@ type RoomOpt = { id: string; number: string; typeName: string; state: string };
 
 const TASK_LABEL: Record<string, string> = { clean: "Clean", maintenance: "Maintenance", inspection: "Inspection" };
 const STATE_LABEL: Record<string, string> = {
-  available: "Available", reserved: "Reserved", occupied: "Occupied",
-  dirty: "Dirty", out_of_order: "Out of order", out_of_service: "Out of service"
+  ready: "Ready (clean)",
+  dirty: "Dirty", out_of_order: "Out of order"
 };
-const STATUS_TONE: Record<string, string> = { pending: "dirty", in_progress: "reserved", done: "available" };
+const STATUS_TONE: Record<string, string> = { pending: "dirty", in_progress: "reserved", done: "ready" };
 const STATUS_LABEL: Record<string, string> = { pending: "Pending", in_progress: "In progress", done: "Done" };
 
 function timeOf(iso: string | null) {

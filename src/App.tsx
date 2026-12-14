@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, profileGet, prefsGet, prefsSet, VERSION_LABEL } from "./api";
+import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
-import type { Profile } from "./lib/types";
+import type { BookingRow, Profile } from "./lib/types";
+
+type DevShot = { nav?: NavKey; openFirst?: boolean; quickBook?: boolean; doc?: string; dark?: boolean };
+const devShot = (): DevShot | null => {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { __DEV_SHOT__?: DevShot; __TAURI_INTERNALS__?: unknown };
+  return w.__TAURI_INTERNALS__ ? null : (w.__DEV_SHOT__ ?? null);
+};
 import Login from "./screens/Login";
 import SetupWizard from "./screens/SetupWizard";
 import RackView from "./screens/RackView";
@@ -54,6 +61,12 @@ export default function App() {
     (async () => {
       const s = (await getState()) as { setup_complete: boolean; hotel_name: string };
       if (!s.setup_complete) { setPhase("setup"); return; }
+      // Screenshot harness: sign in as the developer account straight away.
+      const shot = devShot();
+      if (shot) {
+        const res = (await login("bernard", "dev")) as { ok: boolean; role: string; hotel_name: string };
+        if (res.ok) { setHotelName(res.hotel_name); setRole(res.role); setUser("bernard"); setSessionUser("bernard"); setPhase("app"); return; }
+      }
       setPhase("login");
     })();
   }, []);
@@ -76,6 +89,23 @@ export default function App() {
     applyTheme(paletteOf(profile), mode);
   }, [phase, profile, mode]);
 
+  // The 12:00 auto-close is the server's rule; the desk only triggers the
+  // sweep while it is open, so rooms and the rack stay current without a
+  // night audit.
+  useEffect(() => {
+    if (phase !== "app") return;
+    let stop = false;
+    const sweep = async () => {
+      try {
+        const r = (await deskAutoclose()) as { closed: number };
+        if (!stop && r.closed > 0) setRefreshKey(k => k + 1);
+      } catch { /* next tick */ }
+    };
+    sweep();
+    const t = window.setInterval(sweep, 60000);
+    return () => { stop = true; window.clearInterval(t); };
+  }, [phase]);
+
   useEffect(() => {
     if (phase !== "app" || mode !== "system") return;
     const mq = matchMedia("(prefers-color-scheme: dark)");
@@ -83,6 +113,24 @@ export default function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, [phase, mode, profile]);
+
+  // Screenshot harness stage two: pick the screen, open a booking, open a
+  // document, flip the theme.
+  useEffect(() => {
+    if (phase !== "app" || !profile) return;
+    const shot = devShot();
+    if (!shot) return;
+    if (shot.dark) { setModeState("dark"); applyTheme(paletteOf(profile), "dark"); }
+    if (shot.nav) setNav(shot.nav);
+    if (shot.quickBook) { setBookingPrefill(null); setQuickBook(true); }
+    if (shot.openFirst) {
+      (async () => {
+        const rows = (await bookingsList("", "")) as BookingRow[];
+        const first = rows.find(r => r.status === "checked_in") ?? rows[0];
+        if (first) setBookingPrefill({ openBookingId: first.id });
+      })();
+    }
+  }, [phase, profile]);
 
   const features: Record<string, boolean> = profile?.features ?? {};
 
@@ -106,12 +154,12 @@ export default function App() {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
   }
   if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
-  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setPhase("app"); }} />;
+  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];
 
   return (
-    <div className="flex h-screen overflow-hidden bg-brand-hover">
+    <div className="flex h-screen overflow-hidden bg-bg">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
         onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} onHotelDetails={() => setDetailsOpen(true)} features={features}
         mode={mode} onMode={setMode} />
@@ -143,7 +191,7 @@ export default function App() {
         </main>
 
         <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">
-          Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL}
+          Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL} · {BUILD_INFO}
         </footer>
       </div>
 

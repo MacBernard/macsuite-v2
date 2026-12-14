@@ -5,7 +5,7 @@
 // each client's brand leads their paperwork with no per-client code.
 import type { Profile } from "../lib/types";
 
-export type LetterheadProfile = Pick<Profile, "hotelName" | "address" | "phone" | "email" | "logoDataUrl" | "paletteAccent">;
+export type LetterheadProfile = Pick<Profile, "hotelName" | "address" | "phone" | "email" | "logoDataUrl" | "paletteAccent"> & { rcNumber?: string };
 
 export default function Letterhead({ profile, documentTitle, meta }: {
   profile: LetterheadProfile;
@@ -21,6 +21,9 @@ export default function Letterhead({ profile, documentTitle, meta }: {
           : <span className="block h-1 w-20" />}
         <div className="text-right">
           <div className="font-serif text-2xl font-semibold text-[#111111]">{profile.hotelName}</div>
+          {profile.rcNumber && (
+            <div className="mt-0.5 text-[11px] font-medium tracking-wide text-[#444444]">RC No: {profile.rcNumber}</div>
+          )}
           {contacts.length > 0 && (
             <div className="mt-1 text-xs leading-5 text-[#444444]">{contacts.join("  \u00b7  ")}</div>
           )}

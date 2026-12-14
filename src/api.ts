@@ -11,9 +11,19 @@ declare global {
 }
 const IS_TAURI = typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
+// The signed-in desk user travels with every state-changing command so the
+// server records who did what (payments, charges, cancellations, audit).
+let SESSION_USER = "";
+export const setSessionUser = (u: string) => { SESSION_USER = u; };
+export const sessionUser = () => SESSION_USER;
+
 export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (IS_TAURI) return invoke<T>(cmd, args ?? {});
-  return mockInvoke<T>(cmd, args ?? {});
+  const merged = args ?? {};
+  if (SESSION_USER && !(cmd === "login" || cmd === "prefs_get" || cmd === "prefs_set" || cmd.startsWith("profile") || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types") || cmd.startsWith("staff_list") || cmd.startsWith("memo_") || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+    merged.actor = SESSION_USER;
+  }
+  if (IS_TAURI) return invoke<T>(cmd, merged);
+  return mockInvoke<T>(cmd, merged);
 }
 
 export type ProfilePayload = {
@@ -65,8 +75,16 @@ export const housekeepingSetStatus = (id: string, status: string) => call("house
 export const housekeepingAssign = (id: string, staffId: string) => call("housekeeping_assign", { id, staffId });
 export const guestGet = (id: string) => call("guest_get", { id });
 export const guestUpdate = (payload: Record<string, unknown>) => call("guest_update", { payload });
+// A returning guest lookup: phone or ID number alone pulls the existing record.
+export const guestMatch = (phone: string, idNumber: string) =>
+  call<{ id: string; fullName: string; phone: string; email: string; address: string; idType: string; idNumber: string; gender?: string; state?: string; country?: string } | null>("guest_match", { phone, idNumber });
+
+// The 12:00 auto-close: checked-in guests whose check-out date has passed are
+// closed out automatically at checkout time, Lagos time, by the server.
+export const deskAutoclose = () => call<{ closed: number; failed: number }>("desk_autoclose");
 
 export const VERSION_LABEL = "MacSuite v2.0.0 (Foundation)";
+export const BUILD_INFO = "build 2026-12-14 (aa527d1)";
 
 export const LAUNDRY_SEED = [
   { name: "T-shirt", service: "Washing", price: 300 },

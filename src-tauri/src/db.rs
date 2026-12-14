@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "6";
+pub const SCHEMA_VERSION: &str = "7";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS room_types (
 );
 CREATE TABLE IF NOT EXISTS rooms (
   id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, type_id TEXT NOT NULL REFERENCES room_types(id),
-  state TEXT NOT NULL DEFAULT 'available',
+  state TEXT NOT NULL DEFAULT 'ready',
   __SYNC
 );
 CREATE TABLE IF NOT EXISTS staff (
@@ -285,6 +285,17 @@ impl Db {
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_name TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_number TEXT NOT NULL DEFAULT ''", []);
+        // Gender, state and country join the guest record: the sample
+        // documents print them, so the desk must capture them.
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN gender TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN state TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN country TEXT NOT NULL DEFAULT 'Nigeria'", []);
+        // The RC number prints on the letterhead of every client document.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
+        // The room state narrowed to housekeeping only (ready, dirty,
+        // out_of_order); occupancy and reservations now come from the booking
+        // calendar, so legacy stored states are normalized once here.
+        let _ = conn.execute("UPDATE rooms SET state = 'ready' WHERE state NOT IN ('ready','dirty','out_of_order')", []);
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
@@ -293,6 +304,22 @@ impl Db {
         if node.is_none() {
             conn.execute("INSERT INTO meta (key, value) VALUES ('node_id', ?1)", params![uuid_v7()])
                 .map_err(|e| e.to_string())?;
+        }
+        // Terminal code for booking codes: a short tag from this machine's
+        // node id, so two front-desk terminals on one LAN server never mint
+        // the same booking code (MS-<TERM>-NNNNN).
+        let term: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'terminal_code'", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if term.is_none() {
+            let n = node_id(&conn);
+            let short: String = n.chars().filter(|c| c.is_ascii_alphanumeric()).take(4).collect();
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('terminal_code', ?1)",
+                params![short.to_uppercase()],
+            )
+            .map_err(|e| e.to_string())?;
         }
         Ok(Db(Mutex::new(conn)))
     }
@@ -311,6 +338,22 @@ pub fn outbox(tx: &rusqlite::Transaction, entity: &str, entity_id: &str, op: &st
 pub fn node_id(conn: &Connection) -> String {
     conn.query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
         .unwrap_or_else(|_| "local".to_string())
+}
+
+/// The signed-in user's role, read by the server before every state change.
+pub fn staff_role(conn: &Connection, username: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT role FROM staff WHERE username = ?1 AND deleted_at IS NULL",
+        params![username],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+/// This terminal's code tag for booking codes (MS-<TERM>-NNNNN).
+pub fn terminal_code(conn: &Connection) -> String {
+    conn.query_row("SELECT value FROM meta WHERE key = 'terminal_code'", [], |r| r.get(0))
+        .unwrap_or_else(|_| "LOCAL".to_string())
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -359,12 +402,13 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15, ?15, ?16)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, features=?13, lock_vendor=?14, setup_complete=1, updated_at=?15",
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, ?16, ?16, ?17)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, rc_number=?13, features=?14, lock_vendor=?15, setup_complete=1, updated_at=?16",
         params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent,
                 profile["bankName"].as_str().unwrap_or(""), profile["bankAccountName"].as_str().unwrap_or(""),
-                profile["bankAccountNumber"].as_str().unwrap_or(""), features.to_string(), lock_vendor, now, node],
+                profile["bankAccountNumber"].as_str().unwrap_or(""), profile["rcNumber"].as_str().unwrap_or(""),
+                features.to_string(), lock_vendor, now, node],
     )
     .map_err(|e| e.to_string())?;
 
@@ -466,7 +510,7 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
@@ -482,7 +526,8 @@ pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
                 "checkoutTime": r.get::<_, String>(9)?,
                 "bankName": r.get::<_, String>(10)?,
                 "bankAccountName": r.get::<_, String>(11)?,
-                "bankAccountNumber": r.get::<_, String>(12)?
+                "bankAccountNumber": r.get::<_, String>(12)?,
+                "rcNumber": r.get::<_, String>(13)?
             }))
         },
     );
@@ -529,28 +574,43 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
         )
         .map_err(|e| e.to_string())?;
-    let (total, occupied, available, ooo) = conn
+    let (total, ooo) = conn
         .query_row(
             "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN state='occupied' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN state='available' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN state='out_of_order' THEN 1 ELSE 0 END), 0)
              FROM rooms WHERE deleted_at IS NULL",
             [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
         )
         .map_err(|e| e.to_string())?;
+    // Occupancy comes from the booking calendar, not the room's stored state:
+    // a room is occupied tonight when a checked-in stay holds it tonight.
+    let occupied: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+             JOIN bookings b ON b.id = br.booking_id
+             WHERE b.deleted_at IS NULL AND b.status = 'checked_in'
+               AND b.check_in <= ?1 AND b.check_out > ?1
+               AND br.room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL)",
+            params![today],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let available = (total - occupied - ooo).max(0);
     let mut by_type = Vec::new();
     let mut stmt = conn
         .prepare(
             "SELECT t.name, t.rate_kobo, COUNT(r.id),
-                    COALESCE(SUM(CASE WHEN r.state='occupied' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state='available' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state='out_of_order' THEN 1 ELSE 0 END), 0),
+                    (SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+                       JOIN bookings b ON b.id = br.booking_id
+                       JOIN rooms r2 ON r2.id = br.room_id
+                       WHERE r2.type_id = t.id AND b.deleted_at IS NULL AND b.status = 'checked_in'
+                         AND b.check_in <= ?1 AND b.check_out > ?1 AND br.deleted_at IS NULL),
+                    (SELECT COUNT(*) FROM rooms r3 WHERE r3.type_id = t.id AND r3.deleted_at IS NULL AND r3.state='out_of_order'),
                     (SELECT COUNT(*) FROM booking_rooms br
                        JOIN bookings b ON b.id = br.booking_id
                        JOIN rooms r2 ON r2.id = br.room_id
-                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL)
+                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL AND br.deleted_at IS NULL)
              FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id AND r.deleted_at IS NULL
              WHERE t.deleted_at IS NULL
              GROUP BY t.id ORDER BY t.id",
@@ -558,14 +618,17 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![today], |r| {
+            let occ = r.get::<_, i64>(3)?;
+            let ooo = r.get::<_, i64>(4)?;
+            let total = r.get::<_, i64>(2)?;
             Ok(json!({
                 "name": r.get::<_, String>(0)?,
                 "rate": r.get::<_, i64>(1)?,
-                "total": r.get::<_, i64>(2)?,
-                "occupied": r.get::<_, i64>(3)?,
-                "available": r.get::<_, i64>(4)?,
-                "outOfOrder": r.get::<_, i64>(5)?,
-                "checkingOut": r.get::<_, i64>(6)?
+                "total": total,
+                "occupied": occ,
+                "available": (total - occ - ooo).max(0),
+                "outOfOrder": ooo,
+                "checkingOut": r.get::<_, i64>(5)?
             }))
         })
         .map_err(|e| e.to_string())?;
