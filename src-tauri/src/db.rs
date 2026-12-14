@@ -272,6 +272,20 @@ fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
     Connection::open(path).map_err(|e| e.to_string())
 }
 
+
+/// A fully migrated in-memory database for tests: the same schema and
+/// normalisation a fresh install gets, without touching any file on disk.
+pub fn open_in_memory() -> Result<Connection, String> {
+    let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
+    let _ = conn.execute("UPDATE rooms SET state = 'ready' WHERE state NOT IN ('ready','dirty','out_of_order')", []);
+    conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO meta (key, value) VALUES ('node_id', ?1)", params![uuid_v7()]).map_err(|e| e.to_string())?;
+    let _ = conn.execute("INSERT INTO meta (key, value) VALUES ('terminal_code', 'TEST')", []);
+    crate::desk::ensure_schema(&conn)?;
+    Ok(conn)
+}
+
 impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         let conn = open_fresh_or_migrate(path)?;
@@ -389,6 +403,10 @@ pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    setup_complete_impl(&mut conn, payload)
+}
+
+pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<Value> {
     let profile = &payload["profile"];
     let name = profile["hotelName"].as_str().unwrap_or("Hotel");
     let tagline = profile["tagline"].as_str().unwrap_or("");
@@ -509,6 +527,7 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
+
 
 #[tauri::command]
 pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdResult<Value> {
@@ -714,6 +733,10 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    room_type_add_impl(&mut conn, name, rate_kobo)
+}
+
+pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64) -> CmdResult<Value> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
     let existing: Option<String> = tx
@@ -736,9 +759,14 @@ pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64) -> CmdR
     Ok(json!({ "ok": true }))
 }
 
+
 #[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    room_add_impl(&mut conn, number, type_name)
+}
+
+pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String) -> CmdResult<Value> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let tid: String = tx
         .query_row("SELECT id FROM room_types WHERE name = ?1", params![type_name], |r| r.get(0))
@@ -751,6 +779,7 @@ pub fn room_add(db: tauri::State<Db>, number: String, type_name: String) -> CmdR
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
+
 
 #[tauri::command]
 pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {

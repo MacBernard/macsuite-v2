@@ -1,6 +1,6 @@
 mod billing;
 mod db;
-mod desk;
+pub mod desk;
 mod locks;
 mod winstate;
 

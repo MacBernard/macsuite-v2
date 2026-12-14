@@ -556,6 +556,10 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
 #[tauri::command]
 pub fn booking_create(db: tauri::State<Db>, payload: Value, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_create_impl(&mut conn, payload, actor)
+}
+
+pub fn booking_create_impl(conn: &mut Connection, payload: Value, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let today = crate::db::lagos_today();
     let check_in = payload["checkIn"].as_str().unwrap_or("").to_string();
@@ -734,6 +738,7 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value, actor: String) -> Cm
     Ok(json!({ "ok": true, "id": bid, "code": code }))
 }
 
+
 #[tauri::command]
 pub fn bookings_list(db: tauri::State<Db>, status: String, from_date: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
@@ -824,6 +829,10 @@ pub fn booking_cancel(db: tauri::State<Db>, id: String, actor: String) -> CmdRes
 #[tauri::command]
 pub fn booking_check_in(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_check_in_impl(&mut conn, id, actor)
+}
+
+pub fn booking_check_in_impl(conn: &mut Connection, id: String, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -850,9 +859,14 @@ pub fn booking_check_in(db: tauri::State<Db>, id: String, actor: String) -> CmdR
     Ok(json!({ "ok": true }))
 }
 
+
 #[tauri::command]
 pub fn booking_check_out(db: tauri::State<Db>, id: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_check_out_impl(&mut conn, id, actor)
+}
+
+pub fn booking_check_out_impl(conn: &mut Connection, id: String, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let status: String = conn
         .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -864,6 +878,7 @@ pub fn booking_check_out(db: tauri::State<Db>, id: String, actor: String) -> Cmd
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "releasedNights": released }))
 }
+
 
 /// The 12:00 auto-close (addendum 4.2): a stay whose check-out date has
 /// arrived closes itself once the hotel's checkout time has passed in Lagos
@@ -925,6 +940,10 @@ pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
 #[tauri::command]
 pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_extend_impl(&mut conn, id, new_check_out, actor)
+}
+
+pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: String, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let (status, check_in, old_check_out, code): (String, String, String, String) = conn
         .query_row(
@@ -996,6 +1015,7 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, a
     Ok(json!({ "ok": true, "nights": nights }))
 }
 
+
 /// Moving a reservation: the guest shifted their arrival, so the desk drags
 /// the stay to its new date on the rack. Only a reservation moves (an
 /// in-house stay is extended instead); the whole stay shifts by the same
@@ -1004,6 +1024,10 @@ pub fn booking_extend(db: tauri::State<Db>, id: String, new_check_out: String, a
 #[tauri::command]
 pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, actor: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_move_impl(&mut conn, id, new_check_in, actor)
+}
+
+pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String, actor: String) -> CmdResult<Value> {
     let actor = require_role(&conn, &actor, &DESK_ROLES)?;
     let (status, check_in, check_out, code): (String, String, String, String) = conn
         .query_row(
@@ -1077,6 +1101,7 @@ pub fn booking_move(db: tauri::State<Db>, id: String, new_check_in: String, acto
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "checkIn": new_check_in, "checkOut": new_check_out }))
 }
+
 
 // ---- Rooms & rack -----------------------------------------------------------
 
