@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "3";
+pub const SCHEMA_VERSION: &str = "4";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 pub fn now_utc() -> String {
@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, guest_id TEXT NOT NULL REFERENCES guests(id),
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
+  adults INTEGER NOT NULL DEFAULT 1,
   discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   __SYNC
@@ -152,6 +153,22 @@ CREATE TABLE IF NOT EXISTS keycards (
   status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL DEFAULT '',
   issued_at TEXT, deactivated_at TEXT,
   __SYNC
+);
+-- Payments are append-only: a correction is a new reversing entry, never an
+-- edit (addendum 4.1 rule 11). Categories: deposit, payout. Methods: cash,
+-- point of sale, transfer.
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  category TEXT NOT NULL, method TEXT NOT NULL, amount_kobo INTEGER NOT NULL,
+  details TEXT NOT NULL DEFAULT '', paid_at TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+-- Audit trail (addendum SEC-2): who, when, before and after, for payments,
+-- refunds, discounts, VAT exemptions and room-state changes.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+  entity TEXT NOT NULL, entity_id TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  before_json TEXT NOT NULL DEFAULT '', after_json TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sync_outbox (
   id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
@@ -623,4 +640,26 @@ pub fn profile_smart_cards(conn: &Connection) -> bool {
         .ok()
         .and_then(|f| f["smartDoors"].as_bool())
         .unwrap_or(false)
+}
+
+/// Write one audit entry (addendum SEC-2). Best-effort on the write path:
+/// callers decide whether failure is fatal.
+pub fn audit(
+    conn: &Connection,
+    actor: &str,
+    action: &str,
+    entity: &str,
+    entity_id: &str,
+    reason: &str,
+    before: Option<&serde_json::Value>,
+    after: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    let before_json = before.map(|v| v.to_string()).unwrap_or_default();
+    let after_json = after.map(|v| v.to_string()).unwrap_or_default();
+    conn.execute(
+        "INSERT INTO audit_log (id, actor, action, entity, entity_id, reason, before_json, after_json, at)\n         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![uuid_v7(), actor, action, entity, entity_id, reason, before_json, after_json, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }

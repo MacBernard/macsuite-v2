@@ -1,24 +1,18 @@
-import { BedDouble, CalendarCheck2, Clock3, CreditCard, KeyRound, LayoutGrid, LogOut, Monitor, Moon, Search, Settings, Shirt, Soup, Store, Sun, Users, UtensilsCrossed, Wallet } from "lucide-react";
+import { BedDouble, CalendarCheck2, Clock3, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Sun, Users } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "guests" | "keycards";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "guests" | "chart" | "keycards";
 
 const LIVE: { key: NavKey; label: string; icon: any }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
   { key: "bookings", label: "Bookings", icon: CalendarCheck2 },
   { key: "rooms", label: "Rooms", icon: BedDouble },
   { key: "reservations", label: "Reservations", icon: Clock3 },
-  { key: "guests", label: "Guests", icon: Users }
+  { key: "guests", label: "Guests", icon: Users },
+  { key: "chart", label: "Guest chart", icon: ScrollText }
 ];
 
-const LOCKED = [
-  { label: "Accounting", icon: Wallet, when: "accounting" },
-  { label: "Laundry", icon: Shirt, when: "laundry" },
-  { label: "Restaurant", icon: UtensilsCrossed, when: "restaurant" },
-  { label: "Bar", icon: Soup, when: "bar" },
-  { label: "Administration", icon: Settings, when: "always" }
-];
 
 export function Sidebar({
   hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode
@@ -63,20 +57,6 @@ export function Sidebar({
           </button>
         ))}
 
-        <div className="px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-widest text-brand-ink/40">Modules</div>
-        {LOCKED.map(x => (
-          <div key={x.label} title={x.when !== "always" ? `Unlocks when ${x.label.toLowerCase()} is enabled in setup` : "Arrives in a later phase"}
-            className="mb-0.5 flex w-full cursor-not-allowed items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm text-brand-ink/35">
-            <x.icon size={16} className="text-brand-ink/25" />
-            {x.label}
-          </div>
-        ))}
-        {features.smartDoors && (
-          <div className="mb-0.5 flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm text-brand-ink/85">
-            <KeyRound size={16} className="text-brand-ink/70" />
-            Keycards live in bookings
-          </div>
-        )}
       </nav>
 
       <div className="border-t border-brand-ink/10 px-4 py-3">
@@ -103,5 +83,3 @@ export function Sidebar({
   );
 }
 
-export function StoreIcon() { return <Store size={16} />; }
-export function CreditCardIcon() { return <CreditCard size={16} />; }

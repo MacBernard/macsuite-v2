@@ -9,6 +9,7 @@ import Rooms from "./screens/Rooms";
 import Reservations from "./screens/Reservations";
 import Guests from "./screens/Guests";
 import Keycards from "./screens/Keycards";
+import GuestChart from "./screens/GuestChart";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { Button } from "./components/ui/button";
@@ -19,6 +20,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   rooms: ["Rooms", "Housekeeping and maintenance states"],
   reservations: ["Reservations", "Upcoming arrivals holding rooms"],
   guests: ["Guests", "This hotel's guest book"],
+  chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   keycards: ["Keycards", "Smart keys issued, active and expired"]
 };
 
@@ -87,6 +89,7 @@ export default function App() {
       { id: "n-rooms", label: "Rooms", hint: "Front desk", run: go("rooms") },
       { id: "n-reservations", label: "Reservations", hint: "Front desk", run: go("reservations") },
       { id: "n-guests", label: "Guests", hint: "Front desk", run: go("guests") },
+      { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
     ];
@@ -129,6 +132,7 @@ export default function App() {
           {nav === "rooms" && <Rooms />}
           {nav === "reservations" && <Reservations />}
           {nav === "guests" && <Guests />}
+          {nav === "chart" && <GuestChart />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
         </main>
 

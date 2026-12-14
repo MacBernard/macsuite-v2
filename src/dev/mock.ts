@@ -9,7 +9,7 @@ const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
 type Guest = { id: string; fullName: string; phone: string; email: string; address: string; idType: string; idNumber: string; notes: string };
 type RoomType = { id: string; name: string; rateKobo: number };
 type Room = { id: string; number: string; typeId: string; state: string };
-type Booking = { id: string; code: string; guestId: string; source: string; status: string; checkIn: string; checkOut: string; nights: number; discountPerNightKobo: number; notes: string; createdBy: string; createdAt: string };
+type Booking = { id: string; code: string; guestId: string; source: string; status: string; checkIn: string; checkOut: string; nights: number; adults: number; discountPerNightKobo: number; notes: string; createdBy: string; createdAt: string };
 type BookingRoom = { id: string; bookingId: string; roomId: string; rateKobo: number };
 type Keycard = { id: string; bookingId: string; roomId: string; cardCode: string; vendor: string; status: string; issuedAt: string; expiresAt: string; deactivatedAt: string | null };
 
@@ -20,16 +20,19 @@ const state = {
     lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00", setupComplete: 1
   },
   staff: [{ id: uuid(), fullName: "Benedict Bernard", username: "bernard", role: "Developer" }],
+  // Real Cactus taxonomy, VAT-inclusive rates (Addendum A section 6).
   roomTypes: [
-    { id: uuid(), name: "Standard", rateKobo: toKobo(25000) },
-    { id: uuid(), name: "Deluxe", rateKobo: toKobo(40000) },
-    { id: uuid(), name: "Suite", rateKobo: toKobo(70000) }
+    { id: uuid(), name: "Standard Suite", rateKobo: toKobo(19250) },
+    { id: uuid(), name: "Deluxe Suite", rateKobo: toKobo(25650) },
+    { id: uuid(), name: "Luxury Suite", rateKobo: toKobo(31725) },
+    { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ] as RoomType[],
   rooms: [] as Room[],
   guests: [] as Guest[],
   bookings: [] as Booking[],
   bookingRooms: [] as BookingRoom[],
   keycards: [] as Keycard[],
+  payments: [] as { id: string; bookingId: string; category: string; method: string; amountKobo: number; details: string; paidAt: string; recordedBy: string }[],
   memos: [] as { id: string; body: string; author: string; createdAt: string }[]
 };
 
@@ -38,10 +41,14 @@ function seed() {
     const t = state.roomTypes.find(x => x.name === typeName)!;
     state.rooms.push({ id: uuid(), number, typeId: t.id, state: st });
   };
-  mk("101", "Standard", "occupied"); mk("102", "Standard", "occupied"); mk("103", "Standard", "available");
-  mk("104", "Standard", "available"); mk("105", "Standard", "dirty");
-  mk("201", "Deluxe", "occupied"); mk("202", "Deluxe", "out_of_order"); mk("203", "Deluxe", "available");
-  mk("301", "Suite", "occupied");
+  const standard = ["101", "102", "201", "202", "301", "302", "401", "402", "501", "502", "503"];
+  const deluxe = ["103", "104", "203", "204", "303", "304", "403", "404"];
+  const luxury = ["105", "205", "305", "405"];
+  const states: Record<string, string> = { "101": "occupied", "102": "occupied", "103": "available", "104": "available", "105": "dirty", "201": "occupied", "202": "out_of_order", "203": "available", "301": "occupied" };
+  standard.forEach(n => mk(n, "Standard Suite", states[n] ?? "available"));
+  deluxe.forEach(n => mk(n, "Deluxe Suite", states[n] ?? "available"));
+  luxury.forEach(n => mk(n, "Luxury Suite", states[n] ?? "available"));
+  mk("504", "Diplomatic Suite", "available");
 
   const g = (fullName: string, phone: string) => {
     const x = { id: uuid(), fullName, phone, email: "", address: "Gombe", idType: "NIN", idNumber: "", notes: "" };
@@ -54,11 +61,11 @@ function seed() {
   g("GCDA Conference", "+234 800 000 1122");
 
   const today = todayStr();
-  const mkBooking = (guest: Guest, source: string, status: string, ci: string, co: string, roomNum: string, rateKobo: number, discount = 0) => {
+  const mkBooking = (guest: Guest, source: string, status: string, ci: string, co: string, roomNum: string, rateKobo: number, discount = 0, adultsArg = 1) => {
     const b: Booking = {
       id: uuid(), code: "MS-" + (state.bookings.length + 10001), guestId: guest.id, source, status,
       checkIn: ci, checkOut: co, nights: Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000),
-      discountPerNightKobo: discount, notes: "", createdBy: "Reception", createdAt: new Date().toISOString()
+      adults: adultsArg, discountPerNightKobo: discount, notes: "", createdBy: "Reception", createdAt: new Date().toISOString()
     };
     state.bookings.push(b);
     const room = state.rooms.find(r => r.number === roomNum)!;
@@ -66,14 +73,21 @@ function seed() {
     return b;
   };
 
-  mkBooking(bello, "walk_in", "checked_in", addDays(today, -1), addDays(today, 1), "101", toKobo(25000));
-  mkBooking(danjuma, "reservation", "reserved", today, addDays(today, 3), "102", toKobo(25000));
+  mkBooking(bello, "walk_in", "checked_in", addDays(today, -1), addDays(today, 1), "101", toKobo(19250), 0, 2);
+  mkBooking(danjuma, "reservation", "reserved", today, addDays(today, 3), "102", toKobo(19250));
   const conf = state.guests.find(x => x.fullName === "GCDA Conference")!;
-  mkBooking(conf, "reservation", "checked_in", addDays(today, -1), addDays(today, 1), "201", toKobo(40000));
-  mkBooking(yusuf, "reservation", "reserved", today, addDays(today, 4), "301", toKobo(70000), toKobo(5000));
-  mkBooking(musa, "walk_in", "checked_in", today, addDays(today, 1), "102", toKobo(25000)); // due out today
+  mkBooking(conf, "reservation", "checked_in", addDays(today, -1), addDays(today, 1), "201", toKobo(25650), 0, 30);
+  mkBooking(yusuf, "reservation", "reserved", today, addDays(today, 4), "301", toKobo(25650), toKobo(2000));
+  mkBooking(musa, "walk_in", "checked_in", today, addDays(today, 1), "103", toKobo(19250)); // due out today
 
   state.keycards.push({ id: uuid(), bookingId: state.bookings[0].id, roomId: state.rooms[0].id, cardCode: "MIF-4417", vendor: "rfid_generic", status: "active", issuedAt: new Date().toISOString(), expiresAt: addDays(today, 1) + " 12:00", deactivatedAt: null });
+  // Demo payments so the Guest chart shows all three balance colours.
+  const pay = (bookingIdx: number, category: string, method: string, nairaAmt: number, details: string) => {
+    state.payments.push({ id: uuid(), bookingId: state.bookings[bookingIdx].id, category, method, amountKobo: toKobo(nairaAmt), details, paidAt: new Date().toISOString(), recordedBy: "Reception" });
+  };
+  pay(0, "deposit", "pos", 30000, "POS receipt 4417");
+  pay(2, "deposit", "transfer", 51000, "GTBank transfer");
+  pay(3, "deposit", "cash", 120000, "Paid at desk");
 
   state.memos.push({ id: uuid(), body: "Generator diesel delivered — 50L.", author: "Reception", createdAt: new Date().toISOString() });
 }
@@ -92,10 +106,12 @@ function billFor(b: Booking) {
     const room = state.rooms.find(r => r.id === br.roomId)!;
     const type = state.roomTypes.find(t => t.id === room.typeId)!.name;
     const gross = Math.max(br.rateKobo - b.discountPerNightKobo, 0);
-    const net = Math.round(gross / 1.075);
-    return { room: room.number, type, nights: b.nights, perNightGross: gross, perNightNet: net, perNightVat: gross - net, lineTotal: gross * b.nights };
+    return { room: room.number, type, nights: b.nights, perNightGross: gross, lineTotal: gross * b.nights };
   });
-  return { trc: lines.reduce((s, l) => s + l.lineTotal, 0), discountPerNight: b.discountPerNightKobo, lines };
+  const trc = lines.reduce((s, l) => s + l.lineTotal, 0);
+  // VAT once on the folio total, by division: round_half_up(total x 3/43).
+  const vat = Math.floor((2 * trc * 3 + 43) / 86);
+  return { trc, vat, net: trc - vat, discountPerNight: b.discountPerNightKobo, lines };
 }
 
 function issueCards(tx: { bookingId: string; rooms: string[] }) {
@@ -232,7 +248,7 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
           if (clash) throw "Room is already booked for those dates";
         }
       }
-      const b: Booking = { id: uuid(), code: "MS-" + (state.bookings.length + 10001), guestId, source: p.source, status: p.checkInNow ? "checked_in" : "reserved", checkIn: p.checkIn, checkOut: p.checkOut, nights, discountPerNightKobo: p.discountPerNight ?? 0, notes: p.notes ?? "", createdBy: p.createdBy ?? "", createdAt: new Date().toISOString() };
+      const b: Booking = { id: uuid(), code: "MS-" + (state.bookings.length + 10001), guestId, source: p.source, status: p.checkInNow ? "checked_in" : "reserved", checkIn: p.checkIn, checkOut: p.checkOut, nights, adults: p.adults && p.adults > 0 ? p.adults : 1, discountPerNightKobo: p.discountPerNight ?? 0, notes: p.notes ?? "", createdBy: p.createdBy ?? "", createdAt: new Date().toISOString() };
       state.bookings.push(b);
       const roomIds = rooms.map(r => { state.bookingRooms.push({ id: uuid(), bookingId: b.id, roomId: r.roomId, rateKobo: r.rate }); return r.roomId; });
       roomIds.forEach(id => { const room = state.rooms.find(r => r.id === id)!; room.state = p.checkInNow ? "occupied" : "reserved"; });
@@ -286,7 +302,42 @@ export async function mockInvoke<T = any>(cmd: string, args: any): Promise<T> {
       return ok({ id: g.id }) as any;
     }
 
-    case "keycards_list":
+    case "chart_ledger": {
+      const out = state.bookings
+        .filter(b => b.status === "checked_in" || b.status === "reserved")
+        .sort((a, b) => (a.checkIn < b.checkIn ? -1 : a.checkIn > b.checkIn ? 1 : 0))
+        .map(b => {
+          const guest = state.guests.find(g => g.id === b.guestId)!;
+          const lines = state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
+            const room = state.rooms.find(r => r.id === br.roomId)!;
+            return { number: room.number, gross: Math.max(br.rateKobo - b.discountPerNightKobo, 0) * b.nights };
+          });
+          const dues = lines.reduce((t, l) => t + l.gross, 0);
+          const deposits = state.payments.filter(p => p.bookingId === b.id && p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+          const payouts = state.payments.filter(p => p.bookingId === b.id && p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+          return {
+            id: b.id, code: b.code, guest: guest.fullName, status: b.status,
+            checkIn: b.checkIn, checkOut: b.checkOut, adults: b.adults, nights: b.nights,
+            discountPerNight: b.discountPerNightKobo,
+            rooms: lines.map(l => l.number).join(", "),
+            totalDues: dues, balance: dues - deposits + payouts
+          };
+        });
+      return out as any;
+    }
+
+    case "payment_record": {
+      const p = args.payload;
+      if (!["deposit", "payout"].includes(p.category)) throw "Category must be Deposit or Payout";
+      if (!["cash", "pos", "transfer"].includes(p.method)) throw "Method must be Cash, Point of Sale or Transfer";
+      if (!(p.amountKobo > 0)) throw "Amount must be greater than zero";
+      const b = state.bookings.find(x => x.id === p.bookingId);
+      if (!b) throw "Booking not found";
+      state.payments.push({ id: uuid(), bookingId: p.bookingId, category: p.category, method: p.method, amountKobo: p.amountKobo, details: p.details ?? "", paidAt: p.paidAt ?? new Date().toISOString(), recordedBy: p.recordedBy ?? "" });
+      return { ok: true, id: uuid() } as any;
+    }
+
+    case "bookings_list":
       return state.keycards.map(k => ({
         id: k.id, bookingId: k.bookingId, bookingCode: state.bookings.find(b => b.id === k.bookingId)?.code ?? "",
         room: state.rooms.find(r => r.id === k.roomId)?.number ?? "", cardCode: k.cardCode, vendor: k.vendor,

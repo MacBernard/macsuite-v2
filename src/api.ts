@@ -39,6 +39,8 @@ export const bookingCheckOut = (id: string) => call("booking_check_out", { id })
 export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
 export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });
+export const chartLedger = () => call("chart_ledger");
+export const paymentRecord = (payload: any) => call("payment_record", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 

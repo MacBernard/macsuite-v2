@@ -1,3 +1,4 @@
+mod billing;
 mod db;
 mod desk;
 mod locks;
@@ -41,7 +42,9 @@ pub fn run() {
             desk::rooms_board,
             desk::rack_grid,
             desk::keycards_list,
-            desk::keycard_deactivate
+            desk::keycard_deactivate,
+            desk::chart_ledger,
+            desk::payment_record
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");

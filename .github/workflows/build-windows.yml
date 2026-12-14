@@ -44,6 +44,9 @@ jobs:
       - name: Typecheck & build frontend (Vite)
         run: npm run build
 
+      - name: Run Rust unit tests (billing B1-B7)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build Tauri 2 Windows Installer (.exe & .msi)
         shell: pwsh
         run: npx tauri build

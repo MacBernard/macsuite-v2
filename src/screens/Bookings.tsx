@@ -169,21 +169,29 @@ function BookingDetail({ detail, error, onClose, onAct }: {
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
       <DataTable className="mb-2">
-        <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night net</Th><Th className="text-right">VAT 7.5%</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
+        <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
         <tbody>{(b.bill?.lines || []).map((l: any, i: number) => (
           <tr key={i}>
             <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}</Td>
             <Td className="tnum">{l.nights}</Td>
-            <Td className="tnum text-right">{naira(l.perNightNet)}</Td>
-            <Td className="tnum text-right">{naira(l.perNightVat)}</Td>
             <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
             <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
           </tr>
         ))}</tbody>
       </DataTable>
-      <div className="mb-5 flex items-center justify-end gap-4 text-sm">
-        <span className="text-muted">TRC (Total Room Charges)</span>
-        <span className="tnum text-base font-semibold text-brand-text">{naira(b.bill?.trc ?? 0)}</span>
+      <div className="mb-5 flex flex-col items-end gap-1 text-sm">
+        <div className="flex items-center gap-4">
+          <span className="text-muted">Total room charges (VAT-inclusive)</span>
+          <span className="tnum text-base font-semibold text-brand-text">{naira(b.bill?.trc ?? 0)}</span>
+        </div>
+        <div className="flex items-center gap-4 text-xs">
+          <span className="text-muted">VAT 7.5% (extracted once, by division)</span>
+          <span className="tnum">{naira(b.bill?.vat ?? 0)}</span>
+        </div>
+        <div className="flex items-center gap-4 text-xs">
+          <span className="text-muted">Net</span>
+          <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
+        </div>
       </div>
 
       {(b.keycards || []).length > 0 && (

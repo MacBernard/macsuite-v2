@@ -1,4 +1,5 @@
-use crate::db::{node_id, now_utc, outbox, profile_smart_cards, uuid_v7, Db};
+use crate::billing;
+use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, uuid_v7, Db};
 use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -15,6 +16,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, guest_id TEXT NOT NULL REFERENCES guests(id),
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
+  adults INTEGER NOT NULL DEFAULT 1,
   discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
@@ -58,8 +60,6 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
     Ok(n)
 }
 
-const VAT_NUM: i64 = 1000; // net = gross * 1000 / 1075, rounded half up
-const VAT_DEN: i64 = 1075; // 1.075 by division, per the locked VAT decision
 
 // ---- Guests -----------------------------------------------------------------
 
@@ -151,17 +151,18 @@ fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i
     let mut trc: i64 = 0;
     for row in rows {
         let (number, tname, rate) = row.map_err(|e| e.to_string())?;
-        let gross = (rate - discount_kobo).max(0);
-        let net = (gross * VAT_NUM + VAT_DEN / 2) / VAT_DEN;
-        let vat = gross - net;
-        let line_total = gross * nights;
+        let line_total = billing::room_line_total_kobo(rate, discount_kobo, nights);
         trc += line_total;
+        let per_night_gross = line_total / nights.max(1);
         lines.push(json!({
             "room": number, "type": tname, "nights": nights,
-            "perNightGross": gross, "perNightNet": net, "perNightVat": vat, "lineTotal": line_total
+            "perNightGross": per_night_gross, "lineTotal": line_total
         }));
     }
-    Ok(json!({ "trc": trc, "lines": lines, "discountPerNight": discount_kobo }))
+    // VAT is computed ONCE on the folio total, never per night or per line.
+    let taxable = billing::taxable_total_kobo(trc, 0, 0, 0);
+    let (vat, net) = billing::vat_extract_kobo(taxable);
+    Ok(json!({ "trc": trc, "vat": vat, "net": net, "lines": lines, "discountPerNight": discount_kobo }))
 }
 
 fn cards_for(conn: &rusqlite::Connection, booking_id: &str) -> Result<Value, String> {
@@ -299,11 +300,12 @@ pub fn booking_create(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
     };
     let bid = uuid_v7();
     let now = now_utc();
+    let adults = payload["adults"].as_i64().unwrap_or(1).max(1);
     tx.execute(
-        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, discount_per_night_kobo, notes, created_by, created_at, updated_at, origin_node)
-         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
+        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, discount_per_night_kobo, notes, created_by, created_at, updated_at, origin_node)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
         params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
-                check_in, check_out, nights, discount_kobo,
+                check_in, check_out, nights, adults, discount_kobo,
                 payload["notes"].as_str().unwrap_or(""), payload["createdBy"].as_str().unwrap_or(""),
                 now, node],
     )
@@ -653,4 +655,132 @@ pub fn keycard_deactivate(db: tauri::State<Db>, id: String) -> CmdResult<Value> 
     outbox(&tx, "keycards", &id, "revoke", &json!({ "status": "inactive" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
+}
+
+/// Guest Chart (addendum 3.3 / section 1): the in-stay ledger. One row per
+/// live, non-cancelled booking: guest, room(s), check-in, check-out, adults,
+/// nights, discount, total dues and outstanding balance. Dues and balance are
+/// computed here through the billing module, never in a screen.
+#[tauri::command]
+pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT b.id, b.code, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
+             FROM bookings b JOIN guests g ON g.id = b.guest_id
+             WHERE b.deleted_at IS NULL AND b.status IN ('reserved','checked_in')
+             ORDER BY b.check_in, b.code",
+        )
+        .map_err(|e| e.to_string())?;
+    let bookings = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for b in bookings {
+        let (id, code, guest, status, check_in, check_out, adults, nights, discount) =
+            b.map_err(|e| e.to_string())?;
+        let mut rooms: Vec<String> = Vec::new();
+        let mut dues: i64 = 0;
+        let mut br = conn
+            .prepare(
+                "SELECT r.number, br.rate_kobo FROM booking_rooms br
+                 JOIN rooms r ON r.id = br.room_id
+                 WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY r.number",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = br
+            .query_map(params![id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (number, rate) = row.map_err(|e| e.to_string())?;
+            dues += billing::room_line_total_kobo(rate, discount, nights);
+            rooms.push(number);
+        }
+        let (deposits, payouts): (i64, i64) = conn
+            .query_row(
+                "SELECT
+                    COALESCE(SUM(CASE WHEN category = 'deposit' THEN amount_kobo ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN category = 'payout' THEN amount_kobo ELSE 0 END), 0)
+                 FROM payments WHERE booking_id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        let (_, balance) = billing::folio_totals_kobo(dues, 0, 0, 0, deposits, payouts);
+        out.push(json!({
+            "id": id, "code": code, "guest": guest, "status": status,
+            "checkIn": check_in, "checkOut": check_out,
+            "adults": adults, "nights": nights,
+            "discountPerNight": discount, "rooms": rooms.join(", "),
+            "totalDues": dues, "balance": balance
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+/// Record one payment (addendum 4.1 rules 11 and 12). Append-only: a
+/// correction is a new reversing entry with a reason, never an edit.
+#[tauri::command]
+pub fn payment_record(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
+    let category = payload["category"].as_str().unwrap_or("");
+    if !matches!(category, "deposit" | "payout") {
+        return Err("Category must be Deposit or Payout".into());
+    }
+    let method = payload["method"].as_str().unwrap_or("");
+    if !matches!(method, "cash" | "pos" | "transfer") {
+        return Err("Method must be Cash, Point of Sale or Transfer".into());
+    }
+    let amount = payload["amountKobo"].as_i64().unwrap_or(0);
+    if amount <= 0 {
+        return Err("Amount must be greater than zero".into());
+    }
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT id FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![booking_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Booking not found".into());
+    }
+    let pid = uuid_v7();
+    let paid_at = payload["paidAt"].as_str().unwrap_or("").to_string();
+    let details = payload["details"].as_str().unwrap_or("").to_string();
+    let recorded_by = payload["recordedBy"].as_str().unwrap_or("").to_string();
+    conn.execute(
+        "INSERT INTO payments (id, booking_id, category, method, amount_kobo, details, paid_at, recorded_by, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![pid, booking_id, category, method, amount, details, paid_at, recorded_by, now_utc(), node_id(&conn)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &conn,
+        &recorded_by,
+        "payment.record",
+        "payment",
+        &pid,
+        payload["reason"].as_str().unwrap_or(""),
+        None,
+        Some(&payload),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": pid }))
 }
