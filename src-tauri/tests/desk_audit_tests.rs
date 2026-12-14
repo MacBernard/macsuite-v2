@@ -348,7 +348,7 @@ fn stage1_room_change_refuses_an_out_of_order_target() {
     let br_id = booking_room_of(&conn, &id);
     conn.execute("UPDATE rooms SET state='out_of_order' WHERE id='r102'", []).unwrap();
     let tok = session(&conn, "manager");
-    let err = booking_change_room_impl(&mut conn, id, br_id, "r102".into(), tok).unwrap_err();
+    let err = booking_change_room_impl(&mut conn, id.clone(), br_id, "r102".into(), tok).unwrap_err();
     assert!(err.contains("out of order"), "got: {err}");
     // The refused move leaves nothing behind.
     assert_eq!(nights_on_room(&conn, &id, "r101"), vec![day(6), day(7)]);
