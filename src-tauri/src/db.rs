@@ -411,6 +411,16 @@ pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> 
 }
 
 pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<Value> {
+    // One hotel, one setup: once a completed profile exists this command is
+    // closed. It must never wipe rooms, room types, staff or any operational
+    // data on a live hotel; corrections go through profile_update instead.
+    let done: Option<i64> = conn
+        .query_row("SELECT 1 FROM hotel_profile WHERE setup_complete = 1 LIMIT 1", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if done.is_some() {
+        return Err("This hotel is already set up. Sign in and make changes in Hotel settings instead.".into());
+    }
     let profile = &payload["profile"];
     let name = profile["hotelName"].as_str().unwrap_or("Hotel");
     let tagline = profile["tagline"].as_str().unwrap_or("");
