@@ -171,18 +171,18 @@ await step("new booking", async () => {
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "New booking" }).first().click();
   await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Guest");
   await fillField("Phone", "08011112222");
   await page.getByRole("button", { name: /101 ·/ }).first().click();
   await page.waitForTimeout(400);
   await shot("new-booking");
   await page.getByRole("button", { name: "Save booking" }).first().click();
-  // A fresh booking holds its room as a reservation until check-in, so it
-  // lists on the Reservations screen, not in the in-house/departed list.
-  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(2000);
+  await shot("after-save");
+  // A successful save opens the booking's own detail drawer, whose title
+  // carries the MS- code; a failed save leaves the form open with the error.
   await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
-  await page.waitForTimeout(1000);
-  await page.getByText("CI Guest").first().click();
   await page.waitForTimeout(1000);
   await shot("booking-card");
 });
@@ -193,7 +193,7 @@ await step("check in", async () => {
   await page.waitForTimeout(1500);
   await shot("checked-in");
   const body = await page.locator("body").innerText();
-  if (!/In-house/.test(body)) throw new Error("the stay did not move to In-house");
+  if (!/Checked in/i.test(body)) throw new Error("the stay did not move to Checked in");
 });
 
 // ---- Post a charge by picking a menu item; the price fills itself ----
