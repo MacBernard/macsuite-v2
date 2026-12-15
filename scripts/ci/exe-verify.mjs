@@ -180,11 +180,21 @@ await step("new booking", async () => {
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.waitForTimeout(2000);
   await shot("after-save");
-  // A successful save opens the booking's own detail drawer, whose title
-  // carries the MS- code; a failed save leaves the form open with the error.
-  await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
+  // Dump what the window actually shows right after the save, then read the
+  // Diagnostics page so the recorded last backend error lands in the log.
+  const afterSave = await page.locator("body").innerText();
+  console.log("PAGE-AFTER-SAVE:", afterSave.replace(/\s+/g, " ").slice(0, 1200));
+  await page.getByText("Diagnostics", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await shot("diag-after-save");
+  // A saved reservation lists on the Reservations screen; open its card from there.
+  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await shot("reservations-after-save");
+  await page.getByText("CI Guest").first().click();
   await page.waitForTimeout(1000);
   await shot("booking-card");
+  await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
 });
 
 // ---- Check in on the real exe ----
