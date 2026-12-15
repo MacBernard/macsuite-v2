@@ -1708,6 +1708,7 @@ pub fn payment_record_impl(conn: &mut Connection, payload: Value, token: String)
         Some(&payload),
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": pid }))
 }
 
@@ -1765,6 +1766,7 @@ pub fn charge_add_impl(conn: &mut Connection, payload: Value, token: String) -> 
         Some(&payload),
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": cid }))
 }
 
@@ -1802,6 +1804,7 @@ pub fn charge_delete_impl(conn: &mut Connection, id: String, token: String) -> C
         None,
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "bookingId": booking_id }))
 }
 
