@@ -192,6 +192,16 @@ await step("new booking", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Guest");
   await fillField("Phone", "08011112222");
+  // Issue 10: the State field suggests Nigeria's 36 states and the FCT as
+  // the desk types; opening it on an empty field lists all of them. Pick
+  // Gombe from the list and check the value lands in the field.
+  await fillField("State", "Go");
+  const stateList = page.getByRole("listbox");
+  await stateList.waitFor({ state: "visible", timeout: 8000 });
+  await shot("state-autocomplete");
+  await stateList.getByRole("option", { name: "Gombe", exact: true }).first().click({ timeout: 8000 });
+  const stateVal = await page.getByLabel("State", { exact: true }).first().inputValue();
+  if (stateVal !== "Gombe") throw new Error(`State autocomplete did not fill Gombe (value: ${stateVal})`);
   await page.getByRole("button", { name: /101 ·/ }).first().click();
   await page.waitForTimeout(400);
   await shot("new-booking");

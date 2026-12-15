@@ -3,6 +3,7 @@ import { guestGet, guestUpdate, bookingGet, paymentRecord, profileGet, sessionUs
 import { Button } from "./ui/button";
 import { DataTable, Td, Th } from "./ui/table";
 import { Drawer } from "./ui/dialog";
+import { StateAutocomplete } from "./StateAutocomplete";
 import { Field, Input, Select } from "./ui/input";
 import { Badge } from "./ui/badge";
 import { naira, toKobo } from "../lib/utils";
@@ -252,6 +253,8 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
                     </Select>
+                  ) : k[0] === "state" ? (
+                    <StateAutocomplete value={detailForm[k[0]]} onChange={v => setDetailForm({ ...detailForm, [k[0]]: v })} />
                   ) : (
                     <Input value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })} />
                   )}

@@ -4,6 +4,7 @@ import { getCoreRowModel, getFilteredRowModel, useReactTable, type ColumnDef } f
 import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
+import { StateAutocomplete } from "../components/StateAutocomplete";
 import { Field, Input, Select } from "../components/ui/input";
 import { Badge } from "../components/ui/badge";
 import GuestProfile from "../components/GuestProfile";
@@ -115,6 +116,8 @@ export default function Guests() {
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                 </Select>
+              ) : k === "state" ? (
+                <StateAutocomplete value={form[k]} onChange={v => setForm({ ...form, [k]: v })} />
               ) : (
                 <Input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} placeholder={k === "country" ? "Nigeria" : undefined} />
               )}

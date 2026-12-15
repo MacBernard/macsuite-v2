@@ -10,6 +10,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
+import { StateAutocomplete } from "../components/StateAutocomplete";
 import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
@@ -553,6 +554,8 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                 </Select>
+              ) : k === "state" ? (
+                <StateAutocomplete value={guestForm[k]} onChange={v => setGuestForm({ ...guestForm, [k]: v })} />
               ) : (
                 <Input value={guestForm[k]} onChange={e => setGuestForm({ ...guestForm, [k]: e.target.value })} />
               )}
@@ -954,7 +957,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
               <option value="Female">Female</option>
             </Select>
           </Field>
-          <Field label="State"><Input value={guest.state} onChange={e => setGuest({ ...guest, state: e.target.value })} placeholder="Gombe" /></Field>
+          <Field label="State"><StateAutocomplete value={guest.state} onChange={v => setGuest({ ...guest, state: v })} placeholder="Gombe" /></Field>
           <Field label="Country"><Input value={guest.country} onChange={e => setGuest({ ...guest, country: e.target.value })} placeholder="Nigeria" /></Field>
           {matchedGuest && <div className="col-span-2 rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">Returning guest: {matchedGuest}. Saving keeps this one record and adds the stay.</div>}
         </div>
