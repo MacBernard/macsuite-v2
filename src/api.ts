@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { mockInvoke } from "./dev/mock";
-
 // Every identifier is a UUID string; every amount is integer kobo.
 // Under Tauri these go to the Rust commands. In a plain browser
 // (vite dev / preview) they go to the dev bridge in src/dev/mock.ts
 // so the real UI can be exercised and screenshotted without the shell.
+
+import { recordError } from "./lib/lastError";
 
 declare global {
   interface Window { __TAURI_INTERNALS__?: unknown }
@@ -23,13 +23,28 @@ export const sessionUser = () => SESSION_USER;
 let SESSION_TOKEN = "";
 export const setSessionToken = (t: string) => { SESSION_TOKEN = t; };
 
-export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") || cmd.startsWith("staff_list") || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") || cmd.startsWith("staff_list") || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
     merged.token = SESSION_TOKEN;
   }
-  if (IS_TAURI) return invoke<T>(cmd, merged);
-  return mockInvoke<T>(cmd, merged);
+  if (IS_TAURI) {
+    try {
+      return await invoke<T>(cmd, merged);
+    } catch (e) {
+      recordError(cmd, String(e));
+      throw e;
+    }
+  }
+  // The dev bridge exists only under the Vite dev server. It is imported
+  // dynamically and behind a dev-only flag, so a production build emits no
+  // mock chunk at all and a plain production page refuses to fake data.
+  if (import.meta.env.DEV) {
+    const { mockInvoke } = await import("./dev/mock");
+    return mockInvoke<T>(cmd, merged) as Promise<T>;
+  }
+  recordError(cmd, "backend unavailable: the MacSuite shell is not running");
+  throw new Error(`Backend unavailable: "${cmd}" needs the MacSuite shell.`);
 }
 
 export type ProfilePayload = {
@@ -40,6 +55,8 @@ export type ProfilePayload = {
   laundryItems?: { name: string; service: string; price: number }[];
 };
 
+export type DbInfo = { app: string; schema_version: string; node_id: string; sqlite_version: string };
+export const dbInfo = () => call<DbInfo>("db_info");
 export const getState = () => call<{ setup_complete: boolean; hotel_name: string }>("setup_get_state");
 export const completeSetup = (payload: ProfilePayload) => call("setup_complete", { payload });
 export const login = (username: string, password: string) =>

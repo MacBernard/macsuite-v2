@@ -25,6 +25,7 @@ pub fn run() {
             db::setup_complete,
             db::login,
             db::profile_get,
+            db::db_info,
             desk::profile_update,
             db::prefs_get,
             db::prefs_set,

@@ -20,6 +20,8 @@ import Housekeeping from "./screens/Housekeeping";
 import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import { Sidebar, type NavKey } from "./components/Sidebar";
+import Diagnostics from "./screens/Diagnostics";
+import ErrorBanner from "./components/ErrorBanner";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import HotelDetails from "./components/HotelDetails";
 import { Button } from "./components/ui/button";
@@ -32,7 +34,8 @@ const TITLES: Record<NavKey, [string, string]> = {
   housekeeping: ["Housekeeping", "Room servicing tasks and timing"],
   guests: ["Guests", "This hotel's guest book"],
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
-  keycards: ["Keycards", "Smart keys issued, active and expired"]
+  keycards: ["Keycards", "Smart keys issued, active and expired"],
+  diagnostics: ["Diagnostics", "Build, database and the last backend error"]
 };
 
 export default function App() {
@@ -189,12 +192,15 @@ export default function App() {
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
+          {nav === "diagnostics" && <Diagnostics />}
         </main>
 
         <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">
           Designed &amp; Developed By MacBernard Soft Solutions · {VERSION_LABEL} · {BUILD_INFO}
         </footer>
       </div>
+
+      <ErrorBanner />
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />
 

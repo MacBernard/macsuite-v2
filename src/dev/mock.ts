@@ -189,6 +189,8 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
   const p = args as RecordPayload;
   switch (cmd) {
 
+    case "db_info":
+      return { app: "MacSuite v2.0.0 (Foundation)", schema_version: "7", node_id: "dev-bridge", sqlite_version: "dev bridge" } as T;
     case "profile_get":
       return { ...state.profile } as T;
 

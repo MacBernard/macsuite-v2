@@ -406,6 +406,27 @@ type CmdResult<T> = Result<T, String>;
 /// Who may change rates and room configuration: the hotel's manager only.
 const ADMIN_ROLES: [&str; 1] = ["Manager"];
 
+/// What the Diagnostics screen shows: which build is running and exactly
+/// which schema vintage this database is on, so a support question ("is the
+/// installed build current? did this database migrate?") is answerable on
+/// site instead of by guesswork.
+#[tauri::command]
+pub fn db_info(db: tauri::State<Db>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    let schema_version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
+        .unwrap_or_default();
+    let node_id: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+        .unwrap_or_default();
+    Ok(json!({
+        "app": APP_VERSION,
+        "schema_version": schema_version,
+        "node_id": node_id,
+        "sqlite_version": rusqlite::version().to_string()
+    }))
+}
+
 #[tauri::command]
 pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
