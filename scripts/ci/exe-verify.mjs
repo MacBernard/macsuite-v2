@@ -35,13 +35,42 @@ async function step(name, fn) {
   }
 }
 
+async function portUp() {
+  try {
+    const r = await fetch(`${CDP}/json/version`);
+    return r.ok;
+  } catch { return false; }
+}
+
 async function waitCdp() {
+  // Grace for the instance the launch step already started.
+  for (let i = 0; i < 15; i++) {
+    if (await portUp()) return;
+    await sleep(1000);
+  }
+  // The launch-step instance never exposed the port: kill it and start the
+  // exe ourselves with the WebView2 debug arguments in THIS process env, so
+  // the driver is self-sufficient regardless of how the launch step ran.
+  if (process.platform === "win32") {
+    const cp = await import("node:child_process");
+    try { cp.execSync("taskkill /IM macsuite.exe /F", { stdio: "ignore" }); } catch {}
+    await sleep(2000);
+    const exe = process.env.MACSUITE_EXE || "src-tauri/target/release/macsuite.exe";
+    const child = cp.spawn(exe, [], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222",
+        WEBVIEW2_USER_DATA_FOLDER: process.env.WEBVIEW2_USER_DATA_FOLDER || "wv2-profile",
+      },
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+  }
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    try {
-      const r = await fetch(`${CDP}/json/version`);
-      if (r.ok) return;
-    } catch {}
+    if (await portUp()) return;
     await sleep(1000);
   }
   throw new Error("the built exe never exposed its debug port; is WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set?");

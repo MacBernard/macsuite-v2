@@ -87,10 +87,13 @@ jobs:
 
       - name: Launch the built exe with remote debugging
         shell: pwsh
+        env:
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
+          WEBVIEW2_USER_DATA_FOLDER: ${{ github.workspace }}\wv2-profile
         run: |
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
           Start-Process -FilePath "src-tauri\target\release\macsuite.exe"
           Start-Sleep -Seconds 5
+          Get-Process macsuite -ErrorAction SilentlyContinue | Select-Object Id,ProcessName | Format-Table | Out-String
 
       - name: Run real-exe verification (drives the real window)
         shell: pwsh
