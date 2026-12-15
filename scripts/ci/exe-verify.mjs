@@ -1,0 +1,204 @@
+// Real-exe verification driver (Benedict's standard, Dec 15 2026).
+// Connects to the running macsuite.exe (WebView2 remote debugging) and
+// drives the real window end to end: setup wizard, sign-in, Diagnostics,
+// a booking created in the UI, check-in, a posted charge, a recorded
+// payment, and the guest documents. Every step screenshots the real
+// window; any failure fails the run, so a feature is never reported done
+// from a mock.
+import { chromium } from "playwright-core";
+import { setTimeout as sleep } from "node:timers/promises";
+import fs from "node:fs";
+
+const CDP = "http://127.0.0.1:9222";
+const SHOTS = "verify-shots";
+fs.mkdirSync(SHOTS, { recursive: true });
+let shotIndex = 0;
+const results = [];
+let page;
+
+const shot = async (name) => {
+  shotIndex++;
+  const file = `${SHOTS}/${String(shotIndex).padStart(2, "0")}-${name}.png`;
+  await page.screenshot({ path: file });
+  console.log(`shot  ${file}`);
+};
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push(`PASS ${name}`);
+    console.log(`PASS  ${name}`);
+  } catch (e) {
+    results.push(`FAIL ${name}: ${String(e.message || e)}`);
+    console.error(`FAIL  ${name}: ${e.message}`);
+    try { await shot(`FAIL-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`); } catch {}
+  }
+}
+
+async function waitCdp() {
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${CDP}/json/version`);
+      if (r.ok) return;
+    } catch {}
+    await sleep(1000);
+  }
+  throw new Error("the built exe never exposed its debug port; is WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set?");
+}
+
+// Fill the input inside the Field whose visible label matches.
+async function fillField(label, value) {
+  const byLabel = page.getByLabel(label, { exact: true });
+  if (await byLabel.count()) return byLabel.first().fill(value);
+  const row = page.locator("label", { hasText: label }).first();
+  if (await row.count()) {
+    const inp = row.locator("input");
+    if (await inp.count()) return inp.first().fill(value);
+  }
+  const wrap = page.locator("div", { hasText: label }).locator("input").last();
+  if (await wrap.count()) return wrap.fill(value);
+  throw new Error(`no input found for label "${label}"`);
+}
+
+await waitCdp();
+const browser = await chromium.connectOverCDP(CDP);
+const context = browser.contexts()[0] ?? (await browser.waitForEvent("context", { timeout: 30000 }));
+page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 30000 }));
+await page.waitForLoadState("domcontentloaded");
+
+// ---- Setup wizard on the real exe ----
+await step("setup: hotel details", async () => {
+  await page.getByPlaceholder("e.g. Cactus Hotel Gombe").fill("CI Verify Hotel", { timeout: 30000 });
+  await shot("setup-hotel");
+  await page.getByRole("button", { name: "Continue" }).first().click();
+});
+await step("setup: colours", async () => {
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Continue" }).first().click();
+});
+await step("setup: features", async () => {
+  await page.waitForTimeout(500);
+  await shot("setup-features");
+  await page.getByRole("button", { name: "Continue" }).first().click();
+});
+await step("setup: rooms", async () => {
+  await page.waitForTimeout(500);
+  await page.getByPlaceholder("Type name").first().fill("Standard");
+  await page.getByPlaceholder(/Rate per night/).first().fill("20000");
+  await page.getByRole("button", { name: "+ Room" }).first().click();
+  await page.getByPlaceholder("Room number").first().fill("101");
+  await shot("setup-rooms");
+  await page.getByRole("button", { name: "Continue" }).first().click();
+});
+await step("setup: staff", async () => {
+  await page.waitForTimeout(500);
+  await page.getByPlaceholder("Full name").first().fill("CI Manager");
+  await page.getByPlaceholder("Username").first().fill("manager");
+  await page.getByPlaceholder("Password").first().fill("ci-pass-1");
+  await page.locator("select").first().selectOption("Manager");
+  await shot("setup-staff");
+  await page.getByRole("button", { name: "Continue" }).first().click();
+});
+await step("setup: finish", async () => {
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Finish setup" }).first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 60000 });
+  await shot("setup-done");
+});
+
+// ---- Sign in on the real exe ----
+await step("sign in", async () => {
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await shot("login");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  await shot("app-home");
+});
+
+// ---- Diagnostics: build number, database version, last error ----
+await step("diagnostics page", async () => {
+  await page.getByText("Diagnostics", { exact: true }).first().click();
+  await page.getByText("Schema version").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  await shot("diagnostics");
+  const body = await page.locator("body").innerText();
+  if (!/Schema version/.test(body)) throw new Error("schema version not shown");
+  if (!/build 20/.test(body)) throw new Error("build number not shown");
+  if (!new RegExp("Schema version[\\s\\S]{0,40}\\b7\\b").test(body)) throw new Error("database schema version is not 7");
+});
+
+// ---- New booking, created in the UI ----
+await step("new booking", async () => {
+  await page.getByText("Bookings", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await fillField("Full name", "CI Guest");
+  await fillField("Phone", "08011112222");
+  await page.getByRole("button", { name: /101 ·/ }).first().click();
+  await page.waitForTimeout(400);
+  await shot("new-booking");
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  await shot("booking-card");
+});
+
+// ---- Check in on the real exe ----
+await step("check in", async () => {
+  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("checked-in");
+  const body = await page.locator("body").innerText();
+  if (!/In-house/.test(body)) throw new Error("the stay did not move to In-house");
+});
+
+// ---- Post a charge ----
+await step("post charge", async () => {
+  await page.getByRole("button", { name: "Add charge" }).first().click();
+  await page.waitForTimeout(500);
+  await fillField("Amount", "2500");
+  await fillField("Description", "2 x Coke");
+  await shot("charge-form");
+  await page.getByRole("button", { name: "Post charge" }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("charge-posted");
+});
+
+// ---- Record a payment ----
+await step("record payment", async () => {
+  await page.getByRole("button", { name: "Make payment" }).first().click();
+  await page.waitForTimeout(500);
+  await fillField("Amount", "10000");
+  await shot("payment-form");
+  await page.getByRole("button", { name: "Save payment" }).first().click();
+  await page.getByRole("button", { name: "Yes", exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await shot("payment-recorded");
+});
+
+// ---- The guest documents render from real data ----
+for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
+  await step(`document: ${doc}`, async () => {
+    await page.getByRole("button", { name: doc, exact: true }).first().click();
+    await page.waitForTimeout(1000);
+    await shot(doc.replace(/\s+/g, "-").toLowerCase());
+    const body = await page.locator("body").innerText();
+    if (!/CI Guest/.test(body)) throw new Error(`${doc} does not show the guest`);
+    await page.getByRole("button", { name: "Close document" }).first().click();
+    await page.waitForTimeout(500);
+  });
+}
+
+const failed = results.filter((r) => r.startsWith("FAIL"));
+console.log("\n==== real-exe verification summary ====");
+for (const r of results) console.log(r);
+console.log(`=======================================`);
+if (failed.length) {
+  console.error(`${failed.length} step(s) failed; the feature is NOT done on the real exe.`);
+  process.exit(1);
+}
+console.log("All steps passed on the real exe.");
