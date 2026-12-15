@@ -564,6 +564,7 @@ await step("accounting expenditure", async () => {
   await fillField("Item", "Detergent");
   await fillField("Qty", "2");
   await fillField("Unit cost", "3500");
+  await fillField("Description", "Detergent");
   await shot("accounting-form");
   await page.getByRole("button", { name: "Save expenditure" }).first().click();
   await page.waitForTimeout(1500);
