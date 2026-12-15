@@ -1896,7 +1896,7 @@ pub fn housekeeping_list_impl(conn: &Connection) -> CmdResult<Value> {
                 "task": r.get::<_, String>(4)?,
                 "status": r.get::<_, String>(5)?,
                 "assignedTo": r.get::<_, String>(6)?,
-                "assignee": r.get::<_, String>(7)?,
+                "assignee": r.get::<_, Option<String>>(7)?.unwrap_or_default(),
                 "notes": r.get::<_, String>(8)?,
                 "startedAt": r.get::<_, Option<String>>(9)?,
                 "completedAt": r.get::<_, Option<String>>(10)?,
