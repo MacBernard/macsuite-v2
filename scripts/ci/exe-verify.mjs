@@ -356,12 +356,12 @@ await step("guest-card document", async () => {
     console.log("DOC-OPEN: page did NOT respond within 3s; window frozen after the document opened");
     throw new Error("the window froze after the guest-card document opened");
   }
-  // DOC-CLOSE probe: the fail screenshots show Close document plainly on
-  // screen while this waitFor times out, so dump what the DOM and the
-  // accessibility tree actually hold before waiting (runs 49567327763 +
-  // 49578803458, Dec 15 2026).
+  // DOC-CLOSE probe finding (run 49586451246, push 7245a8b): the button is
+  // in the DOM, visible at a real box, but aria-hidden="yes" (the Radix
+  // drawer marks content outside its portal), so the role selector matched
+  // 0 buttons. The DOM-text locator below bypasses the a11y tree.
   {
-    const closers = page.getByRole("button", { name: "Close document" });
+    const closers = page.locator("button", { hasText: "Close document" });
     const n = await closers.count();
     console.log("DOC-CLOSE: buttons matching \"Close document\":" , n);
     for (let i = 0; i < Math.min(n, 4); i++) {
@@ -381,10 +381,11 @@ await step("guest-card document", async () => {
     });
     console.log("DOC-CLOSE raw:", raw);
   }
-  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 10000 });
+  const closeDoc = page.locator("button", { hasText: "Close document" }).first();
+  await closeDoc.waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-invoice-panel");
-  await page.getByRole("button", { name: "Close document" }).first().click();
-  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "detached", timeout: 10000 });
+  await closeDoc.click();
+  await closeDoc.waitFor({ state: "detached", timeout: 10000 });
   await shot("guest-card-invoice-closed");
 });
 const failed = results.filter((r) => r.startsWith("FAIL"));
