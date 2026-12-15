@@ -57,6 +57,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const [stayPayOpen, setStayPayOpen] = useState(false);
   const [stayPayConfirm, setStayPayConfirm] = useState(false);
   const [stayPay, setStayPay] = useState({ amount: "", category: "deposit", method: "cash", details: "" });
+  const [stayPayMsg, setStayPayMsg] = useState("");
 
   const load = async (id: string) => {
     setError("");
@@ -71,7 +72,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   useEffect(() => { if (guestId) load(guestId); else setData(null); }, [guestId]);
 
   useEffect(() => {
-    setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false);
+    setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false); setStayPayMsg("");
     setStayDetail(null); setStayProfile(null);
     if (!bookingId) return;
     (async () => {
@@ -94,9 +95,15 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         paidAt: new Date().toISOString(), recordedBy: sessionUser() || "Reception"
       });
       setStayPayOpen(false); setStayPayConfirm(false); setStayPay({ amount: "", category: "deposit", method: "cash", details: "" });
-      setStayDetail((await bookingGet(bookingId)) as unknown as BookingDetail);
+      // The save must say so: name the amount recorded and the balance it
+      // left behind (issue 7, Benedict Dec 15 2026).
+      const fresh = (await bookingGet(bookingId)) as unknown as BookingDetail;
+      setStayDetail(fresh);
       if (guestId) await load(guestId);
-    } catch (e) { setError(String(e)); }
+      const freshDeposits = (fresh.payments ?? []).filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+      const freshPayouts = (fresh.payments ?? []).filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+      setStayPayMsg(`Payment of ${naira(toKobo(stayPay.amount))} recorded · balance now ${naira(fresh.bill.totalBills - freshDeposits + freshPayouts)}.`);
+    } catch (e) { setError(String(e)); setStayPayMsg(""); }
     setStayBusy(false);
   };
 
@@ -216,11 +223,15 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" onClick={() => setStayDoc(stayDoc === "bill" ? null : "bill")}>Guest bill</Button>
                   <Button size="sm" variant="ghost" onClick={() => setStayDoc(stayDoc === "invoice" ? null : "invoice")}>Guest invoice</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setStayPayOpen(o => !o)}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setStayPayOpen(o => !o); setStayPayMsg(""); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
                   {onOpenStay && (
                     <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
                   )}
                 </div>
+
+                {stayPayMsg && (
+                  <div className="rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{stayPayMsg}</div>
+                )}
 
                 {stayPayOpen && (
                   <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">

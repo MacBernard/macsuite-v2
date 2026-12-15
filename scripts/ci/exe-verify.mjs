@@ -295,6 +295,22 @@ for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
   });
 }
 
+// ---- Guest-card payment: the guest profile records it and says so ----
+await step("guest-card payment", async () => {
+  await page.getByText("Guest chart", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByText("CI Guest", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Make payment" }).first().click();
+  await fillField("Amount (\u20a6)", "5000");
+  await shot("guest-card-payment-form");
+  await page.getByRole("button", { name: "Save payment" }).first().click();
+  await page.getByRole("button", { name: "Yes", exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+  // The save must say so and show the balance it left (issue 7, Dec 15 2026).
+  await page.getByText(/Payment of .* recorded \u00b7 balance now/).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("guest-card-payment");
+});
+
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);
