@@ -235,6 +235,21 @@ await step("new booking", async () => {
   await page.waitForTimeout(1000);
   await shot("booking-card");
   await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
+  // Issue 11: a booking that is not checked in must print a PROFORMA
+  // INVOICE, not the guest folio. The reserved card offers the proforma
+  // (with the guest receipt) and must not offer folio/invoice/bill.
+  if (await page.getByRole("button", { name: "Guest folio" }).count())
+    throw new Error("the reserved card still offers Guest folio; it must print the proforma invoice instead (issue 11)");
+  if ((await page.getByRole("button", { name: "Proforma invoice" }).count()) !== 1)
+    throw new Error("the reserved card does not offer exactly one Proforma invoice button (issue 11)");
+  await page.getByRole("button", { name: "Proforma invoice" }).first().click();
+  await page.waitForTimeout(600);
+  await shot("proforma-invoice");
+  const proformaBody = await page.locator("body").innerText();
+  if (!/Proforma invoice \u00b7/.test(proformaBody))
+    throw new Error("the proforma invoice pane did not open on the reserved card");
+  await page.getByRole("button", { name: "Close document" }).first().click();
+  await page.waitForTimeout(500);
 }, 30000);
 
 // ---- Check in on the real exe ----
@@ -244,6 +259,12 @@ await step("check in", async () => {
   await shot("checked-in");
   const body = await page.locator("body").innerText();
   if (!/Checked in/i.test(body)) throw new Error("the stay did not move to Checked in");
+  // Issue 11, other half: with the stay in-house the guest folio is the
+  // right document again, so it comes back and the proforma goes away.
+  if (!(await page.getByRole("button", { name: "Guest folio" }).count()))
+    throw new Error("Guest folio did not return on the card after check-in (issue 11)");
+  if (await page.getByRole("button", { name: "Proforma invoice" }).count())
+    throw new Error("the Proforma invoice button is still on the card after check-in (issue 11)");
 });
 
 // ---- Post a charge by picking a menu item; the price fills itself ----
