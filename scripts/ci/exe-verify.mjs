@@ -356,6 +356,31 @@ await step("guest-card document", async () => {
     console.log("DOC-OPEN: page did NOT respond within 3s; window frozen after the document opened");
     throw new Error("the window froze after the guest-card document opened");
   }
+  // DOC-CLOSE probe: the fail screenshots show Close document plainly on
+  // screen while this waitFor times out, so dump what the DOM and the
+  // accessibility tree actually hold before waiting (runs 49567327763 +
+  // 49578803458, Dec 15 2026).
+  {
+    const closers = page.getByRole("button", { name: "Close document" });
+    const n = await closers.count();
+    console.log("DOC-CLOSE: buttons matching \"Close document\":" , n);
+    for (let i = 0; i < Math.min(n, 4); i++) {
+      const b = closers.nth(i);
+      const vis = await b.isVisible().catch((e) => "err " + String(e).slice(0, 60));
+      const box = await b.boundingBox().catch(() => null);
+      console.log("DOC-CLOSE[" + i + "] visible=" + vis + " box=" + JSON.stringify(box));
+    }
+    const raw = await page.evaluate(() => {
+      const els = [...document.querySelectorAll("button")].filter((b) => (b.textContent || "").trim().toLowerCase().includes("close"));
+      return els.map((b) => {
+        const r = b.getBoundingClientRect();
+        const cs = getComputedStyle(b);
+        const inHidden = b.closest("[aria-hidden=\"true\"]");
+        return (b.textContent || "").trim().slice(0, 24) + " rect=" + Math.round(r.width) + "x" + Math.round(r.height) + "@" + Math.round(r.x) + "," + Math.round(r.y) + " vis=" + cs.visibility + " disp=" + cs.display + " ariaHidden=" + (inHidden ? "yes" : "no");
+      }).join(" || ");
+    });
+    console.log("DOC-CLOSE raw:", raw);
+  }
   await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-invoice-panel");
   await page.getByRole("button", { name: "Close document" }).first().click();
