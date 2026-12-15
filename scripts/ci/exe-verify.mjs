@@ -176,6 +176,29 @@ await step("post charge via item dropdown", async () => {
   await shot("charge-posted");
 });
 
+// ---- Issue 6: the posted charge must actually appear ----
+// The review video showed a charge vanishing after Post: not on the card's
+// charge list, not on the bill. These steps prove the exact opposite on the
+// real exe, straight after posting.
+await step("posted charge shows on the stay card", async () => {
+  await page.waitForTimeout(800);
+  const body = await page.locator("body").innerText();
+  if (!/Jollof rice/.test(body)) throw new Error("the posted charge does not show in the stay's charge list");
+  if (!/₦4,000\.00/.test(body)) throw new Error("the posted charge's amount does not show on the stay card");
+  await shot("charge-on-card");
+});
+
+await step("posted charge lands on the guest bill", async () => {
+  await page.getByRole("button", { name: "Guest bill", exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  const body = await page.locator("body").innerText();
+  if (!/Restaurant/.test(body)) throw new Error("the guest bill has no Restaurant line for the posted charge");
+  if (!/₦4,000\.00/.test(body)) throw new Error("the posted charge amount is not on the guest bill");
+  await shot("charge-on-bill");
+  await page.getByRole("button", { name: "Close document" }).first().click();
+  await page.waitForTimeout(500);
+});
+
 // ---- Record a payment ----
 await step("record payment", async () => {
   await page.getByRole("button", { name: "Make payment" }).first().click();
