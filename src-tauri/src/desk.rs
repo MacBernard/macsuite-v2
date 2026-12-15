@@ -2,6 +2,7 @@
 //! `macsuite-core` crate (core/), which compiles and tests without Tauri
 //! anywhere (Benedict's standard, Dec 15 2026).
 pub use macsuite_core::desk::*;
+use macsuite_core::db::Db;
 use serde_json::Value;
 
 #[tauri::command]
