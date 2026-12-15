@@ -299,3 +299,7 @@ if (failed.length) {
   process.exit(1);
 }
 console.log("All steps passed on the real exe.");
+// The CDP connection keeps node's event loop alive; exit explicitly so a
+// green verification ends in seconds instead of hanging to the job cap
+// (run 49520955662 sat 50 minutes after an all-PASS summary).
+process.exit(0);
