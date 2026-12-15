@@ -66,7 +66,7 @@ export const login = (username: string, password: string) =>
   });
 export const profileGet = () => call("profile_get");
 export const prefsGet = (username: string) => call("prefs_get", { username });
-export const prefsSet = (key: string, value: string) => call("prefs_set", { key, value });
+export const prefsSet = (username: string, key: string, value: string) => call("prefs_set", { username, key, value });
 export const dashboardStats = () => call("dashboard_stats");
 export const roomsList = () => call("rooms_list");
 export const roomTypesList = () => call("room_types_list");

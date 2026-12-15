@@ -57,7 +57,7 @@ export default function App() {
   const setMode = (m: Mode) => {
     setModeState(m);
     applyTheme(paletteOf(profile), m);
-    if (user) prefsSet("mode", m).catch(() => {});
+    if (user) prefsSet(user, "mode", m).catch(() => {});
   };
 
   useEffect(() => {

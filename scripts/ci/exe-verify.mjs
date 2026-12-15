@@ -173,6 +173,12 @@ await step("sign in", async () => {
 
 // ---- Diagnostics: build number, database version, last error ----
 await step("diagnostics page", async () => {
+  // The prefs fix: switching the theme saves per user through prefs_set,
+  // which used to fail with "invalid args `username`" (Benedict's Dec 15
+  // screenshot). Click Dark mode, then read the diagnostics page: the last
+  // backend error must stay empty.
+  await page.getByRole("button", { name: "Dark mode" }).first().click();
+  await page.waitForTimeout(600);
   await page.getByText("Diagnostics", { exact: true }).first().click();
   await page.getByText("Schema version").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(800);
@@ -181,6 +187,8 @@ await step("diagnostics page", async () => {
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
   if (!new RegExp("schema version[\\s\\S]{0,40}\\b7\\b", "i").test(body)) throw new Error("database schema version is not 7");
+  if (/invalid args|missing required key/.test(body))
+    throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
 
 // ---- New booking, created in the UI ----
@@ -250,6 +258,24 @@ await step("new booking", async () => {
     throw new Error("the proforma invoice pane did not open on the reserved card");
   await page.getByRole("button", { name: "Close document" }).first().click();
   await page.waitForTimeout(500);
+  // Issue 12: on a reservation the cancel action reads "Cancel reservation".
+  if ((await page.getByRole("button", { name: "Cancel reservation" }).count()) !== 1)
+    throw new Error("the reserved card does not offer exactly one Cancel reservation button (issue 12)");
+  if (await page.getByRole("button", { name: "Cancel booking" }).count())
+    throw new Error("the reserved card still says Cancel booking; on a reservation it must read Cancel reservation (issue 12)");
+  // Issue 13: the two date actions say what each does before you use them.
+  await page.getByRole("button", { name: "Extend stay" }).first().click();
+  await page.waitForTimeout(400);
+  if (!/adds nights/.test(await page.locator("body").innerText()))
+    throw new Error("the Extend stay panel does not say it pushes the check-out later and adds nights (issue 13)");
+  await page.getByRole("button", { name: "Close", exact: true }).last().click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Move dates" }).first().click();
+  await page.waitForTimeout(400);
+  if (!/whole stay/.test(await page.locator("body").innerText()))
+    throw new Error("the Move dates panel does not say it shifts the whole stay (issue 13)");
+  await page.getByRole("button", { name: "Close", exact: true }).last().click();
+  await page.waitForTimeout(300);
 }, 30000);
 
 // ---- Check in on the real exe ----

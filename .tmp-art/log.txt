@@ -1,0 +1,81 @@
+shot  verify-shots/01-setup-hotel.png
+PASS  setup: hotel details
+PASS  setup: colours
+shot  verify-shots/02-setup-features.png
+PASS  setup: features
+shot  verify-shots/03-setup-rooms.png
+PASS  setup: rooms
+shot  verify-shots/04-setup-staff.png
+PASS  setup: staff
+shot  verify-shots/05-setup-done.png
+PASS  setup: finish
+shot  verify-shots/06-login.png
+shot  verify-shots/07-app-home.png
+PASS  sign in
+shot  verify-shots/08-diagnostics.png
+PASS  diagnostics page
+shot  verify-shots/09-state-autocomplete.png
+shot  verify-shots/10-new-booking.png
+shot  verify-shots/11-after-save.png
+PAGE-AFTER-SAVE: MacSuite CI Verify Hotel Search Ctrl K FRONT DESK Room rack Bookings Rooms Reservations Housekeeping Guests Guest chart Diagnostics manager MacSuite v2.0.0 (Foundation) Reservations Upcoming arrivals holding rooms New booking MACSUITE V2.0.0 (FOUNDATION) CODE GUEST ARRIVING DEPARTING NIGHTS ROOMS STATUS MS-01A2-10001 CI Guest 2026-12-15 2026-12-16 1 1 Reserved Designed & Developed By MacBernard Soft Solutions · MacSuite v2.0.0 (Foundation) · build 2026-12-15 (4a9f26d) MS-01A2-10001 · CI Guest Reserved · 2026-12-15 to 2026-12-16 · 1 night(s) · 08011112222 Proforma invoice Guest receipt Add charge Make payment Check in Cancel booking Extend stay Move dates GUEST Edit details Name CI Guest Phone 08011112222 Email - Address - ID - Gender - State Gombe Country Nigeria Guest type Reservation Guests (adults) 1 ROOMS ROOM TYPE RATE / NIGHT 101 Standard ₦20,000.00 Change room BILL (VAT-INCLUSIVE RATES, DISCOUNT PER NIGHT, VAT BY DIVISION) LINE NIGHTS PER NIGHT GROSS LINE TOTAL 101 (Standard) 1 ₦20,000.00 ₦20,000.00 Total room charges (VAT-inclusive) ₦20,000.00 Total bills ₦20,000.00 VAT 7.5% (extracted once, by division) ₦1,395.35 Net ₦18,604.65 OTHER CHARGES · BAR, RESTAURANT, LAUNDRY POST
+shot  verify-shots/12-diag-after-save.png
+shot  verify-shots/13-reservations-after-save.png
+shot  verify-shots/14-booking-card.png
+PASS  new booking
+shot  verify-shots/15-checked-in.png
+PASS  check in
+shot  verify-shots/16-menu-item-added.png
+shot  verify-shots/17-charge-posted.png
+PASS  post charge via item dropdown
+shot  verify-shots/18-charge-on-card.png
+PASS  posted charge shows on the stay card
+shot  verify-shots/19-charge-on-bill.png
+PASS  posted charge lands on the guest bill
+shot  verify-shots/20-payment-form.png
+shot  verify-shots/21-payment-recorded.png
+PASS  record payment
+shot  verify-shots/22-guest-bill.png
+PASS  document: Guest bill
+shot  verify-shots/23-guest-folio.png
+PASS  document: Guest folio
+shot  verify-shots/24-guest-invoice.png
+PASS  document: Guest invoice
+shot  verify-shots/25-guest-card-payment-form.png
+shot  verify-shots/26-guest-card-payment.png
+PASS  guest-card payment
+DOC-OPEN: page responsive, 3 ms
+DOC-CLOSE: buttons matching "Close document": 1
+DOC-CLOSE[0] visible=true box={"x":320.390625,"y":8,"width":115.609375,"height":28}
+DOC-CLOSE raw: Close document rect=116x28@320,8 vis=visible disp=flex ariaHidden=yes
+shot  verify-shots/27-guest-card-invoice-panel.png
+DOC-HIT at the button centre: the button itself
+DOC-AFTER-CLICK: pane closed on click
+shot  verify-shots/28-guest-card-invoice-closed.png
+DOC-CARD-OPEN after close: 1
+PASS  guest-card document
+shot  verify-shots/29-guest-card-extend-stay.png
+PASS  guest-card extend stay
+
+==== real-exe verification summary ====
+PASS setup: hotel details
+PASS setup: colours
+PASS setup: features
+PASS setup: rooms
+PASS setup: staff
+PASS setup: finish
+PASS sign in
+PASS diagnostics page
+PASS new booking
+PASS check in
+PASS post charge via item dropdown
+PASS posted charge shows on the stay card
+PASS posted charge lands on the guest bill
+PASS record payment
+PASS document: Guest bill
+PASS document: Guest folio
+PASS document: Guest invoice
+PASS guest-card payment
+PASS guest-card document
+PASS guest-card extend stay
+=======================================
+All steps passed on the real exe.

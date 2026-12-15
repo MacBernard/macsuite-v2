@@ -522,7 +522,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         {b.status === "reserved" && (
           <>
             <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
-            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel booking</Button>
+            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel reservation</Button>
           </>
         )}
         {b.status === "checked_in" && (
@@ -530,9 +530,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         )}
         {(b.status === "reserved" || b.status === "checked_in") && (
           <>
-            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
+            <Button size="sm" variant="ghost" className="min-w-32" title="Push the check-out later: adds nights, the check-in date stays" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
             {b.status === "reserved" && (
-              <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
+              <Button size="sm" variant="ghost" className="min-w-32" title="Shift the whole stay to new dates: same nights and rate" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
             )}
           </>
         )}
@@ -737,6 +737,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
       {extendOpen && (
         <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
+          <p className="mb-3 text-xs text-muted">This pushes the check-out later and adds nights; the check-in date stays where it is. To move the whole stay instead, use Move dates.</p>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="New check-out date">
               <Input type="date" value={newCheckOut} min={b.checkOut} onChange={e => setNewCheckOut(e.target.value)} />
@@ -751,6 +752,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
       {moveOpen && (
         <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Move reservation dates</h3>
+          <p className="mb-3 text-xs text-muted">This shifts the whole stay to new dates; the number of nights and the rate stay the same. To add nights at the end instead, use Extend stay.</p>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="New check-in date">
               <Input type="date" value={newCheckIn} min={todayStr()} onChange={e => setNewCheckIn(e.target.value)} />
