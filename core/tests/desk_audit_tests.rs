@@ -10,6 +10,7 @@ use macsuite_core::desk::{
     profile_update_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::expenditure_add_impl;
+use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
@@ -641,4 +642,67 @@ fn accounting_expenditures_and_profit_and_loss() {
     assert_eq!(quiet["revenue"]["netKobo"].as_i64(), Some(0));
     assert_eq!(quiet["expenses"]["totalKobo"].as_i64(), Some(0));
     assert_eq!(quiet["profitKobo"].as_i64(), Some(0));
+}
+
+
+// ---- Administrator: staff accounts are created and edited only by a
+// manager, passwords hash with the login scheme, and the hotel always keeps
+// one active manager. ----
+
+#[test]
+fn staff_accounts_are_managed_by_a_manager() {
+    let mut conn = db();
+    seed(&conn);
+    let manager_token = session(&conn, "manager");
+
+    let created = staff_add_impl(&mut conn, json!({
+        "fullName": "Night Auditor", "username": "Auditor1", "role": "Reception", "password": "secret1"
+    }), manager_token.clone()).expect("a manager creates a staff account");
+    let sid = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["username"].as_str(), Some("auditor1"), "usernames file lowercase so sign-in is predictable");
+
+    // The new account signs in with the password the manager set.
+    let sign_in = macsuite_core::login_impl(&conn, "auditor1".into(), "secret1".into()).expect("login reads");
+    assert_eq!(sign_in["ok"], json!(true), "the new account signs in with its password");
+
+    assert!(
+        staff_add_impl(&mut conn, json!({
+            "fullName": "Dup", "username": "auditor1", "role": "Reception", "password": "secret2"
+        }), manager_token.clone()).is_err(),
+        "a taken username is refused"
+    );
+    assert!(
+        staff_add_impl(&mut conn, json!({
+            "fullName": "X", "username": "x1", "role": "Store Keeper", "password": "secret2"
+        }), manager_token.clone()).is_err(),
+        "a role the app does not recognise is refused"
+    );
+
+    let reception_token = session(&conn, "reception");
+    assert!(
+        staff_add_impl(&mut conn, json!({
+            "fullName": "Y", "username": "y1", "role": "Reception", "password": "secret2"
+        }), reception_token).is_err(),
+        "only a manager creates staff accounts"
+    );
+
+    // Promote the auditor, then deactivate them: two managers briefly, then one.
+    staff_update_impl(&mut conn, json!({ "id": sid, "role": "Manager" }), manager_token.clone())
+        .expect("a manager promotes another account");
+    staff_update_impl(&mut conn, json!({ "id": sid, "deactivate": true }), manager_token.clone())
+        .expect("deactivating a second manager is safe while another remains");
+
+    // The last manager protects themselves: no self-demotion, no self-deactivation.
+    assert!(
+        staff_update_impl(&mut conn, json!({ "id": "s1", "role": "Reception" }), manager_token.clone()).is_err(),
+        "a manager cannot change their own role"
+    );
+    assert!(
+        staff_update_impl(&mut conn, json!({ "id": "s1", "deactivate": true }), manager_token).is_err(),
+        "the last active manager cannot be deactivated"
+    );
+
+    // The deactivated account no longer signs in.
+    let gone = macsuite_core::login_impl(&conn, "auditor1".into(), "secret1".into()).expect("login reads");
+    assert_eq!(gone["ok"], json!(false), "a deactivated account is locked out");
 }

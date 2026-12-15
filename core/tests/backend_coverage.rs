@@ -15,6 +15,7 @@ use macsuite_core::desk::{
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::{expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl};
+use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
     memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
@@ -204,6 +205,12 @@ fn sweep(conn: &mut Connection) {
     }), tok.clone()).expect("expenditure posts on a migrated database");
     assert!(expenditure_list_impl(conn, json!({}), tok.clone()).unwrap()["entries"].as_array().unwrap().len() >= 1);
     assert!(profit_and_loss_impl(conn, json!({}), tok.clone()).unwrap().is_object(), "the P&L reads on a migrated database");
+    let new_staff = staff_add_impl(conn, json!({
+        "fullName": "Coverage Staff", "username": "coverage_staff", "role": "Reception", "password": "secret1"
+    }), tok.clone()).expect("staff_add runs on a migrated database");
+    let sid = new_staff["id"].as_str().unwrap().to_string();
+    assert!(staff_update_impl(conn, json!({ "id": sid, "fullName": "Coverage Staff Renamed" }), tok.clone())
+        .is_ok(), "staff_update runs on a migrated database");
     payment_record_impl(conn, json!({
         "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
         "details": "", "paidAt": format!("{}T10:00:00Z", today)

@@ -38,6 +38,8 @@ pub fn run() {
             db::room_type_add,
             db::room_add,
             db::staff_list,
+            db::staff_add,
+            db::staff_update,
             db::memo_add,
             db::memo_list,
             desk::guest_match,

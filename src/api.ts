@@ -73,6 +73,10 @@ export const roomTypesList = () => call("room_types_list");
 export const roomTypeAdd = (name: string, rateKobo: number) => call("room_type_add", { name, rateKobo });
 export const roomAdd = (number: string, typeName: string) => call("room_add", { number, typeName });
 export const staffList = () => call("staff_list");
+// Administrator: staff accounts. Only a manager creates or edits them; the
+// password is hashed server-side (Argon2id) and never travels back.
+export const staffAdd = (payload: Record<string, unknown>) => call("staff_add", { payload });
+export const staffUpdate = (payload: Record<string, unknown>) => call("staff_update", { payload });
 export const memoList = () => call("memo_list");
 export const memoAdd = (body: string) => call("memo_add", { body });
 

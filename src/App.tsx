@@ -21,6 +21,7 @@ import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
 import Accounting from "./screens/Accounting";
+import Administrator from "./screens/Administrator";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
 import ErrorBanner from "./components/ErrorBanner";
@@ -38,6 +39,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   payments: ["Payments", "Every deposit and payout the desk recorded"],
   accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
+  administrator: ["Administrator", "Staff accounts and access"],
   keycards: ["Keycards", "Smart keys issued, active and expired"],
   diagnostics: ["Diagnostics", "Build, database and the last backend error"]
 };
@@ -152,12 +154,14 @@ export default function App() {
       { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
+      { id: "n-administrator", label: "Administrator", hint: "Manager", run: go("administrator") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
     ];
     if (features.smartDoors) items.push({ id: "n-keycards", label: "Keycards", hint: "Front desk", run: go("keycards") });
-    return items;
-  }, [features.smartDoors]);
+    // Administration is the manager's screen; the desk does not see it.
+    return role === "Manager" ? items : items.filter(i => i.id !== "n-administrator");
+  }, [features.smartDoors, role]);
 
   if (phase === "loading") {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
@@ -171,7 +175,7 @@ export default function App() {
     <div className="flex h-screen overflow-hidden bg-bg">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
         onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} onHotelDetails={() => setDetailsOpen(true)} features={features}
-        mode={mode} onMode={setMode} />
+        mode={mode} onMode={setMode} role={role} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-4 border-b border-border bg-surface-2 px-6 py-3">
@@ -199,6 +203,7 @@ export default function App() {
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}
           {nav === "accounting" && <Accounting />}
+          {nav === "administrator" && <Administrator />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
         </main>

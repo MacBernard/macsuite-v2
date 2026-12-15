@@ -632,7 +632,7 @@ pub fn require_session(conn: &Connection, token: &str, allowed: &[&str]) -> Resu
 
 pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
     let row = conn.query_row(
-        "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
+        "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND s.deleted_at IS NULL AND p.setup_complete = 1",
         params![username],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
     );
@@ -969,6 +969,115 @@ pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
     Ok(Value::Array(out))
 }
 
+
+/// The staff accounts the app recognises. v1 carried a longer list
+/// (Administrator, Accountant, Cashier, Store Keeper); expanding it needs the
+/// role-permission map decided first, so v2 runs Manager and Reception.
+pub const STAFF_ROLES: [&str; 2] = ["Manager", "Reception"];
+
+/// Create a staff account. Manager-only: who can sign in is the hotel's own
+/// keys to the building, and the password is hashed with the same Argon2id
+/// scheme login verifies, never stored in the clear.
+pub fn staff_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &["Manager"])?;
+    let full_name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
+    if full_name.is_empty() {
+        return Err("The staff member's full name is required".into());
+    }
+    let username = payload["username"].as_str().unwrap_or("").trim().to_lowercase();
+    if username.is_empty() || username.contains(char::is_whitespace) {
+        return Err("The username must be one word with no spaces".into());
+    }
+    let role = payload["role"].as_str().unwrap_or("").trim().to_string();
+    if !STAFF_ROLES.contains(&role.as_str()) {
+        return Err(format!("Role must be one of: {}", STAFF_ROLES.join(", ")));
+    }
+    let password = payload["password"].as_str().unwrap_or("");
+    if password.chars().count() < 6 {
+        return Err("The password must be at least 6 characters".into());
+    }
+    let exists: i64 = conn
+        .query_row("SELECT COUNT(*) FROM staff WHERE username = ?1", params![username], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists > 0 {
+        return Err("That username is already taken".into());
+    }
+    let id = uuid_v7();
+    let now = now_utc();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?6,?7)",
+        params![id, full_name, username, role, hash_password(password), now, node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "staff.add", "staff", &id, payload["reason"].as_str().unwrap_or(""), None, Some(&payload))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id, "username": username, "role": role }))
+}
+
+/// Change a staff account: name, role, a password reset, or deactivation.
+/// The hotel always keeps at least one active manager, and nobody changes
+/// their own role, so the keys to the building can never be lost.
+pub fn staff_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &["Manager"])?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let (username, current_role, full_name): (String, String, String) = conn
+        .query_row(
+            "SELECT username, role, full_name FROM staff WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "That staff account does not exist".to_string())?;
+
+    let new_full_name = payload["fullName"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or(full_name);
+    let new_role = payload["role"].as_str().map(|s| s.trim().to_string()).unwrap_or(current_role.clone());
+    if !STAFF_ROLES.contains(&new_role.as_str()) {
+        return Err(format!("Role must be one of: {}", STAFF_ROLES.join(", ")));
+    }
+    let deactivate = payload["deactivate"].as_bool().unwrap_or(false);
+    let password = payload["password"].as_str().unwrap_or("");
+    if !password.is_empty() && password.chars().count() < 6 {
+        return Err("The password must be at least 6 characters".into());
+    }
+    if username == actor && new_role != current_role {
+        return Err("You cannot change your own role".into());
+    }
+    if current_role == "Manager" && (new_role != "Manager" || deactivate) {
+        let others: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM staff WHERE role = 'Manager' AND deleted_at IS NULL AND id != ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if others == 0 {
+            return Err("The hotel needs at least one active manager; add another manager first".into());
+        }
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if deactivate {
+        tx.execute(
+            "UPDATE staff SET full_name = ?2, role = ?3, password_hash = CASE WHEN ?4 = '' THEN password_hash ELSE ?5 END, deleted_at = ?6, updated_at = ?6, rev = rev + 1 WHERE id = ?1",
+            params![id, new_full_name, new_role, password, if password.is_empty() { String::new() } else { hash_password(password) }, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        tx.execute(
+            "UPDATE staff SET full_name = ?2, role = ?3, password_hash = CASE WHEN ?4 = '' THEN password_hash ELSE ?5 END, updated_at = ?6, rev = rev + 1 WHERE id = ?1",
+            params![id, new_full_name, new_role, password, if password.is_empty() { String::new() } else { hash_password(password) }, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    audit(&tx, &actor, "staff.update", "staff", &id, payload["reason"].as_str().unwrap_or(""), None, Some(&payload))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id, "role": new_role, "deactivated": deactivate }))
+}
 pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResult<Value> {
     conn.execute(
         "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",

@@ -1,8 +1,8 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Calculator, type LucideIcon } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "keycards" | "diagnostics";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "keycards" | "diagnostics";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -14,21 +14,23 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "chart", label: "Guest chart", icon: ScrollText },
   { key: "payments", label: "Payments", icon: Wallet },
   { key: "accounting", label: "Accounting", icon: Calculator },
+  { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "keycards", label: "Keycards", icon: CreditCard },
   { key: "diagnostics", label: "Diagnostics", icon: Activity }
 ];
 
 
 export function Sidebar({
-  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, onHotelDetails
+  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, onHotelDetails, role
 }: {
-  hotelName: string; user: string;
+  hotelName: string; user: string; role?: string;
   nav: NavKey; onNav: (k: NavKey) => void;
   onSearch: () => void; onExit: () => void; onHotelDetails: () => void;
   features: Record<string, boolean>;
   mode: "light" | "dark" | "system"; onMode: (m: "light" | "dark" | "system") => void;
 }) {
-  const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors);
+  // Administration is the manager's screen; the desk does not see it.
+  const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors).filter(x => x.key !== "administrator" || role === "Manager");
   return (
     <aside className="flex h-screen w-60 shrink-0 flex-col bg-brand-hover text-brand-ink">
       <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">

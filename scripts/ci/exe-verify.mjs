@@ -570,6 +570,26 @@ await step("accounting expenditure", async () => {
   if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
 });
 
+// ---- Administrator: the manager creates a staff account on the real exe
+// and reads it back in the list. ----
+await step("administrator staff account", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Administrator", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Administrator" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Add staff" }).first().click();
+  await fillField("Full name", "Test Receptionist");
+  await fillField("Username", "auditor1");
+  await fillField("Password", "testpass1");
+  await shot("administrator-form");
+  await page.getByRole("button", { name: "Save account" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("administrator-added");
+  const body = await page.locator("body").innerText();
+  if (!/auditor1/.test(body)) throw new Error("the new staff account must appear in the list");
+});
+
 // ---- The Payments tab: the ledger lists the recorded payments with the
 // day's tiles (Deposit + Payout = Balance, as v1's Transactions showed). ----
 await step("payments tab", async () => {

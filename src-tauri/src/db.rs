@@ -85,6 +85,16 @@ pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
     staff_list_impl(&conn)
 }
 #[tauri::command]
+pub fn staff_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    staff_add_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn staff_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    staff_update_impl(&mut conn, payload, token)
+}
+#[tauri::command]
 pub fn memo_add(db: tauri::State<Db>, body: String, author: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     memo_add_impl(&conn, body, author)
