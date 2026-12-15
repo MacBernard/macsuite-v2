@@ -59,6 +59,10 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const [stayPay, setStayPay] = useState({ amount: "", category: "deposit", method: "cash", details: "" });
   const [stayPayMsg, setStayPayMsg] = useState("");
   const [stayExtendOpen, setStayExtendOpen] = useState(false);
+  // Latches true when a stay panel opens and resets only when the drawer
+  // closes, so the click that closes a document cannot also dismiss the
+  // guest card through the drawer's outside-dismissal path.
+  const [stayHold, setStayHold] = useState(false);
   const [stayNewCheckOut, setStayNewCheckOut] = useState("");
   const [stayExtendMsg, setStayExtendMsg] = useState("");
 
@@ -76,7 +80,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
 
   useEffect(() => {
     setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false); setStayPayMsg("");
-    setStayExtendOpen(false); setStayNewCheckOut(""); setStayExtendMsg("");
+    setStayExtendOpen(false); setStayNewCheckOut(""); setStayExtendMsg(""); setStayHold(false);
     setStayDetail(null); setStayProfile(null);
     if (!bookingId) return;
     (async () => {
@@ -171,10 +175,10 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                   <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
-                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
-                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
-                  <Button size="sm" variant={stayExtendOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayOpen(false); setStayPayMsg(""); setStayNewCheckOut(stayDetail ? stayDetail.checkOut : ""); setStayExtendMsg(""); setStayExtendOpen(o => !o); }}>Extend stay</Button>
+                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
+                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
+                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayHold(true); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  <Button size="sm" variant={stayExtendOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayOpen(false); setStayPayMsg(""); setStayNewCheckOut(stayDetail ? stayDetail.checkOut : ""); setStayExtendMsg(""); setStayHold(true); setStayExtendOpen(o => !o); }}>Extend stay</Button>
                   {onOpenStay && (
                     <Button size="sm" variant="ghost" className="min-w-32" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open in Bookings</Button>
                   )}
@@ -381,7 +385,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
       title={data ? data.guest.fullName : ""}
       subtitle={data ? "Guest profile, history and preferences" : ""}
       width={stayDoc && stayDetail ? "max-w-6xl" : "max-w-xl"}
-      holdOpen={!!(stayDoc && stayDetail)}
+      holdOpen={stayHold}
     >
       {body}
       {stayPayConfirm && stayDetail && (
