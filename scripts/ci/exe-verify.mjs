@@ -115,13 +115,19 @@ await step("setup: rooms", async () => {
   await page.waitForTimeout(500);
   await page.getByPlaceholder("Type name").first().fill("Standard");
   await page.getByPlaceholder(/Rate per night/).first().fill("20000");
-  await page.getByRole("button", { name: "+ Room" }).first().click();
+  // exact: true — "+ Room type" also contains "+ Room" and sits earlier in
+  // the DOM, so a substring match adds a type row and no room field appears.
+  await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
   await page.getByPlaceholder("Room number").first().fill("101");
   await shot("setup-rooms");
   await page.getByRole("button", { name: "Continue" }).first().click();
 });
 await step("setup: staff", async () => {
   await page.waitForTimeout(500);
+  // Laundry is not selected, so the wizard lands on its empty laundry step
+  // and needs one more Continue before the staff accounts appear.
+  try { await page.getByPlaceholder("Full name").waitFor({ timeout: 3000 }); }
+  catch { await page.getByRole("button", { name: "Continue" }).first().click(); await page.waitForTimeout(800); }
   await page.getByPlaceholder("Full name").first().fill("CI Manager");
   await page.getByPlaceholder("Username").first().fill("manager");
   await page.getByPlaceholder("Password").first().fill("ci-pass-1");
