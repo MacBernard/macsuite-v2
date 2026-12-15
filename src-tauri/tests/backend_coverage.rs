@@ -207,7 +207,12 @@ fn sweep(conn: &mut Connection) {
     charge_delete_impl(conn, cid, tok.clone()).expect("charge delete");
     assert_eq!(booking_get_impl(conn, b2.clone()).unwrap()["charges"].as_array().unwrap().len(), 0);
     booking_check_out_impl(conn, b2.clone(), tok.clone()).expect("check out");
-    assert_eq!(chart_ledger_impl(conn).unwrap().as_array().unwrap().len(), 0, "the checked-out guest leaves the in-stay ledger");
+    // The chart ledger lists in-house AND departed stays by design; what
+    // checkout changes is the stay's status, not its presence.
+    let ledger = chart_ledger_impl(conn).unwrap().as_array().unwrap().clone();
+    assert_eq!(ledger.len(), 1, "the departed stay stays listed in the chart ledger");
+    assert_eq!(ledger[0]["id"].as_str().unwrap(), b2, "the departed stay is the one just checked out");
+    assert_eq!(ledger[0]["status"].as_str().unwrap(), "checked_out", "it shows as checked_out in the ledger");
 
     // Menu items power the Add-charge dropdown
     assert!(menu_items_list_impl(conn).unwrap().as_array().unwrap().is_empty());
