@@ -37,8 +37,8 @@ fn vintage_path(tag: &str) -> std::path::PathBuf {
 }
 
 /// A database exactly as an older build left it on disk.
-fn make_vintage(version: &str, sql: &str) -> std::path::PathBuf {
-    let path = vintage_path(version);
+fn make_vintage(label: &str, version: &str, sql: &str) -> std::path::PathBuf {
+    let path = vintage_path(&format!("{}-{}", label, version));
     let _ = std::fs::remove_file(&path);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(sql).unwrap();
@@ -74,7 +74,7 @@ fn every_older_build_database_migrates_and_keeps_its_data() {
         ("5", include_str!("fixtures/schema_v5.sql")),
         ("6", include_str!("fixtures/schema_v6.sql")),
     ] {
-        let path = make_vintage(version, sql);
+        let path = make_vintage("mig", version, sql);
         let db = Db::open(&path).expect("an older-build database migrates on open");
         let conn = db.0.lock().unwrap();
         let v: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
@@ -189,7 +189,7 @@ fn sweep(conn: &mut Connection) {
 
     // A second stay runs the whole in-house flow: check in, pay, charge, out.
     let b2 = booking_create_impl(conn, json!({
-        "checkIn": today, "checkOut": day(2), "source": "walk_in",
+        "checkIn": day(-1), "checkOut": today, "source": "walk_in",
         "rooms": [{"roomId": "r102"}],
         "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
     }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
@@ -257,7 +257,7 @@ fn sweep(conn: &mut Connection) {
 
 #[test]
 fn every_command_runs_on_a_migrated_older_build_database() {
-    let path = make_vintage("4", include_str!("fixtures/schema_v4.sql"));
+    let path = make_vintage("cmds", "4", include_str!("fixtures/schema_v4.sql"));
     let mut db = Db::open(&path).expect("the older database migrates");
     {
         let conn = db.0.lock().unwrap();
