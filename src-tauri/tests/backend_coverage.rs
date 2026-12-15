@@ -239,7 +239,7 @@ fn sweep(conn: &mut Connection) {
 
     // Cancellation and auto-close
     let b3 = booking_create_impl(conn, json!({
-        "checkIn": day(5), "checkOut": day(7), "source": "reservation",
+        "checkIn": day(9), "checkOut": day(11), "source": "reservation",
         "rooms": [{"roomId": "r101"}],
         "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
     }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
