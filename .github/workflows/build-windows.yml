@@ -67,7 +67,7 @@ jobs:
       - name: Typecheck & build frontend (Vite)
         run: npm run build
 
-      - name: Run Rust tests (workspace: core + src-tauri)
+      - name: Run Rust tests (workspace core + src-tauri)
         run: cargo test --workspace
 
       - name: Build Tauri 2 Windows Installer (.exe & .msi)
