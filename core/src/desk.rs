@@ -1412,7 +1412,7 @@ pub fn rack_grid_impl(conn: &Connection, start_date: String, days: i64) -> CmdRe
              FROM booking_rooms br JOIN bookings b ON b.id = br.booking_id JOIN guests g ON g.id = b.guest_id
              WHERE br.deleted_at IS NULL AND b.deleted_at IS NULL
                AND b.status IN ('reserved','checked_in','checked_out')
-               AND b.check_in < ?1 AND b.check_out > ?2",
+               AND b.check_in < ?1 AND b.check_out >= ?2",
         )
         .map_err(|e| e.to_string())?;
     let spans: Vec<(String, String, String, String, String, String, String)> = stmt

@@ -9,9 +9,11 @@ import type { NewBookingPrefill } from "./Bookings";
 
 const SPAN_TONE: Record<string, string> = {
   // The same status palette the room cards use: a stay is green, a
-  // reservation amber, always with the guest's name readable on it.
+  // reservation amber, a stay that checked out today red (needs cleaning),
+  // always with the guest's name readable on it.
   checked_in: "bg-room-occupied text-room-ink font-semibold",
-  reserved: "bg-room-reserved text-room-ink font-semibold"
+  reserved: "bg-room-reserved text-room-ink font-semibold",
+  checked_out: "bg-room-ooo text-room-ink font-semibold"
 };
 
 // A pointer drag on a rack bar. An edge drag reshapes the stay: sweeping
@@ -98,14 +100,26 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
     const first = grid.dates[0];
     return grid.rows.map((row) => {
       const placed: { span: RackSpan; start: number; len: number }[] = [];
+      const departures: RackSpan[] = [];
       for (const s of row.spans) {
-        if (s.checkOut <= first) continue;
+        if (s.checkOut <= first) {
+          // A stay that ended today keeps today's column: an in-house guest
+          // due out sits amber until the desk or the checkout-time
+          // auto-close checks them out, and a stay that checked out today
+          // stays red while the room waits for housekeeping (Benedict,
+          // Dec 15: the bar must never just vanish).
+          if ((s.status === "checked_in" || s.status === "checked_out") && s.checkOut === first) departures.push(s);
+          continue;
+        }
         const raw = colIndex.get(s.checkIn);
         const start = s.checkIn < first || raw === undefined ? 0 : raw;
         let len = 0;
         for (let i = start; i < grid.dates.length && grid.dates[i] < s.checkOut; i++) len++;
         if (len > 0) placed.push({ span: s, start, len });
       }
+      // Departure bars land last, so a stay arriving today keeps the cell
+      // when both would want it.
+      for (const s of departures) placed.push({ span: s, start: 0, len: 1 });
       return { roomId: row.roomId, placed };
     });
   }, [grid, colIndex]);
@@ -335,6 +349,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Due out</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-ooo" /> Checked out</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-ooo/40" /> Needs cleaning</span>
               <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
@@ -347,7 +362,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
             {grid && (
               <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
-                  <col className="w-[8.5rem]" />
+                  <col className="w-[10rem]" />
                   {grid.dates.map(d => <col key={d} />)}
                 </colgroup>
                 <thead>
@@ -366,7 +381,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                     return (
                       <tr key={row.roomId} data-room={row.roomId} data-room-number={row.room} className="h-9">
                         <td className="sticky left-0 z-10 border-b border-border/70 bg-surface px-3 py-1.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-sm font-semibold text-text">{row.room}</span>
                             <span className="text-[10px] uppercase tracking-wide text-muted">{row.type}</span>
                             {row.state === "dirty" && (
@@ -385,7 +400,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                             return (
                               <td key={d} colSpan={p.len} className="border-b border-border/70 p-[2px]">
                                 <div
-                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}${p.span.status === "reserved" ? " (drag the bar to another room or date, or grab its right edge to grow or shrink the stay)" : " (grab the bar's right edge and drag right to grow the stay, left to shrink it)"}`}
+                                  title={`${p.span.code} · ${p.span.guestName} · ${p.span.checkIn} to ${p.span.checkOut}${p.span.status === "reserved" ? " (drag the bar to another room or date, or grab its right edge to grow or shrink the stay)" : p.span.status === "checked_out" ? " · checked out; the room waits for housekeeping" : " (grab the bar's right edge and drag right to grow the stay, left to shrink it)"}`}
                                   onClick={p.span.status === "reserved" ? undefined : (e) => {
                                     if (dragMovedRef.current) { dragMovedRef.current = false; return; }
                                     open();
@@ -394,13 +409,15 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                   className={`tnum group relative flex h-7 select-none items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${p.span.status === "checked_in" && p.span.checkOut === today ? SPAN_TONE.reserved : SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
-                                  <span
-                                    title="Drag to grow or shrink the stay"
-                                    onPointerDown={(e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, "extend", open)}
-                                    className="absolute right-0 top-0 flex h-full w-3 cursor-ew-resize items-center justify-center rounded-r-[var(--radius-pill)] opacity-40 transition-opacity group-hover:opacity-100"
-                                  >
-                                    <span className="h-3.5 w-0.5 rounded-full bg-current" />
-                                  </span>
+                                  {p.span.status !== "checked_out" && (
+                                    <span
+                                      title="Drag to grow or shrink the stay"
+                                      onPointerDown={(e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, "extend", open)}
+                                      className="absolute right-0 top-0 flex h-full w-3 cursor-ew-resize items-center justify-center rounded-r-[var(--radius-pill)] opacity-40 transition-opacity group-hover:opacity-100"
+                                    >
+                                      <span className="h-3.5 w-0.5 rounded-full bg-current" />
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                             );

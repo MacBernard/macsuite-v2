@@ -137,6 +137,13 @@ await step("setup: rooms", async () => {
   // the DOM, so a substring match adds a type row and no room field appears.
   await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
   await page.getByPlaceholder("Room number").first().fill("101");
+  // Two spare rooms for the rack steps: the due-out scenario needs a free
+  // room, and a second attempt when the auto-close sweep (every minute once
+  // the checkout time has passed) closes the first guest before the read.
+  await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
+  await page.getByPlaceholder("Room number").last().fill("102");
+  await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
+  await page.getByPlaceholder("Room number").last().fill("103");
   await shot("setup-rooms");
   await page.getByRole("button", { name: "Continue" }).first().click();
 });
@@ -483,6 +490,94 @@ await step("guest-card extend stay", async () => {
   await page.getByText("Check-out moved to 2026-12-17").waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-extend-stay");
 });
+
+// ---- Rack: due-out amber, the checkout-time auto-close, then red ----
+// Benedict's rack rule (Dec 15 video): a guest due out today sits YELLOW on
+// the rack and the Due out today tile counts them; the auto-close sweep
+// (every minute once the hotel's checkout time has passed) checks them out,
+// and the stay then sits RED for the day while the room waits for
+// housekeeping. The bar must never just vanish.
+const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+
+async function readBar(room) {
+  const bar = page.locator(`tr[data-room-number="${room}"]`).getByText("CI Dueout", { exact: true }).first();
+  if (!(await bar.count())) return "missing";
+  const cls = (await bar.getAttribute("class")) ?? "";
+  if (cls.includes("bg-room-reserved")) return "amber";
+  if (cls.includes("bg-room-ooo")) return "red";
+  return "other:" + cls.slice(0, 60);
+}
+
+async function bookDueOutGuest(room) {
+  // Backdated arrival (yesterday) with check-out today: one night, so the
+  // guest is due out the moment they check in. The desk does this for
+  // walk-ins from the previous night.
+  await page.getByText("Bookings", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "CI Dueout");
+  await fillField("Phone", "08022223333");
+  await fillField("Check in", lagosYesterday);
+  await fillField("Check out", lagosToday);
+  await page.getByRole("button", { name: new RegExp(`${room} \\u00b7`) }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByText("CI Dueout", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
+  await page.waitForTimeout(1200);
+  const body = await page.locator("body").innerText();
+  if (!/Checked in/i.test(body)) throw new Error("the due-out guest did not check in");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByText("Room rack", { exact: true }).first().click();
+  await page.waitForTimeout(900);
+}
+
+await step("rack: due-out amber, auto-close, then red", async () => {
+  let amberRoom = null;
+  for (const room of ["102", "103"]) {
+    await bookDueOutGuest(room);
+    for (let i = 0; i < 40; i++) {
+      const state = await readBar(room);
+      if (state === "amber") { amberRoom = room; break; }
+      if (state === "red") break;
+      await sleep(250);
+    }
+    if (amberRoom) break;
+    console.log(`rack: the auto-close closed the room ${room} guest before the amber read; retrying on the next room`);
+  }
+  if (!amberRoom) throw new Error("the due-out bar was never seen amber: the auto-close sweep kept closing the guest first");
+  const tile = (await page.getByText("Due out today").locator("xpath=preceding-sibling::div[1]").innerText()).trim();
+  if (tile !== "1") throw new Error(`the Due out today tile reads "${tile}", expected 1`);
+  await shot("due-out-amber");
+  // The sweep checks the guest out within its next minute tick; the bar
+  // must turn red and stay, and the mark-clean chip must sit inside the
+  // room label, not overlap the date cells.
+  let redSeen = false;
+  for (let i = 0; i < 300; i++) {
+    if ((await readBar(amberRoom)) === "red") { redSeen = true; break; }
+    await sleep(250);
+  }
+  if (!redSeen) throw new Error(`the bar never turned red after the auto-close (room ${amberRoom})`);
+  const row = page.locator(`tr[data-room-number="${amberRoom}"]`);
+  const chip = row.getByRole("button", { name: "mark clean" });
+  if (!(await chip.count())) throw new Error("the mark-clean chip is missing after check-out");
+  const chipBox = await chip.boundingBox();
+  const cellBox = await row.locator("td").first().boundingBox();
+  if (chipBox && cellBox && chipBox.x + chipBox.width > cellBox.x + cellBox.width + 2)
+    throw new Error(`the mark-clean chip overflows the room label column (chip right ${(chipBox.x + chipBox.width).toFixed(0)} vs cell right ${(cellBox.x + cellBox.width).toFixed(0)})`);
+  await shot("checked-out-red");
+}, 120000);
+
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);

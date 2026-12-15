@@ -471,3 +471,43 @@ fn aud13_booking_row_maps_guest_fields_and_adults_to_the_right_indices() {
     assert_eq!(row["guestName"].as_str(), Some("Musa Kabir"), "guest name must be text from its own column, not the adults integer");
     assert_eq!(row["adults"].as_i64(), Some(2), "adults must be numeric from its own column, not the guest name");
 }
+
+
+// ---- Rack: a due-out stay shows on its departure day, and a stay checked
+// out today stays on the rack for the day (Benedict, Dec 15 video: amber
+// before check-out, red after, never vanishing). ----
+
+#[test]
+fn rack_due_out_and_checked_out_stays_show_on_their_day() {
+    let mut conn = db();
+    seed(&conn);
+    let today = lagos_today();
+    let yesterday = day(-1);
+    let id = make_booking(&mut conn, "r102", &yesterday, &today);
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token)
+        .expect("the due-out guest checks in");
+    let spans_for = |conn: &Connection, room: &str| -> Vec<(String, String)> {
+        let grid = macsuite_core::desk::rack_grid_impl(conn, today.clone(), 7).expect("rack grid");
+        grid["rows"].as_array().unwrap()
+            .iter().find(|r| r["room"].as_str() == Some(room)).unwrap()["spans"].as_array().unwrap()
+            .iter()
+            .map(|s| (s["bookingId"].as_str().unwrap_or("").to_string(), s["status"].as_str().unwrap_or("").to_string()))
+            .collect()
+    };
+    assert!(
+        spans_for(&conn, "102").iter().any(|(bid, st)| bid == id.as_str() && st == "checked_in"),
+        "a stay due out today must be returned for its departure day"
+    );
+    let stats = macsuite_core::db::dashboard_stats_impl(&conn).expect("stats");
+    assert_eq!(stats["checkingOut"].as_i64(), Some(1), "the Due out today tile counts the in-house stay");
+    let tx = conn.transaction().expect("transaction");
+    checkout_in_tx(&tx, &id, "manager", &today, "test").expect("check-out");
+    tx.commit().unwrap();
+    assert!(
+        spans_for(&conn, "102").iter().any(|(bid, st)| bid == id.as_str() && st == "checked_out"),
+        "a stay checked out today must stay on the rack for the day"
+    );
+    let state: String = conn.query_row("SELECT state FROM rooms WHERE id = 'r102'", [], |r| r.get(0)).unwrap();
+    assert_eq!(state, "dirty", "check-out leaves the room for housekeeping");
+}
