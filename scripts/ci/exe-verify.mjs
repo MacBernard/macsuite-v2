@@ -160,9 +160,9 @@ await step("diagnostics page", async () => {
   await page.waitForTimeout(800);
   await shot("diagnostics");
   const body = await page.locator("body").innerText();
-  if (!/Schema version/.test(body)) throw new Error("schema version not shown");
+  if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("Schema version[\\s\\S]{0,40}\\b7\\b").test(body)) throw new Error("database schema version is not 7");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b7\\b", "i").test(body)) throw new Error("database schema version is not 7");
 });
 
 // ---- New booking, created in the UI ----
@@ -177,8 +177,13 @@ await step("new booking", async () => {
   await page.waitForTimeout(400);
   await shot("new-booking");
   await page.getByRole("button", { name: "Save booking" }).first().click();
+  // A fresh booking holds its room as a reservation until check-in, so it
+  // lists on the Reservations screen, not in the in-house/departed list.
+  await page.getByText("Reservations", { exact: true }).first().click();
   await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1000);
+  await page.getByText("CI Guest").first().click();
+  await page.waitForTimeout(1000);
   await shot("booking-card");
 });
 
