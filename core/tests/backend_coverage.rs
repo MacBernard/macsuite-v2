@@ -14,6 +14,7 @@ use macsuite_core::desk::{
     housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl, payments_list_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
+use macsuite_core::accounting::{expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
     memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
@@ -196,6 +197,13 @@ fn sweep(conn: &mut Connection) {
     booking_check_in_impl(conn, b2.clone(), tok.clone()).expect("check in");
     assert!(keycards_list_impl(conn).unwrap().as_array().unwrap().is_empty(), "manual-key hotels issue no cards");
     payments_list_impl(conn, json!({}), tok.clone());
+    expenditure_add_impl(conn, json!({
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "description": "coverage spend", "approvedBy": "manager",
+        "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3500 }]
+    }), tok.clone()).expect("expenditure posts on a migrated database");
+    assert!(expenditure_list_impl(conn, json!({}), tok.clone()).unwrap()["entries"].as_array().unwrap().len() >= 1);
+    assert!(profit_and_loss_impl(conn, json!({}), tok.clone()).unwrap().is_object(), "the P&L reads on a migrated database");
     payment_record_impl(conn, json!({
         "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
         "details": "", "paidAt": format!("{}T10:00:00Z", today)

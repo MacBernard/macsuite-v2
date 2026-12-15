@@ -3,6 +3,7 @@
 //! anywhere (Benedict's standard, Dec 15 2026). The Tauri command wrappers
 //! that call into these modules live in src-tauri/src/.
 
+pub mod accounting;
 pub mod billing;
 pub mod db;
 pub mod desk;

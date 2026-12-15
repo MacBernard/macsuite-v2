@@ -1,4 +1,5 @@
 // billing and locks live in the macsuite-core crate (core/).
+mod accounting;
 mod db;
 pub mod desk;
 mod winstate;
@@ -60,6 +61,9 @@ pub fn run() {
             desk::chart_ledger,
             desk::payment_record,
             desk::payments_list,
+            accounting::expenditure_add,
+            accounting::expenditure_list,
+            accounting::profit_and_loss,
             desk::charge_add,
             desk::charge_delete,
             desk::housekeeping_list,

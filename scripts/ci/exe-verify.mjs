@@ -542,6 +542,34 @@ async function bookDueOutGuest(room) {
   await page.waitForTimeout(900);
 }
 
+// ---- Accounting: post an expenditure on the real exe and read it back in
+// the month's list and the profit-and-loss statement. ----
+await step("accounting expenditure", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "New expenditure" }).first().click();
+  await page.getByText("Line items").first().waitFor({ state: "visible", timeout: 8000 });
+  await fillField("Item", "Detergent");
+  await fillField("Qty", "2");
+  await fillField("Unit cost", "3500");
+  await shot("accounting-form");
+  await page.getByRole("button", { name: "Save expenditure" }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("accounting-expenditure");
+  const body = await page.locator("body").innerText();
+  if (!/Detergent/.test(body)) throw new Error("the posted expenditure must appear in the month's list");
+  if (!/\u20a67,000\.00/.test(body)) throw new Error("the month total must show 2 buckets at \u20a63,500");
+  await page.getByRole("button", { name: "Profit & loss" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("accounting-pnl");
+  const pnlBody = await page.locator("body").innerText();
+  if (!/Net revenue/i.test(pnlBody) || !/Profit/i.test(pnlBody)) throw new Error("the P&L statement must show net revenue and profit");
+  if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
+});
+
 // ---- The Payments tab: the ledger lists the recorded payments with the
 // day's tiles (Deposit + Payout = Balance, as v1's Transactions showed). ----
 await step("payments tab", async () => {

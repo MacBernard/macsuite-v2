@@ -207,6 +207,20 @@ CREATE TABLE IF NOT EXISTS charges (
   created_at TEXT NOT NULL DEFAULT '',
   __SYNC
 );
+-- Expenditures: money the hotel spends, posted by the desk or accounts.
+-- Every line carries its unit and quantity, and the subtotals are computed
+-- server-side in integer kobo (addendum 4.1's money rule), so the books and
+-- the screen can never disagree.
+CREATE TABLE IF NOT EXISTS expenditures (
+  id TEXT PRIMARY KEY, day TEXT NOT NULL,
+  department TEXT NOT NULL, category TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  items TEXT NOT NULL DEFAULT '[]',
+  total_kobo INTEGER NOT NULL DEFAULT 0,
+  posted_by TEXT NOT NULL DEFAULT '', approved_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT, updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_expenditures_day ON expenditures(day);
 -- Sessions the backend itself issues at login. A state-changing command
 -- resolves who is acting from the token it issued, never from a username
 -- the frontend claims (addendum SEC-3; audit finding AUD-04).

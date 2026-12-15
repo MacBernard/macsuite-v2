@@ -20,6 +20,7 @@ import Housekeeping from "./screens/Housekeeping";
 import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
+import Accounting from "./screens/Accounting";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
 import ErrorBanner from "./components/ErrorBanner";
@@ -36,6 +37,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   guests: ["Guests", "This hotel's guest book"],
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   payments: ["Payments", "Every deposit and payout the desk recorded"],
+  accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
   keycards: ["Keycards", "Smart keys issued, active and expired"],
   diagnostics: ["Diagnostics", "Build, database and the last backend error"]
 };
@@ -149,6 +151,7 @@ export default function App() {
       { id: "n-guests", label: "Guests", hint: "Front desk", run: go("guests") },
       { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
+      { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
     ];
@@ -195,6 +198,7 @@ export default function App() {
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}
+          {nav === "accounting" && <Accounting />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
         </main>

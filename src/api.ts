@@ -102,6 +102,11 @@ export const paymentRecord = (payload: Record<string, unknown>) => call("payment
 // The Payments tab: every payment across all bookings, with the day's totals
 // (Deposit + Payout = Balance, as v1's Transactions screen showed).
 export const paymentsList = (payload: Record<string, unknown> = {}) => call("payments_list", { payload });
+// Accounting: the expenditure ledger and the monthly profit-and-loss
+// statement. Money travels as integer kobo; subtotals are server arithmetic.
+export const expenditureAdd = (payload: Record<string, unknown>) => call("expenditure_add", { payload });
+export const expenditureList = (payload: Record<string, unknown> = {}) => call("expenditure_list", { payload });
+export const profitAndLoss = (payload: Record<string, unknown> = {}) => call("profit_and_loss", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });

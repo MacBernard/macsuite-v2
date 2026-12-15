@@ -9,6 +9,7 @@ use macsuite_core::desk::{
     booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
     profile_update_impl, rooms_board_impl,
 };
+use macsuite_core::accounting::expenditure_add_impl;
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
@@ -558,4 +559,86 @@ fn payments_ledger_lists_rows_totals_and_dates() {
         .expect("ledger filters an empty day");
     assert_eq!(empty["rows"].as_array().unwrap().len(), 0, "a day with no payments lists none");
     assert_eq!(empty["summary"]["balanceKobo"].as_i64(), Some(0), "an empty day's Balance is zero, never a fabricated figure");
+}
+
+
+// ---- Accounting: the expenditure ledger and the monthly profit and loss.
+// Every subtotal is server arithmetic in integer kobo; the P&L counts room
+// revenue from the booking calendar, not from a stored guess. ----
+
+#[test]
+fn accounting_expenditures_and_profit_and_loss() {
+    let mut conn = db();
+    seed(&conn);
+    let today = lagos_today();
+    let id = make_booking(&mut conn, "r102", &today, &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+
+    // The stay's rate, read back from the booking, so the P&L's room line is
+    // asserted against real data, never a guess.
+    let rate: i64 = conn
+        .query_row(
+            "SELECT br.rate_kobo FROM booking_rooms br WHERE br.booking_id = ?1 AND br.deleted_at IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    charge_add_impl(&mut conn, json!({
+        "bookingId": id, "category": "restaurant", "amountKobo": 3_000i64, "description": "dinner"
+    }), token.clone()).expect("charge posts");
+
+    // A deposit paid at noon UTC sits in today's Lagos month either way.
+    let paid_at = format!("{}T12:00:00Z", today);
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 20_000i64, "details": "", "paidAt": paid_at
+    }), token.clone()).expect("deposit records");
+
+    // Only a manager posts to the books.
+    let reception_token = session(&conn, "reception");
+    assert!(
+        expenditure_add_impl(&mut conn, json!({
+            "department": "Housekeeping", "category": "Cleaning Materials",
+            "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 1, "unitCostKobo": 100 }]
+        }), reception_token).is_err(),
+        "a receptionist must not post expenditure"
+    );
+
+    expenditure_add_impl(&mut conn, json!({
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "description": "Cleaning supplies", "approvedBy": "manager",
+        "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3_500i64 }]
+    }), token.clone()).expect("expenditure posts");
+    assert!(
+        expenditure_add_impl(&mut conn, json!({
+            "department": "Nightclub", "category": "Cleaning Materials",
+            "items": [{ "description": "x", "unit": "Bag", "qty": 1, "unitCostKobo": 100 }]
+        }), token.clone()).is_err(),
+        "a department outside v1's list must be refused"
+    );
+
+    let ledger = macsuite_core::accounting::expenditure_list_impl(&conn, json!({}), token.clone())
+        .expect("ledger reads");
+    assert_eq!(ledger["entries"].as_array().unwrap().len(), 1, "this month's expenditure lists");
+    assert_eq!(ledger["totalKobo"].as_i64(), Some(7_000), "2 buckets at ₦3,500 is ₦7,000, computed server-side");
+    assert_eq!(ledger["entries"][0]["items"][0]["subtotalKobo"].as_i64(), Some(7_000), "the line's subtotal is server arithmetic");
+
+    let pnl = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone())
+        .expect("the P&L reads");
+    assert_eq!(pnl["revenue"]["roomKobo"].as_i64(), Some(rate), "one night sold this month, at the stay's own rate");
+    assert_eq!(pnl["revenue"]["restaurantKobo"].as_i64(), Some(3_000), "charges feed their division");
+    assert_eq!(pnl["nightsSold"].as_i64(), Some(1));
+    assert_eq!(pnl["adrKobo"].as_i64(), Some(rate), "ADR is room revenue over nights sold");
+    assert_eq!(pnl["deposits"]["cashKobo"].as_i64(), Some(20_000), "deposits group by method for the Lagos month");
+    assert_eq!(pnl["expenses"]["totalKobo"].as_i64(), Some(7_000));
+    assert_eq!(pnl["profitKobo"].as_i64(), Some(rate + 3_000 - 7_000), "profit is net revenue less expenditure, exact in kobo");
+
+    // An empty month reads as honest zeros, never a fabricated figure.
+    let quiet = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({ "month": "2030-01" }), token)
+        .expect("the P&L reads a quiet month");
+    assert_eq!(quiet["revenue"]["netKobo"].as_i64(), Some(0));
+    assert_eq!(quiet["expenses"]["totalKobo"].as_i64(), Some(0));
+    assert_eq!(quiet["profitKobo"].as_i64(), Some(0));
 }
