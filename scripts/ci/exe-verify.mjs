@@ -489,6 +489,15 @@ await step("guest-card extend stay", async () => {
   await page.locator("button", { hasText: "Save new check-out" }).first().click();
   await page.getByText("Check-out moved to 2026-12-17").waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-extend-stay");
+  // Close the guest card before the rack step: its open overlay intercepts
+  // sidebar clicks, which timed out the rack check on 3874dfe (run
+  // 49642922129). A test artifact, not the app; the card is the extend
+  // step's own state, so the step closes it (two Escapes in case the
+  // extend dialog is stacked on the card).
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
 });
 
 // ---- Rack: due-out amber, the checkout-time auto-close, then red ----
