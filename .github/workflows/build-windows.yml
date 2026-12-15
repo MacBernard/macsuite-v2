@@ -91,6 +91,11 @@ jobs:
           WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
           WEBVIEW2_USER_DATA_FOLDER: ${{ github.workspace }}\wv2-profile
         run: |
+          # WebView2 runtime 150+ on an elevated host (runneradmin) ignores the
+          # WEBVIEW2_* environment variables, so set the machine policy the
+          # loader still honours; value name = host exe, data = the args.
+          New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" -Force | Out-Null
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" -Name "macsuite.exe" -Value "--remote-debugging-port=9222 --remote-allow-origins=*"
           Start-Process -FilePath "src-tauri\target\release\macsuite.exe"
           Start-Sleep -Seconds 5
           Get-Process macsuite -ErrorAction SilentlyContinue | Select-Object Id,ProcessName | Format-Table | Out-String
