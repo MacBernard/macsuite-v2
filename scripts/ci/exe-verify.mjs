@@ -16,22 +16,38 @@ let shotIndex = 0;
 const results = [];
 let page;
 
+// Every check gets a ~15s budget so a hung renderer or a missing element
+// costs seconds, not minutes (Benedict's standard, Dec 15 2026).
+const STEP_MS = 15000;
+const withBudget = (p, ms) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)}s`)), ms);
+  p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
+
 const shot = async (name) => {
   shotIndex++;
   const file = `${SHOTS}/${String(shotIndex).padStart(2, "0")}-${name}.png`;
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, timeout: 5000 });
   console.log(`shot  ${file}`);
 };
 
 async function step(name, fn) {
   try {
-    await fn();
+    await withBudget(Promise.resolve().then(fn), STEP_MS);
     results.push(`PASS ${name}`);
     console.log(`PASS  ${name}`);
   } catch (e) {
-    results.push(`FAIL ${name}: ${String(e.message || e)}`);
-    console.error(`FAIL  ${name}: ${e.message}`);
-    try { await shot(`FAIL-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`); } catch {}
+    // The FAIL line carries the exact error and the screenshot that shows it,
+    // so the run summary pairs every failure with its evidence.
+    let shotName = "";
+    try {
+      const file = `${SHOTS}/${String(shotIndex + 1).padStart(2, "0")}-fail-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`;
+      await shot(`fail-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`);
+      shotName = ` (screenshot ${file})`;
+    } catch {}
+    const msg = String(e.message || e);
+    results.push(`FAIL ${name}: ${msg}${shotName}`);
+    console.error(`FAIL  ${name}: ${msg}${shotName}`);
   }
 }
 
