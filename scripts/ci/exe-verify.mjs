@@ -205,6 +205,11 @@ await step("new booking", async () => {
   // Diagnostics page so the recorded last backend error lands in the log.
   const afterSave = await page.locator("body").innerText();
   console.log("PAGE-AFTER-SAVE:", afterSave.replace(/\s+/g, " ").slice(0, 1200));
+  // The saved booking's card stays open over the screen (the fix Benedict
+  // asked for), and its backdrop blocks sidebar clicks: close it first
+  // (run 49558772652, FAIL new booking).
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
   await page.getByText("Diagnostics", { exact: true }).first().click();
   await page.waitForTimeout(800);
   await shot("diag-after-save");
@@ -316,8 +321,11 @@ await step("guest-card payment", async () => {
   // Guest details, and the open panel's button carries the highlight.
   await page.getByRole("button", { name: "Make payment" }).first().waitFor({ state: "visible", timeout: 8000 });
   const profileBody = await page.locator("body").innerText();
-  const stayAt = profileBody.indexOf("Stay \u00b7");
-  const detailsAt = profileBody.indexOf("Guest details");
+  // The headings render in capitals (STAY \u00b7, GUEST DETAILS), so match
+  // case-insensitively (run 49558772652, FAIL guest-card payment).
+  const lc = profileBody.toLowerCase();
+  const stayAt = lc.indexOf("stay \u00b7");
+  const detailsAt = lc.indexOf("guest details");
   if (stayAt < 0 || detailsAt < 0 || stayAt > detailsAt) throw new Error("the stay actions must sit at the top of the guest card, above Guest details");
   await page.getByRole("button", { name: "Make payment" }).first().click();
   await page.getByRole("button", { name: "Close payment" }).first().waitFor({ state: "visible", timeout: 5000 });
