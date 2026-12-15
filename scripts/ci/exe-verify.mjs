@@ -343,10 +343,23 @@ await step("guest-card payment", async () => {
 // Dec 15 2026 video). ----
 await step("guest-card document", async () => {
   await page.getByRole("button", { name: "Guest invoice" }).first().click();
-  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1200);
+  // Runs 49566463782 + 49567327763 both timed out waiting for Close document
+  // while the fail screenshot shows it plainly on screen, and the identical
+  // selector passes on the booking card every run: say outright whether the
+  // window stops responding after the guest-card document opens.
+  try {
+    const t0 = Date.now();
+    await page.locator("body").innerText({ timeout: 3000 });
+    console.log("DOC-OPEN: page responsive,", Date.now() - t0, "ms");
+  } catch {
+    console.log("DOC-OPEN: page did NOT respond within 3s; window frozen after the document opened");
+    throw new Error("the window froze after the guest-card document opened");
+  }
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-invoice-panel");
   await page.getByRole("button", { name: "Close document" }).first().click();
-  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "detached", timeout: 8000 });
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "detached", timeout: 10000 });
   await shot("guest-card-invoice-closed");
 });
 const failed = results.filter((r) => r.startsWith("FAIL"));
