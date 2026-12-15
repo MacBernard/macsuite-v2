@@ -301,7 +301,15 @@ await step("guest-card payment", async () => {
   await page.waitForTimeout(800);
   await page.getByText("CI Guest", { exact: true }).first().click();
   await page.waitForTimeout(800);
+  // Issue 8: the stay actions sit at the top of the guest card, above
+  // Guest details, and the open panel's button carries the highlight.
+  await page.getByRole("button", { name: "Make payment" }).first().waitFor({ state: "visible", timeout: 8000 });
+  const profileBody = await page.locator("body").innerText();
+  const stayAt = profileBody.indexOf("Stay \u00b7");
+  const detailsAt = profileBody.indexOf("Guest details");
+  if (stayAt < 0 || detailsAt < 0 || stayAt > detailsAt) throw new Error("the stay actions must sit at the top of the guest card, above Guest details");
   await page.getByRole("button", { name: "Make payment" }).first().click();
+  await page.getByRole("button", { name: "Close payment" }).first().waitFor({ state: "visible", timeout: 5000 });
   await fillField("Amount (\u20a6)", "5000");
   await shot("guest-card-payment-form");
   await page.getByRole("button", { name: "Save payment" }).first().click();

@@ -147,6 +147,60 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         <div className="space-y-5">
           {error && <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div>}
 
+          {bookingId && stayDetail && (() => {
+            const pays = stayDetail.payments ?? [];
+            const deposits = pays.filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+            const payouts = pays.filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+            const balance = stayDetail.bill.totalBills - deposits + payouts;
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Stay · {stayDetail.code}</h3>
+                  <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
+                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
+                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  {onOpenStay && (
+                    <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
+                  )}
+                </div>
+
+                {stayPayMsg && (
+                  <div className="rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{stayPayMsg}</div>
+                )}
+
+                {stayPayOpen && (
+                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+                    <Field label="Amount (₦)">
+                      <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
+                    </Field>
+                    <Field label="Category">
+                      <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
+                        <option value="deposit">Deposit</option>
+                        <option value="payout">Payout (refund to guest)</option>
+                      </Select>
+                    </Field>
+                    <Field label="Method">
+                      <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
+                        <option value="cash">Cash</option>
+                        <option value="pos">Point of Sale</option>
+                        <option value="transfer">Transfer</option>
+                      </Select>
+                    </Field>
+                    <Field label="Details (optional)">
+                      <Input value={stayPay.details} onChange={e => setStayPay(p => ({ ...p, details: e.target.value }))} placeholder="Reference, teller number…" />
+                    </Field>
+                    <div className="col-span-2 flex justify-end">
+                      <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest details</h3>
             <Button variant="ghost" size="sm" onClick={() => (editing ? setEditing(false) : startEdit())}>
@@ -208,60 +262,6 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
               <div className="tnum mt-1 text-lg font-semibold text-text">{naira(Math.max(data.totalBalance ?? (data.visits.reduce((t, v) => t + (v.balance ?? 0), 0)), 0))}</div>
             </div>
           </div>
-
-          {bookingId && stayDetail && (() => {
-            const pays = stayDetail.payments ?? [];
-            const deposits = pays.filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
-            const payouts = pays.filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
-            const balance = stayDetail.bill.totalBills - deposits + payouts;
-            return (
-              <div className="space-y-3 border-t border-border pt-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Stay · {stayDetail.code}</h3>
-                  <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => setStayDoc(stayDoc === "bill" ? null : "bill")}>Guest bill</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setStayDoc(stayDoc === "invoice" ? null : "invoice")}>Guest invoice</Button>
-                  <Button size="sm" variant="ghost" onClick={() => { setStayPayOpen(o => !o); setStayPayMsg(""); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
-                  {onOpenStay && (
-                    <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
-                  )}
-                </div>
-
-                {stayPayMsg && (
-                  <div className="rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{stayPayMsg}</div>
-                )}
-
-                {stayPayOpen && (
-                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-                    <Field label="Amount (₦)">
-                      <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
-                    </Field>
-                    <Field label="Category">
-                      <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
-                        <option value="deposit">Deposit</option>
-                        <option value="payout">Payout (refund to guest)</option>
-                      </Select>
-                    </Field>
-                    <Field label="Method">
-                      <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
-                        <option value="cash">Cash</option>
-                        <option value="pos">Point of Sale</option>
-                        <option value="transfer">Transfer</option>
-                      </Select>
-                    </Field>
-                    <Field label="Details (optional)">
-                      <Input value={stayPay.details} onChange={e => setStayPay(p => ({ ...p, details: e.target.value }))} placeholder="Reference, teller number…" />
-                    </Field>
-                    <div className="col-span-2 flex justify-end">
-                      <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
 
           <div className="space-y-3 border-t border-border pt-4">
             <div className="flex items-center gap-2">
