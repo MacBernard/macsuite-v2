@@ -15,6 +15,9 @@ type Charge = {
   amountKobo: number; recordedBy: string; createdAt: string; deletedAt: string | null;
 };
 
+// The pick-list behind the Add-charge pane (restaurant / bar items).
+type MenuItem = { id: string; name: string; category: string; priceKobo: number };
+
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
 
@@ -22,7 +25,7 @@ type State = {
   profile: Profile; uiMode: string;
   roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
   bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
-  housekeeping: HousekeepingTask[]; charges: Charge[];
+  housekeeping: HousekeepingTask[]; charges: Charge[]; menuItems: MenuItem[];
 };
 
 const state: State = {
@@ -46,7 +49,7 @@ const state: State = {
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ],
   rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: [],
-  housekeeping: [], charges: []
+  housekeeping: [], charges: [], menuItems: []
 };
 
 function seed() {
@@ -696,7 +699,31 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       return ok() as T;
     }
 
-    case "charge_delete": {
+        case "menu_items_list":
+      return state.menuItems.map((i) => ({ id: i.id, name: i.name, category: i.category, priceKobo: i.priceKobo })) as unknown as T;
+
+    case "menu_item_add": {
+      const pl = p as unknown as Record<string, unknown>;
+      const name = String(pl.name ?? "").trim();
+      const category = String(pl.category ?? "restaurant");
+      const priceKobo = Number(pl.priceKobo ?? 0);
+      if (!name) throw "The item name is required.";
+      if (!(priceKobo > 0)) throw "The item price must be greater than zero.";
+      const existing = state.menuItems.find((i) => i.name === name && i.category === category);
+      if (existing) { existing.priceKobo = priceKobo; return { id: existing.id, name, category, priceKobo } as unknown as T; }
+      const item: MenuItem = { id: uuid(), name, category, priceKobo };
+      state.menuItems.push(item);
+      return item as unknown as T;
+    }
+
+    case "menu_item_delete": {
+      const idx = state.menuItems.findIndex((i) => i.id === args.id);
+      if (idx < 0) throw "Menu item not found";
+      state.menuItems.splice(idx, 1);
+      return ok() as T;
+    }
+
+case "charge_delete": {
       const c = state.charges.find(x => x.id === (p.id as string));
       if (!c) throw "Charge not found";
       c.deletedAt = new Date().toISOString();

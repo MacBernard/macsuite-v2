@@ -16,9 +16,9 @@ use macsuite_lib::desk::{
 };
 use macsuite_lib::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
-    memo_list_impl, open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl,
-    profile_update_impl, rooms_list_impl, room_types_list_impl, setup_get_state_impl,
-    staff_list_impl, Db,
+    memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
+    open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl, profile_update_impl,
+    rooms_list_impl, room_types_list_impl, setup_get_state_impl, staff_list_impl, Db,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -209,6 +209,16 @@ fn sweep(conn: &mut Connection) {
     booking_check_out_impl(conn, b2.clone(), tok.clone()).expect("check out");
     assert_eq!(chart_ledger_impl(conn).unwrap().as_array().unwrap().len(), 0, "the checked-out guest leaves the in-stay ledger");
 
+    // Menu items power the Add-charge dropdown
+    assert!(menu_items_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    let it = menu_item_add_impl(conn, json!({"name": "Jollof rice", "category": "restaurant", "priceKobo": 400000}), tok.clone()).expect("manager adds a menu item");
+    assert_eq!(it["priceKobo"], json!(400000));
+    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 1);
+    menu_item_add_impl(conn, json!({"name": "Jollof rice", "category": "restaurant", "priceKobo": 450000}), tok.clone()).expect("re-adding updates the price");
+    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 1, "the same item in the same category updates instead of duplicating");
+    menu_item_delete_impl(conn, it["id"].as_str().unwrap().to_string(), tok.clone()).expect("item delete");
+    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 0);
+
     // Rooms, rack and housekeeping
     room_set_state_impl(conn, "r201".into(), "out_of_order".into(), tok.clone()).expect("room state");
     rooms_board_impl(conn).unwrap();
@@ -265,4 +275,13 @@ fn every_command_runs_on_a_fresh_database_too() {
     let mut conn = open_in_memory().expect("test database opens");
     seed(&conn);
     sweep(&mut conn);
+}
+
+#[test]
+fn menu_item_prices_are_manager_only() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed(&conn);
+    let tok = issue_session(&conn, "reception", 1).expect("session");
+    let err = menu_item_add_impl(&mut conn, json!({"name": "Shawarma", "category": "restaurant", "priceKobo": 300000}), tok).unwrap_err();
+    assert!(err.contains("not allowed"), "got: {err}");
 }

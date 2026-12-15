@@ -135,6 +135,12 @@ CREATE TABLE IF NOT EXISTS laundry_items (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, service TEXT NOT NULL DEFAULT '', price_kobo INTEGER NOT NULL DEFAULT 0,
   __SYNC
 );
+-- The pick-list behind the Add-charge pane: items the hotel sells
+-- (restaurant, bar) with their prices, so the desk picks instead of typing.
+CREATE TABLE IF NOT EXISTS menu_items (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'restaurant', price_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
 CREATE TABLE IF NOT EXISTS memos (
   id TEXT PRIMARY KEY, body TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', created_at TEXT
 );
@@ -878,6 +884,107 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, t
     Ok(json!({ "ok": true }))
 }
 
+
+// ---- Menu items: the pick-list behind the Add-charge dropdown ----
+
+pub fn menu_items_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, category, price_kobo FROM menu_items ORDER BY category, name")
+        .map_err(|e| e.to_string())?;
+    let items: Vec<Value> = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "category": r.get::<_, String>(2)?,
+                "priceKobo": r.get::<_, i64>(3)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    Ok(Value::Array(items))
+}
+
+#[tauri::command]
+pub fn menu_items_list(db: tauri::State<Db>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    menu_items_list_impl(&conn)
+}
+
+pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    // Prices are rate-bearing configuration: the manager sets them,
+    // reception picks from them (the same gate room types use).
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
+    let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
+    if name.is_empty() {
+        return Err("The item name is required.".into());
+    }
+    if price_kobo <= 0 {
+        return Err("The item price must be greater than zero.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT id FROM menu_items WHERE name = ?1 AND category = ?2",
+            params![name, category],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let id = match existing {
+        Some(id) => {
+            tx.execute(
+                "UPDATE menu_items SET price_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+                params![id, price_kobo, now],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+        None => {
+            let id = uuid_v7();
+            tx.execute(
+                "INSERT INTO menu_items (id, name, category, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, name, category, price_kobo, now, node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
+        None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
+    outbox(&tx, "menu_items", &id, if existing.is_some() { "update" } else { "insert" }, &json!({ "name": name }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
+}
+
+#[tauri::command]
+pub fn menu_item_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    menu_item_add_impl(&mut conn, payload, token)
+}
+
+pub fn menu_item_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let n = tx.execute("DELETE FROM menu_items WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("Menu item not found".into());
+    }
+    audit(&tx, &actor, "menu_item.delete", "menu_item", &id, "", None, None)?;
+    outbox(&tx, "menu_items", &id, "delete", &json!({}))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn menu_item_delete(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    menu_item_delete_impl(&mut conn, id, token)
+}
 
 #[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {

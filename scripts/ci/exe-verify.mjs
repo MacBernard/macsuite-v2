@@ -156,13 +156,21 @@ await step("check in", async () => {
   if (!/In-house/.test(body)) throw new Error("the stay did not move to In-house");
 });
 
-// ---- Post a charge ----
-await step("post charge", async () => {
+// ---- Post a charge by picking a menu item; the price fills itself ----
+await step("post charge via item dropdown", async () => {
   await page.getByRole("button", { name: "Add charge" }).first().click();
   await page.waitForTimeout(500);
-  await fillField("Amount", "2500");
-  await fillField("Description", "2 x Coke");
-  await shot("charge-form");
+  await page.getByRole("button", { name: "+ New item" }).first().click();
+  await page.waitForTimeout(300);
+  await page.getByPlaceholder(/Item name/).first().fill("Jollof rice");
+  await page.getByPlaceholder(/Price/).first().fill("4000");
+  await page.getByRole("button", { name: "Save item" }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("menu-item-added");
+  const amount = await page.locator('input[type="number"]').first().inputValue();
+  if (amount !== "4000") throw new Error(`picking the item should fill the price as 4000, the amount shows "${amount}"`);
+  const body = await page.locator("body").innerText();
+  if (!/Jollof rice/.test(body)) throw new Error("the picked item's name did not fill the description");
   await page.getByRole("button", { name: "Post charge" }).first().click();
   await page.waitForTimeout(1500);
   await shot("charge-posted");

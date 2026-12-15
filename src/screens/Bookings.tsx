@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
-  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser
+  paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser,
+  menuItemsList, menuItemAdd
 } from "../api";
 import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -13,6 +14,8 @@ import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
 import type { BillLine, BookingCharge, BookingDetail, BookingDetailKeycard, BookingDetailPayment, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
+
+type MenuItem = { id: string; name: string; category: string; priceKobo: number };
 
 export type NewBookingPrefill =
   | { roomId: string; checkIn: string; checkOut: string; source?: "walk_in" | "reservation" }
@@ -251,6 +254,16 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const [chgCategory, setChgCategory] = useState("restaurant");
   const [chgAmount, setChgAmount] = useState("");
   const [chgDescription, setChgDescription] = useState("");
+  // Menu items power the Add-charge picker: pick an item, the price fills in.
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [chgItemId, setChgItemId] = useState("");
+  const [newItemOpen, setNewItemOpen] = useState(false);
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemPrice, setNewItemPrice] = useState("");
+  useEffect(() => {
+    if (!chargeOpen) return;
+    menuItemsList().then((l) => setMenuItems(l as MenuItem[])).catch(() => {});
+  }, [chargeOpen]);
   // The guest's details stay editable straight from the card: everything
   // collected at check-in (and on a reservation) can be corrected without
   // opening the guest book.
@@ -304,8 +317,30 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         bookingId: b.id, category: chgCategory, description: chgDescription,
         amountKobo: toKobo(chgAmount), recordedBy: sessionUser() || "Reception"
       });
-      setChargeOpen(false); setChgAmount(""); setChgDescription("");
+      setChargeOpen(false); setChgAmount(""); setChgDescription(""); setChgItemId(""); setNewItemOpen(false);
       await refresh();
+    } catch (e) { setLocalError(String(e)); } finally { setBusy(false); }
+  };
+
+  const chargeItems = menuItems.filter((i) => i.category === chgCategory);
+  const pickItem = (id: string) => {
+    setChgItemId(id);
+    const it = menuItems.find((i) => i.id === id);
+    if (it) { setChgAmount(String(it.priceKobo / 100)); setChgDescription(it.name); }
+  };
+  const saveMenuItem = async () => {
+    if (!newItemName.trim()) { setLocalError("Give the item a name."); return; }
+    if (!(parseFloat(newItemPrice) > 0)) { setLocalError("Enter the item's price."); return; }
+    setLocalError("");
+    setBusy(true);
+    try {
+      const saved = (await menuItemAdd({ name: newItemName.trim(), category: chgCategory, priceKobo: toKobo(newItemPrice) })) as MenuItem;
+      const list = (await menuItemsList()) as MenuItem[];
+      setMenuItems(list);
+      setNewItemOpen(false); setNewItemName(""); setNewItemPrice("");
+      setChgItemId(saved.id);
+      setChgAmount(String(saved.priceKobo / 100));
+      setChgDescription(saved.name);
     } catch (e) { setLocalError(String(e)); } finally { setBusy(false); }
   };
 
@@ -362,13 +397,33 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             <div className="min-h-0 flex-1 overflow-y-auto p-6">
               <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
                 <Field label="Category">
-                  <Select value={chgCategory} onChange={e => setChgCategory(e.target.value)}>
+                  <Select value={chgCategory} onChange={(e) => { setChgCategory(e.target.value); setChgItemId(""); }}>
                     <option value="restaurant">Restaurant</option>
                     <option value="bar">Bar</option>
                     <option value="laundry">Laundry</option>
                     <option value="other">Other</option>
                   </Select>
                 </Field>
+                {chgCategory !== "other" && (
+                  <div className="col-span-2">
+                    <Field label="Item" hint="Pick the item and its price fills in. Add your restaurant or bar items once here; every charge after is a pick.">
+                      <Select value={chgItemId} onChange={(e) => pickItem(e.target.value)}>
+                        <option value="">{chargeItems.length ? "Pick an item…" : "No items yet — add one below, or type the amount"}</option>
+                        {chargeItems.map((it) => (
+                          <option key={it.id} value={it.id}>{it.name} · ₦{(it.priceKobo / 100).toLocaleString()}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Button variant="ghost" size="sm" className="mt-2" onClick={() => setNewItemOpen((o) => !o)}>+ New item</Button>
+                    {newItemOpen && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Input value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Item name (e.g. Jollof rice)" className="max-w-60" />
+                        <Input type="number" value={newItemPrice} onChange={(e) => setNewItemPrice(e.target.value)} placeholder="Price (₦)" className="max-w-40" />
+                        <Button size="sm" disabled={busy} onClick={saveMenuItem}>{busy ? "Saving…" : "Save item"}</Button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <Field label="Amount (₦)">
                   <Input type="number" value={chgAmount} onChange={e => setChgAmount(e.target.value)} placeholder="0.00" />
                 </Field>
