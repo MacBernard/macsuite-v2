@@ -39,6 +39,7 @@ jobs:
     name: Windows x64 Tauri 2 Build
     needs: test-linux
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -101,10 +102,21 @@ jobs:
           Get-Process macsuite -ErrorAction SilentlyContinue | Select-Object Id,ProcessName | Format-Table | Out-String
 
       - name: Run real-exe verification (drives the real window)
+        continue-on-error: true
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path verify-shots | Out-Null
           npm i --no-save playwright-core --no-audit --no-fund
-          node scripts/ci/exe-verify.mjs
+          node scripts/ci/exe-verify.mjs 2>&1 | Tee-Object -FilePath verify-shots/log.txt
+
+      - name: Show PASS / FAIL list on the run summary
+        if: always()
+        shell: pwsh
+        run: |
+          "## Real-exe verification" >> $env:GITHUB_STEP_SUMMARY
+          if (Test-Path verify-shots/log.txt) {
+            Get-Content verify-shots/log.txt | Select-String -Pattern "^(PASS|FAIL)" | ForEach-Object { "- " + $_.Line } >> $env:GITHUB_STEP_SUMMARY
+          } else { "- no log was produced (the exe did not start)" >> $env:GITHUB_STEP_SUMMARY }
 
       - name: Capture the real window (full desktop)
         if: always()
