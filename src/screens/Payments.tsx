@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useState } from "react";
+import { paymentsList } from "../api";
+import { DataTable, Td, Th } from "../components/ui/table";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Input, Select } from "../components/ui/input";
+import { naira } from "../lib/utils";
+
+// Payments (proposal 3.4): the desk's ledger of every payment recorded on
+// any booking, with the day's totals, exactly as v1's Transactions screen
+// showed them. Deposit + Payout = Balance: both categories are money that
+// passed the desk. A payment's day is its Lagos calendar day.
+
+type PaymentRow = {
+  id: string; guest: string; code: string; category: string; method: string;
+  amountKobo: number; details: string; paidAt: string; day: string; receivedBy: string;
+};
+
+type PaymentsData = {
+  rows: PaymentRow[];
+  summary: { depositKobo: number; payoutKobo: number; balanceKobo: number };
+  dates: { date: string; count: number }[];
+};
+
+const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale", transfer: "Transfer" };
+const PAGE_SIZE = 50;
+
+function dayLabel(day: string) {
+  const d = new Date(day + "T12:00:00");
+  return d.toLocaleDateString("en-NG", { day: "2-digit", month: "short", year: "2-digit" });
+}
+
+function timeLabel(iso: string) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "\u2014";
+  return d.toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos" });
+}
+
+function Tile({ label, kobo }: { label: string; kobo: number }) {
+  return (
+    <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
+      <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{label}</div>
+      <div className="mt-1 text-xl font-semibold text-text">{naira(kobo)}</div>
+    </div>
+  );
+}
+
+export default function Payments() {
+  const [data, setData] = useState<PaymentsData | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [date, setDate] = useState("");
+  const [page, setPage] = useState(1);
+
+  const load = useCallback(async (opts: { search?: string; date?: string } = {}) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = (await paymentsList({ search: opts.search ?? "", date: opts.date ?? "" })) as unknown as PaymentsData;
+      setData(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const rows = data?.rows ?? [];
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const exportCsv = () => {
+    const head = ["Guest", "Booking", "Category", "Payment", "Payment Date", "Payment Time", "Other Details", "Received By", "Amount (NGN)"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = rows.map(r => [
+      r.guest, r.code, r.category === "payout" ? "Payout" : "Deposit",
+      METHOD_LABEL[r.method] ?? r.method, dayLabel(r.day), timeLabel(r.paidAt),
+      r.details, r.receivedBy, (r.amountKobo / 100).toFixed(2)
+    ].map(esc).join(","));
+    const csv = [head.map(esc).join(","), ...lines].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `transactions-${date || "all"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-4">
+      {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Tile label="Deposit" kobo={data?.summary.depositKobo ?? 0} />
+        <Tile label="Payout" kobo={data?.summary.payoutKobo ?? 0} />
+        <Tile label="Balance" kobo={data?.summary.balanceKobo ?? 0} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={date}
+          onChange={e => { const v = e.target.value; setDate(v); setPage(1); load({ search, date: v }); }}
+          className="w-44"
+          aria-label="Payment day"
+        >
+          <option value="">All days</option>
+          {(data?.dates ?? []).map(d => (
+            <option key={d.date} value={d.date}>{dayLabel(d.date)} \u00b7 {d.count}</option>
+          ))}
+        </Select>
+        <Input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter") { setPage(1); load({ search, date }); } }}
+          placeholder="Search guest or booking"
+          className="w-64"
+          aria-label="Search payments"
+        />
+        <Button onClick={() => { setPage(1); load({ search, date }); }}>Search</Button>
+        <Button variant="ghost" onClick={exportCsv} disabled={rows.length === 0}>Export</Button>
+        <span className="ml-auto text-xs text-muted">
+          {loading ? "Loading\u2026" : `${rows.length} payment${rows.length === 1 ? "" : "s"}`}
+        </span>
+      </div>
+
+      <DataTable>
+        <thead>
+          <tr>
+            <Th>Guest</Th>
+            <Th>Deposit</Th>
+            <Th>Category</Th>
+            <Th>Payment</Th>
+            <Th>Payment date</Th>
+            <Th>Payment time</Th>
+            <Th>Other details</Th>
+            <Th>Received by</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {pageRows.map(r => (
+            <tr key={r.id}>
+              <Td className="font-medium">{r.guest}</Td>
+              <Td>{naira(r.amountKobo)}</Td>
+              <Td><Badge tone={r.category === "payout" ? "dirty" : "available"}>{r.category === "payout" ? "Payout" : "Deposit"}</Badge></Td>
+              <Td>{METHOD_LABEL[r.method] ?? r.method}</Td>
+              <Td>{dayLabel(r.day)}</Td>
+              <Td>{timeLabel(r.paidAt)}</Td>
+              <Td>{r.details || "\u2014"}</Td>
+              <Td>{r.receivedBy}</Td>
+            </tr>
+          ))}
+          {pageRows.length === 0 && !loading ? (
+            <tr>
+              <Td className="py-8 text-center text-muted" colSpan={8}>
+                {search || date ? "No payments match this filter" : "No payments recorded yet"}
+              </Td>
+            </tr>
+          ) : null}
+        </tbody>
+      </DataTable>
+
+      <div className="flex items-center justify-center gap-3 text-sm text-muted">
+        <Button variant="ghost" size="sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>{"\u2039"} Previous</Button>
+        <span>Page {safePage} of {pageCount}</span>
+        <Button variant="ghost" size="sm" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Next {"\u203a"}</Button>
+      </div>
+    </div>
+  );
+}

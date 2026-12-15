@@ -542,6 +542,21 @@ async function bookDueOutGuest(room) {
   await page.waitForTimeout(900);
 }
 
+// ---- The Payments tab: the ledger lists the recorded payments with the
+// day's tiles (Deposit + Payout = Balance, as v1's Transactions showed). ----
+await step("payments tab", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Payments", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Payments" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1200);
+  await shot("payments-ledger");
+  const body = await page.locator("body").innerText();
+  if (!/CI Guest/.test(body)) throw new Error("the ledger must list the recorded payments with their guests");
+  if (!/\u20a610,000\.00/.test(body) || !/\u20a65,000\.00/.test(body)) throw new Error("the ledger must show each recorded payment's amount");
+  if (!/Received by/i.test(body)) throw new Error("the ledger must show who received each payment");
+});
+
 await step("rack: due-out amber, auto-close, then red", async () => {
   let amberRoom = null;
   for (const room of ["102", "103"]) {

@@ -99,6 +99,9 @@ export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });
 export const chartLedger = () => call("chart_ledger");
 export const paymentRecord = (payload: Record<string, unknown>) => call("payment_record", { payload });
+// The Payments tab: every payment across all bookings, with the day's totals
+// (Deposit + Payout = Balance, as v1's Transactions screen showed).
+export const paymentsList = (payload: Record<string, unknown> = {}) => call("payments_list", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });

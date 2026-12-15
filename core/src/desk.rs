@@ -2118,3 +2118,83 @@ pub fn guest_match_impl(conn: &Connection, phone: String, id_number: String) -> 
         .map_err(|e| e.to_string())?;
     Ok(guest.unwrap_or(Value::Null))
 }
+
+/// The Payments tab: every payment the desk recorded, across all bookings,
+/// with the running totals (v1's Transactions screen). Balance = Deposit +
+/// Payout, as v1 showed it: both categories are money that passed the desk.
+/// The day a payment belongs to is its Lagos calendar day, matching how the
+/// desk works, and the search matches the guest's name or the booking code.
+
+pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let _actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let search = payload["search"].as_str().unwrap_or("").trim().to_string();
+    let date = payload["date"].as_str().unwrap_or("").trim().to_string();
+    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos_day = |paid_at: &str| -> String {
+        chrono::DateTime::parse_from_rfc3339(paid_at)
+            .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|_| paid_at.chars().take(10).collect())
+    };
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.id, g.full_name, b.code, p.category, p.method, p.amount_kobo, p.details, p.paid_at, p.recorded_by
+             FROM payments p
+             JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
+             JOIN guests g ON g.id = b.guest_id
+             WHERE (?1 = '' OR g.full_name LIKE '%' || ?1 || '%' OR b.code LIKE '%' || ?1 || '%')
+             ORDER BY p.paid_at DESC, p.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let mapped = stmt
+        .query_map(params![search], |r| {
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut rows = Vec::new();
+    let mut deposit_kobo: i64 = 0;
+    let mut payout_kobo: i64 = 0;
+    let mut day_counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for row in mapped {
+        let (id, guest, code, category, method, amount, details, paid_at, recorded_by) =
+            row.map_err(|e| e.to_string())?;
+        let day = lagos_day(&paid_at);
+        *day_counts.entry(day.clone()).or_insert(0) += 1;
+        if !date.is_empty() && date != day {
+            continue;
+        }
+        match category.as_str() {
+            "deposit" => deposit_kobo += amount,
+            "payout" => payout_kobo += amount,
+            _ => {}
+        }
+        rows.push(json!({
+            "id": id, "guest": guest, "code": code, "category": category,
+            "method": method, "amountKobo": amount, "details": details,
+            "paidAt": paid_at, "day": day, "receivedBy": recorded_by
+        }));
+    }
+
+    // The date dropdown: every day a payment was recorded, newest first,
+    // with its count, exactly as v1 listed them.
+    let dates: Vec<Value> = day_counts
+        .into_iter()
+        .rev()
+        .map(|(d, n)| json!({ "date": d, "count": n }))
+        .collect();
+
+    Ok(json!({
+        "rows": rows,
+        "summary": {
+            "depositKobo": deposit_kobo,
+            "payoutKobo": payout_kobo,
+            "balanceKobo": deposit_kobo + payout_kobo
+        },
+        "dates": dates
+    }))
+}

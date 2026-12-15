@@ -11,7 +11,7 @@ use macsuite_core::desk::{
     bookings_list_impl, chart_ledger_impl, charge_add_impl, charge_delete_impl,
     desk_autoclose_impl, guest_add_impl, guest_get_impl, guest_match_impl, guest_update_impl,
     guests_list_impl, housekeeping_assign_impl, housekeeping_create_impl, housekeeping_list_impl,
-    housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl,
+    housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl, payments_list_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::{
@@ -195,6 +195,7 @@ fn sweep(conn: &mut Connection) {
     }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
     booking_check_in_impl(conn, b2.clone(), tok.clone()).expect("check in");
     assert!(keycards_list_impl(conn).unwrap().as_array().unwrap().is_empty(), "manual-key hotels issue no cards");
+    payments_list_impl(conn, json!({}), tok.clone());
     payment_record_impl(conn, json!({
         "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
         "details": "", "paidAt": format!("{}T10:00:00Z", today)

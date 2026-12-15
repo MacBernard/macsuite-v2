@@ -511,3 +511,51 @@ fn rack_due_out_and_checked_out_stays_show_on_their_day() {
     let state: String = conn.query_row("SELECT state FROM rooms WHERE id = 'r102'", [], |r| r.get(0)).unwrap();
     assert_eq!(state, "dirty", "check-out leaves the room for housekeeping");
 }
+
+
+// ---- Payments tab: the ledger lists every payment with the day's totals.
+// Balance = Deposit + Payout, as v1's Transactions screen showed it, and a
+// payment's day is its Lagos calendar day. ----
+
+#[test]
+fn payments_ledger_lists_rows_totals_and_dates() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r102", &day(-1), &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 155_000i64, "details": "night one", "paidAt": "2026-12-15T16:16:00Z"
+    }), token.clone()).expect("deposit records");
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "payout", "method": "pos",
+        "amountKobo": 5_000i64, "details": "taxi for the guest", "paidAt": "2026-12-15T18:07:00Z"
+    }), token.clone()).expect("payout records");
+
+    let ledger = macsuite_core::desk::payments_list_impl(&conn, json!({}), token.clone())
+        .expect("ledger reads");
+    let rows = ledger["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "both payments list, newest first");
+    assert_eq!(rows[0]["category"].as_str(), Some("payout"), "the newest payment sits first");
+    let summary = &ledger["summary"];
+    assert_eq!(summary["depositKobo"].as_i64(), Some(155_000), "the Deposit tile totals the deposits");
+    assert_eq!(summary["payoutKobo"].as_i64(), Some(5_000), "the Payout tile totals the payouts");
+    assert_eq!(summary["balanceKobo"].as_i64(), Some(160_000), "Balance = Deposit + Payout, as v1 showed it");
+
+    // The date dropdown: distinct Lagos days with counts, newest first.
+    let dates = ledger["dates"].as_array().unwrap();
+    assert_eq!(dates.len(), 1, "both payments share one Lagos day");
+    assert_eq!(dates[0]["date"].as_str(), Some("2026-12-15"), "23:16 UTC is already Dec 16 nowhere near Lagos; 16:16Z and 18:07Z are Dec 15 in Lagos");
+    assert_eq!(dates[0]["count"].as_i64(), Some(2));
+
+    // The date filter narrows both the rows and the totals to that day.
+    let filtered = macsuite_core::desk::payments_list_impl(&conn, json!({ "date": "2026-12-15" }), token.clone())
+        .expect("ledger filters");
+    assert_eq!(filtered["rows"].as_array().unwrap().len(), 2, "the day's payments list under their own day");
+    assert_eq!(filtered["summary"]["balanceKobo"].as_i64(), Some(160_000), "the tiles recompute for the selected day");
+    let empty = macsuite_core::desk::payments_list_impl(&conn, json!({ "date": "2030-01-01" }), token)
+        .expect("ledger filters an empty day");
+    assert_eq!(empty["rows"].as_array().unwrap().len(), 0, "a day with no payments lists none");
+    assert_eq!(empty["summary"]["balanceKobo"].as_i64(), Some(0), "an empty day's Balance is zero, never a fabricated figure");
+}
