@@ -384,8 +384,29 @@ await step("guest-card document", async () => {
   const closeDoc = page.locator("button", { hasText: "Close document" }).first();
   await closeDoc.waitFor({ state: "visible", timeout: 10000 });
   await shot("guest-card-invoice-panel");
-  await closeDoc.click();
-  await closeDoc.waitFor({ state: "detached", timeout: 10000 });
+  // Run 49590298627 (3adbc96): the locator now finds the button (count 1,
+  // visible, real box) and the panel shot takes, but the step still burned
+  // its 15s budget with the invoice still open. Pin whether the click is
+  // intercepted by something above the button or the app ignores it.
+  const hit = await page.evaluate(() => {
+    const b = [...document.querySelectorAll("button")].find((x) => (x.textContent || "").includes("Close document"));
+    if (!b) return "no button";
+    const r = b.getBoundingClientRect();
+    const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return el === b ? "the button itself" : (el ? el.tagName + "." + String(el.className).slice(0, 60) + " text=" + (el.textContent || "").trim().slice(0, 24) : "nothing");
+  });
+  console.log("DOC-HIT at the button centre:", hit);
+  await closeDoc.click({ timeout: 3000 }).catch((e) => console.log("DOC-CLICK error:", String(e).split("\n")[0].slice(0, 140)));
+  await page.waitForTimeout(600);
+  if (!(await closeDoc.count())) {
+    console.log("DOC-AFTER-CLICK: pane closed on click");
+  } else {
+    console.log("DOC-AFTER-CLICK: close button still in DOM:", await closeDoc.count());
+    await closeDoc.click({ timeout: 3000, force: true }).catch((e) => console.log("DOC-CLICK force error:", String(e).split("\n")[0].slice(0, 140)));
+    await page.waitForTimeout(600);
+    console.log("DOC-AFTER-FORCE: close buttons still in DOM:", await closeDoc.count());
+  }
+  await closeDoc.waitFor({ state: "detached", timeout: 4000 });
   await shot("guest-card-invoice-closed");
 });
 const failed = results.filter((r) => r.startsWith("FAIL"));
