@@ -67,7 +67,7 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
                 setError("");
                 try { setDetail((await bookingGet(row.original.id)) as BookingDetailT); } catch (e) { setError(String(e)); }
               }}
-              title="Open this reservation's card: check it in, extend it, print the folio">
+              title="Open this reservation's card: check it in, extend it, print the proforma invoice">
               {row.getVisibleCells().map(c => <Td key={c.id} className="tnum">{flexRender(c.column.columnDef.cell, c.getContext())}</Td>)}
             </tr>
           ))}

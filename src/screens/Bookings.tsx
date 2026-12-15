@@ -3,7 +3,7 @@ import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser
 } from "../api";
-import { BillSheet, FolioSheet, InvoiceSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
+import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -270,10 +270,13 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const [cancelConfirm, setCancelConfirm] = useState(false);
   // A receipt for ONE payment (from the payments table) vs the stay-wide receipt.
   const [receiptPaymentId, setReceiptPaymentId] = useState<string | null>(null);
+  // The full-screen side panel: a document, the charges form or the payment
+  // form takes the space beside the card, one at a time.
+  const panel: "doc" | "charges" | "payment" | null = docView ? "doc" : chargeOpen ? "charges" : payOpen ? "payment" : null;
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null);
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -340,19 +343,89 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   };
 
   return (
-    <Drawer open width={docView ? "max-w-6xl" : "max-w-xl"} onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
+    <Drawer open width={panel ? "max-w-6xl" : "max-w-xl"} onOpenChange={o => !o && onClose()} title={<>{b.code} · {b.guestName}</>}
       subtitle={<>{STATUS_LABEL[b.status]} · {b.checkIn} to {b.checkOut} · {b.nights} night(s) · {b.guestPhone || "no phone"}</>}>
       {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
 
       {/* Two panes when a document is open: the folio, invoice or receipt
           takes the space to the LEFT of the card and the card stays open on
           the right. Nothing is ever replaced by the document. */}
-      <div className={cn("grid gap-5", docView && "h-[calc(100vh-9rem)] grid-cols-[minmax(0,1fr)_minmax(0,36rem)]")}>
+      <div className={cn("grid gap-5", panel && "h-[calc(100vh-9rem)] grid-cols-[minmax(0,1fr)_minmax(0,36rem)]")}>
+        {chargeOpen && (
+          <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface">
+            <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+              <span className="text-sm font-semibold text-text">Add other charges</span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" onClick={addCharge} disabled={busy}>{busy ? "Posting…" : "Post charge"}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setChargeOpen(false)}>Close</Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
+                <Field label="Category">
+                  <Select value={chgCategory} onChange={e => setChgCategory(e.target.value)}>
+                    <option value="restaurant">Restaurant</option>
+                    <option value="bar">Bar</option>
+                    <option value="laundry">Laundry</option>
+                    <option value="other">Other</option>
+                  </Select>
+                </Field>
+                <Field label="Amount (₦)">
+                  <Input type="number" value={chgAmount} onChange={e => setChgAmount(e.target.value)} placeholder="0.00" />
+                </Field>
+                <div className="col-span-2">
+                  <Field label="Description">
+                    <Input value={chgDescription} onChange={e => setChgDescription(e.target.value)} placeholder="e.g. 2 bottles of juice, 3 shirts washed" />
+                  </Field>
+                </div>
+              </div>
+              <p className="mx-auto mt-4 max-w-2xl text-xs text-muted">The charge posts to this stay's bill at once and shows in the charges table, on the guest bill and on the folio.</p>
+            </div>
+          </div>
+        )}
+        {payOpen && (
+          <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface">
+            <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+              <span className="text-sm font-semibold text-text">Record payment</span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" disabled={busy} onClick={() => {
+                  if (!(parseFloat(payAmount) > 0)) { setLocalError("Enter the amount being paid."); return; }
+                  setPayConfirm(true);
+                }}>{busy ? "Saving…" : "Save payment"}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setPayOpen(false)}>Close</Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
+                <Field label="Amount (₦)">
+                  <Input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0.00" />
+                </Field>
+                <Field label="Category">
+                  <Select value={payCategory} onChange={e => setPayCategory(e.target.value)}>
+                    <option value="deposit">Deposit</option>
+                    <option value="payout">Payout (refund to guest)</option>
+                  </Select>
+                </Field>
+                <Field label="Method">
+                  <Select value={payMethod} onChange={e => setPayMethod(e.target.value)}>
+                    <option value="cash">Cash</option>
+                    <option value="pos">Point of Sale</option>
+                    <option value="transfer">Transfer</option>
+                  </Select>
+                </Field>
+                <Field label="Details (optional)">
+                  <Input value={payDetails} onChange={e => setPayDetails(e.target.value)} placeholder="Reference, teller number…" />
+                </Field>
+              </div>
+              <p className="mx-auto mt-4 max-w-2xl text-xs text-muted">Saving asks for one Yes before the payment posts; the record carries the signed-in user's name and shows on the folio and receipts.</p>
+            </div>
+          </div>
+        )}
         {docView && (
           <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface">
             <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
               <span className="text-sm font-semibold text-text">
-                {docView === "folio" ? "Guest folio" : docView === "invoice" ? "Guest invoice" : docView === "bill" ? "Guest bill" : receiptPaymentId ? "Payment receipt" : "Guest receipt"}
+                {docView === "folio" ? "Guest folio" : docView === "invoice" ? "Guest invoice" : docView === "bill" ? "Guest bill" : docView === "proforma" ? "Proforma invoice" : receiptPaymentId ? "Payment receipt" : "Guest receipt"}
               </span>
               <div className="flex items-center gap-2">
                 <Button size="sm" onClick={() => window.print()}>Print</Button>
@@ -364,10 +437,11 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
               {docView === "invoice" && <InvoiceSheet detail={b} profile={profile} />}
               {docView === "bill" && <BillSheet detail={b} profile={profile} />}
               {docView === "receipt" && <ReceiptSheet detail={b} profile={profile} paymentId={receiptPaymentId} />}
+              {docView === "proforma" && <ProformaSheet detail={b} profile={profile} />}
             </div>
           </div>
         )}
-        <div className={cn("min-w-0", docView && "min-h-0 overflow-y-auto pr-1")}>
+        <div className={cn("min-w-0", panel && "min-h-0 overflow-y-auto pr-1")}>
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
         {!guestEdit && (
@@ -493,30 +567,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           ))}
         </tbody>
       </DataTable>
-      {chargeOpen && (
-        <div className="mb-2 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-          <Field label="Category">
-            <Select value={chgCategory} onChange={e => setChgCategory(e.target.value)}>
-              <option value="restaurant">Restaurant</option>
-              <option value="bar">Bar</option>
-              <option value="laundry">Laundry</option>
-              <option value="other">Other</option>
-            </Select>
-          </Field>
-          <Field label="Amount (₦)">
-            <Input type="number" value={chgAmount} onChange={e => setChgAmount(e.target.value)} placeholder="0.00" />
-          </Field>
-          <Field label="Description">
-            <Input value={chgDescription} onChange={e => setChgDescription(e.target.value)} placeholder="e.g. 2 bottles of juice, 3 shirts washed" />
-          </Field>
-          <div className="col-span-2 flex justify-end">
-            <Button onClick={addCharge} disabled={busy}>{busy ? "Posting…" : "Post charge"}</Button>
-          </div>
-        </div>
-      )}
       <div className="mb-5 flex items-center justify-between text-sm">
         <span className="text-muted" />
-        <Button size="sm" variant="ghost" onClick={() => setChargeOpen(o => !o)}>{chargeOpen ? "Close" : "Add charge"}</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setDocView(null); setPayOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close" : "Add charge"}</Button>
       </div>
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
@@ -535,7 +588,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
               <Td className="text-right">
                 <button className="text-xs text-brand hover:underline disabled:opacity-50" disabled={busy}
                   title="Print the receipt for this single payment"
-                  onClick={() => { setReceiptPaymentId(x.id); setDocView("receipt"); }}>Receipt</button>
+                  onClick={() => { setReceiptPaymentId(x.id); setChargeOpen(false); setPayOpen(false); setDocView("receipt"); }}>Receipt</button>
               </Td>
             </tr>
           ))}
@@ -548,37 +601,8 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           {" "}· Closing balance <span className={`tnum font-semibold ${balance > 0 ? "text-danger" : "text-ok"}`}>{naira(Math.abs(balance))}</span>
           {balance > 0 ? " owed" : balance < 0 ? " refund due" : " settled"}
         </div>
-        <Button size="sm" variant="ghost" onClick={() => setPayOpen(o => !o)}>{payOpen ? "Close" : "Make payment"}</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setDocView(null); setChargeOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close" : "Make payment"}</Button>
       </div>
-      {payOpen && (
-        <div className="mb-5 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-          <Field label="Amount (₦)">
-            <Input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0.00" />
-          </Field>
-          <Field label="Category">
-            <Select value={payCategory} onChange={e => setPayCategory(e.target.value)}>
-              <option value="deposit">Deposit</option>
-              <option value="payout">Payout (refund to guest)</option>
-            </Select>
-          </Field>
-          <Field label="Method">
-            <Select value={payMethod} onChange={e => setPayMethod(e.target.value)}>
-              <option value="cash">Cash</option>
-              <option value="pos">Point of Sale</option>
-              <option value="transfer">Transfer</option>
-            </Select>
-          </Field>
-          <Field label="Details (optional)">
-            <Input value={payDetails} onChange={e => setPayDetails(e.target.value)} placeholder="Reference, teller number…" />
-          </Field>
-          <div className="col-span-2 flex justify-end">
-            <Button onClick={() => {
-              if (!(parseFloat(payAmount) > 0)) { setLocalError("Enter the amount being paid."); return; }
-              setPayConfirm(true);
-            }} disabled={busy}>{busy ? "Saving…" : "Save payment"}</Button>
-          </div>
-        </div>
-      )}
 
       {/* A Yes/No confirmation stands between the desk and the ledger: the
           payment posts only on Yes, and the record carries the signed-in
@@ -647,10 +671,16 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
       )}
 
       <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
-        <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
-        <Button variant={docView === "bill" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
-        <Button variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
+        {b.status === "reserved" ? (
+          <Button variant={docView === "proforma" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "proforma" ? null : "proforma")); }}>Proforma invoice</Button>
+        ) : (
+          <>
+            <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
+            <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
+            <Button variant={docView === "bill" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
+          </>
+        )}
+        <Button variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
         {b.status === "reserved" && (
           <>
             <Button onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>

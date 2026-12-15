@@ -9,7 +9,7 @@ import type { BookingDetail, Profile } from "../lib/types";
 import Letterhead from "./Letterhead";
 import { fmtDateTime, naira } from "../lib/utils";
 
-export type PrintDoc = "folio" | "invoice" | "bill" | "receipt";
+export type PrintDoc = "folio" | "invoice" | "bill" | "receipt" | "proforma";
 
 export const emptyProfile: Profile = {
   hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null,
@@ -154,7 +154,7 @@ export function FolioSheet({ detail, profile }: { detail: BookingDetail; profile
   );
 }
 
-export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profile: Profile | null }) {
+function InvoiceBody({ detail, profile, proforma = false }: { detail: BookingDetail; profile: Profile; proforma?: boolean }) {
   const b = detail;
   const payments = b.payments ?? [];
   const deposits = payments.filter(p => p.category === "deposit").reduce((s, p) => s + p.amountKobo, 0);
@@ -167,7 +167,7 @@ export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profi
   ).filter(([, v]) => v > 0);
   const payable = (b.bill?.totalBills ?? trc) - deposits + payouts;
   return (
-    <Sheet profile={profile ?? emptyProfile} title="Official Guest Invoice" docNo={`INV-${b.code}`}>
+    <>
       <GuestBlock b={b} />
       <table className="mt-5 w-full text-sm">
         <tbody>
@@ -185,11 +185,20 @@ export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profi
         </tbody>
       </table>
       <div className="mt-6 border-t border-[#DDDDDD] pt-3 text-xs text-[#444444]">
-        <div className="font-semibold text-[#111111]">Payment terms</div>
-        <p className="mt-1 leading-5">Payment is due on or before check-out unless otherwise agreed. Failure to settle this invoice may attract additional charges in accordance with hotel policy.</p>
+        {proforma ? (
+          <>
+            <div className="font-semibold text-[#111111]">About this proforma invoice</div>
+            <p className="mt-1 leading-5">This proforma invoice states the expected charges for the reserved stay at today's quoted rates. It is not a demand for payment; the official guest bill is raised at check-in and the balance is settled on or before check-out.</p>
+          </>
+        ) : (
+          <>
+            <div className="font-semibold text-[#111111]">Payment terms</div>
+            <p className="mt-1 leading-5">Payment is due on or before check-out unless otherwise agreed. Failure to settle this invoice may attract additional charges in accordance with hotel policy.</p>
+          </>
+        )}
         {(profile?.bankName || profile?.bankAccountNumber) && (
           <>
-            <div className="mt-3 font-semibold text-[#111111]">Please use the following bank details</div>
+            <div className="mt-3 font-semibold text-[#111111]">{proforma ? "To confirm this reservation with a deposit, use the following bank details" : "Please use the following bank details"}</div>
             <ul className="mt-1 list-disc pl-5 leading-5">
               {profile?.bankName && <li>Bank: {profile.bankName}</li>}
               {profile?.bankAccountName && <li>Account name: {profile.bankAccountName}</li>}
@@ -198,6 +207,24 @@ export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profi
           </>
         )}
       </div>
+    </>
+  );
+}
+
+export function InvoiceSheet({ detail, profile }: { detail: BookingDetail; profile: Profile | null }) {
+  const b = detail;
+  return (
+    <Sheet profile={profile ?? emptyProfile} title="Official Guest Invoice" docNo={`INV-${b.code}`}>
+      <InvoiceBody detail={b} profile={profile ?? emptyProfile} />
+    </Sheet>
+  );
+}
+
+export function ProformaSheet({ detail, profile }: { detail: BookingDetail; profile: Profile | null }) {
+  const b = detail;
+  return (
+    <Sheet profile={profile ?? emptyProfile} title="Proforma Invoice" docNo={`PRF-${b.code}`}>
+      <InvoiceBody detail={b} profile={profile ?? emptyProfile} proforma />
     </Sheet>
   );
 }
