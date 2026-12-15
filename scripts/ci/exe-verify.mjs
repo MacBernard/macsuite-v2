@@ -414,6 +414,18 @@ await step("guest-card document", async () => {
   console.log("DOC-CARD-OPEN after close:", cardOpen);
   if (!cardOpen) throw new Error("DOC-CARD-CLOSED: closing the document also closed the guest card");
 });
+
+await step("guest-card extend stay", async () => {
+  // Issue 9 (Benedict, Dec 14): the guest card gains an Extend stay action
+  // with a date picker. CI Guest checks out 2026-12-16, so extend to 12-17
+  // and assert the save says so (issue 7's feedback rule).
+  await page.locator("button", { hasText: "Extend stay" }).first().click();
+  const dateIn = page.locator('input[type="date"]').first();
+  await dateIn.fill("2026-12-17");
+  await page.locator("button", { hasText: "Save new check-out" }).first().click();
+  await page.getByText("Check-out moved to 2026-12-17").waitFor({ state: "visible", timeout: 10000 });
+  await shot("guest-card-extend-stay");
+});
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);

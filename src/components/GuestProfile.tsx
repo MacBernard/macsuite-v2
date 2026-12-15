@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { guestGet, guestUpdate, bookingGet, paymentRecord, profileGet, sessionUser } from "../api";
+import { guestGet, guestUpdate, bookingGet, paymentRecord, profileGet, sessionUser, bookingExtend } from "../api";
 import { Button } from "./ui/button";
 import { DataTable, Td, Th } from "./ui/table";
 import { Drawer } from "./ui/dialog";
@@ -58,6 +58,9 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const [stayPayConfirm, setStayPayConfirm] = useState(false);
   const [stayPay, setStayPay] = useState({ amount: "", category: "deposit", method: "cash", details: "" });
   const [stayPayMsg, setStayPayMsg] = useState("");
+  const [stayExtendOpen, setStayExtendOpen] = useState(false);
+  const [stayNewCheckOut, setStayNewCheckOut] = useState("");
+  const [stayExtendMsg, setStayExtendMsg] = useState("");
 
   const load = async (id: string) => {
     setError("");
@@ -73,6 +76,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
 
   useEffect(() => {
     setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false); setStayPayMsg("");
+    setStayExtendOpen(false); setStayNewCheckOut(""); setStayExtendMsg("");
     setStayDetail(null); setStayProfile(null);
     if (!bookingId) return;
     (async () => {
@@ -107,6 +111,23 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
     setStayBusy(false);
   };
 
+
+  const extendStay = async () => {
+    if (!bookingId || !stayDetail || !stayNewCheckOut || stayNewCheckOut <= stayDetail.checkOut) return;
+    setStayBusy(true); setError("");
+    try {
+      await bookingExtend(bookingId, stayNewCheckOut);
+      setStayExtendOpen(false);
+      const fresh = (await bookingGet(bookingId)) as unknown as BookingDetail;
+      setStayDetail(fresh);
+      if (guestId) await load(guestId);
+      // Issue 9 (Benedict, Dec 14): the save must say so, with the stay's
+      // new check-out and the nights it now holds.
+      setStayExtendMsg(`Check-out moved to ${fresh.checkOut} · the stay now holds ${fresh.nights} night${fresh.nights === 1 ? "" : "s"}.`);
+      setStayNewCheckOut("");
+    } catch (e) { setError(String(e)); setStayExtendMsg(""); }
+    setStayBusy(false);
+  };
 
   const startEdit = () => {
     if (!data) return;
@@ -153,8 +174,9 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                   <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
                   <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
                   <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  <Button size="sm" variant={stayExtendOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayOpen(false); setStayPayMsg(""); setStayNewCheckOut(stayDetail ? stayDetail.checkOut : ""); setStayExtendMsg(""); setStayExtendOpen(o => !o); }}>Extend stay</Button>
                   {onOpenStay && (
-                    <Button size="sm" variant="ghost" className="min-w-32" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
+                    <Button size="sm" variant="ghost" className="min-w-32" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open in Bookings</Button>
                   )}
                 </div>
 
@@ -186,6 +208,24 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                     <div className="col-span-2 flex justify-end">
                       <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
                     </div>
+                  </div>
+                )}
+
+                {stayExtendMsg && (
+                  <div className="rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{stayExtendMsg}</div>
+                )}
+
+                {stayExtendOpen && stayDetail && (
+                  <div className="rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <Field label="New check-out date">
+                        <Input type="date" value={stayNewCheckOut} min={stayDetail.checkOut} onChange={e => setStayNewCheckOut(e.target.value)} />
+                      </Field>
+                      <Button onClick={extendStay} disabled={stayBusy || !stayNewCheckOut || stayNewCheckOut <= stayDetail.checkOut}>{stayBusy ? "Saving…" : "Save new check-out"}</Button>
+                      <Button variant="ghost" onClick={() => { setStayExtendOpen(false); setStayNewCheckOut(stayDetail.checkOut); }}>Close</Button>
+                    </div>
+                    <p className="mt-2 text-xs text-muted">Current check-out {stayDetail.checkOut} · the extra nights take the same room and rate; the availability guard names the exact date if another booking holds one.</p>
                   </div>
                 )}
               </div>
