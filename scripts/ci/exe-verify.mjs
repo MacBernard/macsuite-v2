@@ -111,6 +111,8 @@ const browser = await chromium.connectOverCDP(CDP);
 const context = browser.contexts()[0] ?? (await browser.waitForEvent("context", { timeout: 30000 }));
 page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 30000 }));
 await page.waitForLoadState("domcontentloaded");
+// Uncaught page errors land in the log so a silent frontend failure is visible.
+page.on("pageerror", (e) => console.log("PAGE-ERROR:", String(e).slice(0, 300)));
 
 // ---- Setup wizard on the real exe ----
 await step("setup: hotel details", async () => {
@@ -195,6 +197,9 @@ await step("new booking", async () => {
   await shot("new-booking");
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.waitForTimeout(2000);
+  // The save itself must open the booking's own card (Benedict, Dec 15 2026);
+  // "Edit details" only exists on that card.
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
   await shot("after-save");
   // Dump what the window actually shows right after the save, then read the
   // Diagnostics page so the recorded last backend error lands in the log.

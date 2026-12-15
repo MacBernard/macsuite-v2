@@ -210,7 +210,18 @@ export default function App() {
 
       {quickBook && (
         <NewBooking prefill={bookingPrefill} onClose={() => { setQuickBook(false); setBookingPrefill(null); }}
-          onSaved={async () => { setQuickBook(false); setBookingPrefill(null); setRefreshKey(k => k + 1); }} />
+          onSaved={async (id: string, status?: string) => {
+            setQuickBook(false);
+            setBookingPrefill(null);
+            setRefreshKey(k => k + 1);
+            // A save must open the booking's own card (Benedict, Dec 15 2026):
+            // a reservation's card lives in Reservations, a stay's in Bookings.
+            if (id) {
+              const target = status === "reserved" ? "reservations" : "bookings";
+              setNav(target);
+              setBookingPrefill({ openBookingId: id, nav: target });
+            }
+          }} />
       )}
     </div>
   );

@@ -819,7 +819,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
 }
 
 export function NewBooking({ prefill, onClose, onSaved }: {
-  prefill: NewBookingPrefill | null; onClose: () => void; onSaved: (id: string) => void;
+  prefill: NewBookingPrefill | null; onClose: () => void; onSaved: (id: string, status?: string) => void;
 }) {
   const [source, setSource] = useState("walk_in");
   const [guestMode, setGuestMode] = useState<"new" | "existing">("new");
@@ -879,19 +879,20 @@ export function NewBooking({ prefill, onClose, onSaved }: {
     if (roomIds.length === 0) { setError("Pick at least one room."); return; }
     setBusy(true);
     try {
+      // Only a stay starting today checks in now; a future walk-in date is
+      // really a reservation.
+      const checkInNow = source === "walk_in" && checkIn <= todayStr();
       const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
         discountPerNight: toKobo(discount || "0"), notes,
         createdBy: "Reception",
-        // Only a stay starting today checks in now; a future walk-in date is
-        // really a reservation.
-        checkInNow: source === "walk_in" && checkIn <= todayStr()
+        checkInNow,
       };
       if (guestMode === "existing") payload.guestId = guestId; else payload.guest = guest;
       const res = (await bookingCreate(payload)) as Ok;
       if (!res.id) throw "Booking id missing after save";
-      onSaved(res.id);
+      onSaved(res.id, checkInNow ? "checked_in" : "reserved");
     } catch (e) { setError(String(e)); setBusy(false); }
   };
 
