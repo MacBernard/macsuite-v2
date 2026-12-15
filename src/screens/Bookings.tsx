@@ -503,6 +503,39 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         )}
         <div className={cn(panel && "min-h-0 flex-1 overflow-y-auto px-6 py-5")}>
         {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
+      {/* The action row sits at the top of the card, the same as the guest
+          card: every stay action is one click from the header (issue 15). */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        {b.status === "reserved" ? (
+          <Button size="sm" variant={docView === "proforma" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "proforma" ? null : "proforma")); }}>Proforma invoice</Button>
+        ) : (
+          <>
+            <Button size="sm" variant={docView === "folio" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
+            <Button size="sm" variant={docView === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
+            <Button size="sm" variant={docView === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
+          </>
+        )}
+        <Button size="sm" variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
+        <Button size="sm" variant={chargeOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setPayOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close charge" : "Add charge"}</Button>
+        <Button size="sm" variant={payOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setChargeOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close payment" : "Make payment"}</Button>
+        {b.status === "reserved" && (
+          <>
+            <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
+            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel booking</Button>
+          </>
+        )}
+        {b.status === "checked_in" && (
+          <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
+        )}
+        {(b.status === "reserved" || b.status === "checked_in") && (
+          <>
+            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
+            {b.status === "reserved" && (
+              <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
+            )}
+          </>
+        )}
+      </div>
 
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
@@ -629,11 +662,6 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           ))}
         </tbody>
       </DataTable>
-      <div className="mb-5 flex items-center justify-between text-sm">
-        <span className="text-muted" />
-        <Button size="sm" variant="ghost" onClick={() => { setDocView(null); setPayOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close" : "Add charge"}</Button>
-      </div>
-
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
       <DataTable className="mb-2">
         <thead><tr><Th>Date &amp; time</Th><Th>Category</Th><Th>Method</Th><Th>Details</Th><Th className="text-right">Amount</Th><Th /></tr></thead>
@@ -663,7 +691,6 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           {" "}· Closing balance <span className={`tnum font-semibold ${balance > 0 ? "text-danger" : "text-ok"}`}>{naira(Math.abs(balance))}</span>
           {balance > 0 ? " owed" : balance < 0 ? " refund due" : " settled"}
         </div>
-        <Button size="sm" variant="ghost" onClick={() => { setDocView(null); setChargeOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close" : "Make payment"}</Button>
       </div>
 
       {/* A Yes/No confirmation stands between the desk and the ledger: the
@@ -732,35 +759,6 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        {b.status === "reserved" ? (
-          <Button variant={docView === "proforma" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "proforma" ? null : "proforma")); }}>Proforma invoice</Button>
-        ) : (
-          <>
-            <Button variant={docView === "folio" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
-            <Button variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
-            <Button variant={docView === "bill" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
-          </>
-        )}
-        <Button variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
-        {b.status === "reserved" && (
-          <>
-            <Button onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
-            <Button variant="ghost" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel booking</Button>
-          </>
-        )}
-        {b.status === "checked_in" && (
-          <Button onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
-        )}
-        {(b.status === "reserved" || b.status === "checked_in") && (
-          <>
-            <Button variant="ghost" className="ml-auto" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
-            {b.status === "reserved" && (
-              <Button variant="ghost" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
-            )}
-          </>
-        )}
-      </div>
 
       {roomChange && (
         <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">

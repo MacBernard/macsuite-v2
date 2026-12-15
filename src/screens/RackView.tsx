@@ -334,6 +334,8 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
             <div className="flex items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Due out</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-ooo/40" /> Needs cleaning</span>
               <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
@@ -389,7 +391,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                     open();
                                   }}
                                   onPointerDown={p.span.status === "reserved" ? (e) => beginBarDrag(e, p.span, row.roomId, p.start, p.len, "move", open) : undefined}
-                                  className={`tnum group relative flex h-7 select-none items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
+                                  className={`tnum group relative flex h-7 select-none items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${p.span.status === "checked_in" && p.span.checkOut === today ? SPAN_TONE.reserved : SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
                                   <span
@@ -445,7 +447,9 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                 title={
                                   row.state === "out_of_order"
                                     ? "Room is out of order"
-                                    : d < today
+                                    : row.state === "dirty"
+                                      ? "This room needs housekeeping; mark it clean to return it to service"
+                                      : d < today
                                       ? "This day has passed"
                                       : preview
                                         ? drag && drag.kind === "extend"
@@ -455,7 +459,7 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
                                           ? "Click for a one-night check-in, or drag across free nights to book the range"
                                           : "Click for a one-night reservation, or drag across free nights to book the range"
                                 }
-                                className={`h-7 rounded-[6px] border border-dashed ${freeNight ? (inRange ? "border-ok bg-ok/20" : preview ? "cursor-copy border-ok bg-ok/40" : "cursor-pointer border-border hover:border-brand hover:bg-brand-soft") : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
+                                className={`h-7 rounded-[6px] border border-dashed ${inRange ? "border-ok bg-ok/20" : preview ? "cursor-copy border-ok bg-ok/40" : row.state === "dirty" ? "cursor-pointer border-ooo/40 bg-ooo/15 hover:bg-ooo/25" : freeNight ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
                               />
                             </td>
                           );

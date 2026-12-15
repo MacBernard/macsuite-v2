@@ -65,6 +65,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --legacy-peer-deps --no-audit --no-fund
 
+      - name: Stamp build info (date + commit)
+        run: node -e 'const fs=require("fs");const d=new Date().toISOString().slice(0,10);const sha=(process.env.GITHUB_SHA||"dev").slice(0,7);const f="src/api.ts";let s=fs.readFileSync(f,"utf8");const re=/export const BUILD_INFO = "[^"]*";/;if(!re.test(s)){console.error("BUILD_INFO line not found");process.exit(1);}s=s.replace(re,"export const BUILD_INFO = \"build "+d+" ("+sha+")\";");fs.writeFileSync(f,s);console.log("stamped build "+d+" ("+sha+")");'
+
       - name: Typecheck & build frontend (Vite)
         run: npm run build
 

@@ -330,6 +330,17 @@ await step("guest-card payment", async () => {
   await shot("guest-card-payment");
 }, 30000);
 
+// ---- Guest-card document: the sheet opens beside the card like the
+// booking card's documents, and Close document really closes it (issue 14,
+// Dec 15 2026 video). ----
+await step("guest-card document", async () => {
+  await page.getByRole("button", { name: "Guest invoice" }).first().click();
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("guest-card-invoice-panel");
+  await page.getByRole("button", { name: "Close document" }).first().click();
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "detached", timeout: 8000 });
+  await shot("guest-card-invoice-closed");
+});
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);
