@@ -935,6 +935,7 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
         )
         .optional()
         .map_err(|e| e.to_string())?;
+    let existed = existing.is_some();
     let id = match existing {
         Some(id) => {
             tx.execute(
@@ -956,7 +957,7 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
     };
     audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
         None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
-    outbox(&tx, "menu_items", &id, if existing.is_some() { "update" } else { "insert" }, &json!({ "name": name }))?;
+    outbox(&tx, "menu_items", &id, if existed { "update" } else { "insert" }, &json!({ "name": name }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
 }

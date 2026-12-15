@@ -12,12 +12,12 @@ use macsuite_lib::desk::{
     desk_autoclose_impl, guest_add_impl, guest_get_impl, guest_match_impl, guest_update_impl,
     guests_list_impl, housekeeping_assign_impl, housekeeping_create_impl, housekeeping_list_impl,
     housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl,
-    rack_grid_impl, room_set_state_impl, rooms_board_impl,
+    profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_lib::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
     memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
-    open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl, profile_update_impl,
+    open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl,
     rooms_list_impl, room_types_list_impl, setup_get_state_impl, staff_list_impl, Db,
 };
 use rusqlite::{params, Connection};
