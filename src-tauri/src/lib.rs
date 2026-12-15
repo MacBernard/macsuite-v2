@@ -1,7 +1,6 @@
-mod billing;
+// billing and locks live in the macsuite-core crate (core/).
 mod db;
 pub mod desk;
-mod locks;
 mod winstate;
 
 pub use db::*;

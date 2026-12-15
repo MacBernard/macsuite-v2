@@ -1,0 +1,1021 @@
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use rand_core::OsRng;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Mutex;
+
+
+pub struct Db(pub Mutex<Connection>);
+
+pub const SCHEMA_VERSION: &str = "7";
+pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
+
+// The hotel's own clock: every date the back end produces ("today" on the
+// dashboard and rack, auto-close on the checkout date, backup names) is West
+// African time, never the machine's offset.
+pub fn lagos_today() -> String {
+    chrono::Utc::now()
+        .with_timezone(&chrono_tz::Africa::Lagos)
+        .date_naive()
+        .to_string()
+}
+
+pub fn now_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+pub fn uuid_v7() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+// ---- Password hashing -------------------------------------------------------
+// Argon2id (PHC string, random salt). Legacy v2-preview rows were
+// sha256("username:password"); those still verify, then upgrade in place.
+
+fn hash_password(password: &str) -> String {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .expect("argon2 hashing cannot fail with valid params")
+        .to_string()
+}
+
+fn legacy_sha256_matches(password: &str, salt: &str, stored: &str) -> bool {
+    let mut h = Sha256::new();
+    h.update(salt.as_bytes());
+    h.update(b":");
+    h.update(password.as_bytes());
+    hex::encode(h.finalize()) == stored
+}
+
+fn verify_and_upgrade(conn: &Connection, password: &str, username: &str, stored: &str) -> bool {
+    if stored.starts_with("$argon2") {
+        return PasswordHash::new(stored)
+            .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+            .unwrap_or(false);
+    }
+    // Legacy path: match, then upgrade this account to Argon2id.
+    if legacy_sha256_matches(password, username, stored) {
+        let _ = conn.execute(
+            "UPDATE staff SET password_hash = ?2, updated_at = ?3, rev = rev + 1 WHERE username = ?1",
+            params![username, hash_password(password), now_utc()],
+        );
+        return true;
+    }
+    false
+}
+
+// ---- Schema -----------------------------------------------------------------
+// Every business row carries the sync columns (updated_at, deleted_at, rev,
+// origin_node) so the replication engine in a later phase can diff without a
+// schema change. Money is integer kobo. Booking nights are their own rows with
+// UNIQUE(room_id, date) over live rows, which makes double-booking impossible
+// at the storage layer, not just in app code.
+
+const SYNC_COLS: &str = "updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT";
+
+fn schema_sql() -> String {
+    "
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS user_prefs (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT,
+  PRIMARY KEY (user_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS hotel_profile (
+  id TEXT PRIMARY KEY,
+  hotel_name TEXT NOT NULL,
+  tagline TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  logo_data_url TEXT NOT NULL DEFAULT '',
+  palette_brand TEXT NOT NULL DEFAULT '#1E5B3F',
+  palette_accent TEXT NOT NULL DEFAULT '#B8892B',
+  vat_rate REAL NOT NULL DEFAULT 0.075,
+  discount_basis TEXT NOT NULL DEFAULT 'per_night',
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  features TEXT NOT NULL DEFAULT '{}',
+  lock_vendor TEXT NOT NULL DEFAULT '',
+  checkout_time TEXT NOT NULL DEFAULT '12:00',
+  bank_name TEXT NOT NULL DEFAULT '',
+  bank_account_name TEXT NOT NULL DEFAULT '',
+  bank_account_number TEXT NOT NULL DEFAULT '',
+  director_email TEXT NOT NULL DEFAULT '',
+  manager_signature TEXT NOT NULL DEFAULT '',
+  hotel_stamp TEXT NOT NULL DEFAULT '',
+  terminal_ceiling INTEGER NOT NULL DEFAULT 40,
+  setup_complete INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS room_types (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, rate_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, type_id TEXT NOT NULL REFERENCES room_types(id),
+  state TEXT NOT NULL DEFAULT 'ready',
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS staff (
+  id TEXT PRIMARY KEY, full_name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'Reception', password_hash TEXT NOT NULL, created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS laundry_items (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, service TEXT NOT NULL DEFAULT '', price_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
+-- The pick-list behind the Add-charge pane: items the hotel sells
+-- (restaurant, bar) with their prices, so the desk picks instead of typing.
+CREATE TABLE IF NOT EXISTS menu_items (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'restaurant', price_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS memos (
+  id TEXT PRIMARY KEY, body TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS guests (
+  id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '', id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', vip INTEGER NOT NULL DEFAULT 0, preferences TEXT NOT NULL DEFAULT '',
+  created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS bookings (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, guest_id TEXT NOT NULL REFERENCES guests(id),
+  source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
+  check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
+  adults INTEGER NOT NULL DEFAULT 1,
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS booking_rooms (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), rate_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS booking_nights (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), date TEXT NOT NULL,
+  __SYNC
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_booking_nights_live ON booking_nights(room_id, date) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_booking_nights_booking ON booking_nights(booking_id);
+CREATE TABLE IF NOT EXISTS keycards (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL DEFAULT '',
+  issued_at TEXT, deactivated_at TEXT,
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS housekeeping_tasks (
+  id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id),
+  task TEXT NOT NULL DEFAULT 'clean',
+  status TEXT NOT NULL DEFAULT 'pending',
+  assigned_to TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+  started_at TEXT, completed_at TEXT, created_at TEXT,
+  __SYNC
+);
+-- Payments are append-only: a correction is a new reversing entry, never an
+-- edit (addendum 4.1 rule 11). Categories: deposit, payout. Methods: cash,
+-- point of sale, transfer.
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  category TEXT NOT NULL, method TEXT NOT NULL, amount_kobo INTEGER NOT NULL,
+  details TEXT NOT NULL DEFAULT '', paid_at TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+-- Other charges a stay can incur outside the room: restaurant, bar,
+-- laundry, telephone, misc. Each carries its division so the folio and the
+-- VAT-by-division extraction can split them later. Entries post and reverse
+-- (soft delete); they are never edited.
+CREATE TABLE IF NOT EXISTS charges (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  category TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  amount_kobo INTEGER NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+-- Sessions the backend itself issues at login. A state-changing command
+-- resolves who is acting from the token it issued, never from a username
+-- the frontend claims (addendum SEC-3; audit finding AUD-04).
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY, username TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+-- Audit trail (addendum SEC-2): who, when, before and after, for payments,
+-- refunds, discounts, VAT exemptions and room-state changes.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+  entity TEXT NOT NULL, entity_id TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  before_json TEXT NOT NULL DEFAULT '', after_json TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+  op TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+".replace("__SYNC", SYNC_COLS)
+}
+
+/// Open the database carrying an older v2 schema forward in place. Only a
+/// genuinely pre-foundation dev database (integer keys, no schema version in
+/// meta) is set aside; a database with a schema version is backed up as a
+/// copy and migrated forward, so installing a new build never wipes the
+/// hotel's setup or records.
+fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
+    if path.exists() {
+        let probe = Connection::open(path).map_err(|e| e.to_string())?;
+        let has_meta = probe
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| format!("cannot inspect the existing database: {}", e))?
+            .is_some();
+        let version: Option<String> = if has_meta {
+            probe
+                .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0))
+                .ok()
+        } else {
+            None
+        };
+        drop(probe);
+        let stamp = chrono::Utc::now()
+            .with_timezone(&chrono_tz::Africa::Lagos)
+            .format("%Y%m%d-%H%M%S");
+        let base = path.to_string_lossy().to_string();
+        match version {
+            // Pre-foundation preview database (integer keys, no schema
+            // version): rename aside, never delete, and start clean.
+            None => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let src = format!("{}{}", base, suffix);
+                    if std::path::Path::new(&src).exists() {
+                        let dst = format!("{}-legacy-{}{}", base, stamp, suffix);
+                        std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            // A v2 database of another schema vintage stays put: copy it to a
+            // timestamped backup, then migrate it forward in place.
+            Some(v) if v != SCHEMA_VERSION => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let src = format!("{}{}", base, suffix);
+                    if std::path::Path::new(&src).exists() {
+                        let dst = format!("{}-backup-{}{}", base, stamp, suffix);
+                        let _ = std::fs::copy(&src, &dst);
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    Connection::open(path).map_err(|e| e.to_string())
+}
+
+
+/// A fully migrated in-memory database for tests: the same schema and
+/// normalisation a fresh install gets, without touching any file on disk.
+pub fn open_in_memory() -> Result<Connection, String> {
+    let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    Db::prepare(&mut conn)?;
+    crate::desk::ensure_schema(&conn)?;
+    Ok(conn)
+}
+
+impl Db {
+    pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        let mut conn = open_fresh_or_migrate(path)?;
+        Db::prepare(&mut conn)?;
+        Ok(Db(Mutex::new(conn)))
+    }
+
+    /// Schema creation plus every in-place migration and meta row: the one
+    /// path the real file-backed database and the in-memory test database
+    /// both run, so tests exercise exactly what an install runs.
+    pub fn prepare(conn: &mut Connection) -> Result<(), String> {
+        // Enforce the declared foreign keys on every connection: an orphan
+        // row (a charge for a booking that does not exist) must be
+        // impossible, not merely unlikely. SQLite honours this pragma per
+        // connection, so it is set here where every connection is prepared.
+        conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(|e| e.to_string())?;
+        conn.execute_batch(&schema_sql()).map_err(|e| e.to_string())?;
+        // The hotel logo joined the profile after some dev databases were
+        // created; add the column in place when it is missing. Fresh
+        // databases already have it from the CREATE TABLE above.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN logo_data_url TEXT NOT NULL DEFAULT ''", []);
+        // Guest CRM columns (vip, preferences) joined the guests table after
+        // some databases were created; add them in place when missing.
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN vip INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN preferences TEXT NOT NULL DEFAULT ''", []);
+        // Bank details for the printed invoice joined the profile after some
+        // dev databases were created; add them in place when missing.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_name TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_account_number TEXT NOT NULL DEFAULT ''", []);
+        // Gender, state and country join the guest record: the sample
+        // documents print them, so the desk must capture them.
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN gender TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN state TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN country TEXT NOT NULL DEFAULT 'Nigeria'", []);
+        // The RC number prints on the letterhead of every client document.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN hotel_stamp TEXT NOT NULL DEFAULT ''", []);
+        // The charges table gained created_at when the booking card, folio
+        // and guest chart started ordering other charges by it. Databases
+        // created before that do not have the column, so every card read
+        // failed with "no such column: c.created_at". Add it in place and
+        // backfill from updated_at so existing lines keep their order.
+        let _ = conn.execute("ALTER TABLE charges ADD COLUMN created_at TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("UPDATE charges SET created_at = COALESCE(updated_at, '') WHERE created_at = ''", []);
+        // The room state narrowed to housekeeping only (ready, dirty,
+        // out_of_order); occupancy and reservations now come from the booking
+        // calendar, so legacy stored states are normalized once here.
+        let _ = conn.execute("UPDATE rooms SET state = 'ready' WHERE state NOT IN ('ready','dirty','out_of_order')", []);
+        conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
+        let node: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if node.is_none() {
+            conn.execute("INSERT INTO meta (key, value) VALUES ('node_id', ?1)", params![uuid_v7()])
+                .map_err(|e| e.to_string())?;
+        }
+        // Terminal code for booking codes: a short tag from this machine's
+        // node id, so two front-desk terminals on one LAN server never mint
+        // the same booking code (MS-<TERM>-NNNNN).
+        let term: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'terminal_code'", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if term.is_none() {
+            let n = node_id(&conn);
+            let short: String = n.chars().filter(|c| c.is_ascii_alphanumeric()).take(4).collect();
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('terminal_code', ?1)",
+                params![short.to_uppercase()],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+/// Append one row to the replication outbox, inside the caller's transaction.
+pub fn outbox(tx: &rusqlite::Transaction, entity: &str, entity_id: &str, op: &str, payload: &Value) -> Result<(), String> {
+    tx.execute(
+        "INSERT INTO sync_outbox (id, entity, entity_id, op, payload, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![uuid_v7(), entity, entity_id, op, payload.to_string(), now_utc()],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub fn node_id(conn: &Connection) -> String {
+    conn.query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+        .unwrap_or_else(|_| "local".to_string())
+}
+
+/// The signed-in user's role, read by the server before every state change.
+pub fn staff_role(conn: &Connection, username: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT role FROM staff WHERE username = ?1 AND deleted_at IS NULL",
+        params![username],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+/// This terminal's code tag for booking codes (MS-<TERM>-NNNNN).
+pub fn terminal_code(conn: &Connection) -> String {
+    conn.query_row("SELECT value FROM meta WHERE key = 'terminal_code'", [], |r| r.get(0))
+        .unwrap_or_else(|_| "LOCAL".to_string())
+}
+
+pub type CmdResult<T> = Result<T, String>;
+
+/// Who may change rates and room configuration: the hotel's manager only.
+const ADMIN_ROLES: [&str; 1] = ["Manager"];
+
+/// What the Diagnostics screen shows: which build is running and exactly
+/// which schema vintage this database is on, so a support question ("is the
+/// installed build current? did this database migrate?") is answerable on
+/// site instead of by guesswork.
+
+pub fn db_info_impl(conn: &Connection) -> CmdResult<Value> {
+    let schema_version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
+        .unwrap_or_default();
+    let node_id: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
+        .unwrap_or_default();
+    Ok(json!({
+        "app": APP_VERSION,
+        "schema_version": schema_version,
+        "node_id": node_id,
+        "sqlite_version": rusqlite::version().to_string()
+    }))
+}
+
+pub fn setup_get_state_impl(conn: &Connection) -> CmdResult<Value> {
+    let row = conn.query_row(
+        "SELECT hotel_name, setup_complete FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+    );
+    match row {
+        Ok((name, done)) => Ok(json!({ "setup_complete": done == 1, "hotel_name": name })),
+        Err(_) => Ok(json!({ "setup_complete": false, "hotel_name": "" })),
+    }
+}
+
+pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<Value> {
+    // One hotel, one setup: once a completed profile exists this command is
+    // closed. It must never wipe rooms, room types, staff or any operational
+    // data on a live hotel; corrections go through profile_update instead.
+    let done: Option<i64> = conn
+        .query_row("SELECT 1 FROM hotel_profile WHERE setup_complete = 1 LIMIT 1", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if done.is_some() {
+        return Err("This hotel is already set up. Sign in and make changes in Hotel settings instead.".into());
+    }
+    let profile = &payload["profile"];
+    let name = profile["hotelName"].as_str().unwrap_or("Hotel");
+    let tagline = profile["tagline"].as_str().unwrap_or("");
+    let address = profile["address"].as_str().unwrap_or("");
+    let phone = profile["phone"].as_str().unwrap_or("");
+    let email = profile["email"].as_str().unwrap_or("");
+    let logo_data_url = profile["logoDataUrl"].as_str().unwrap_or("");
+    if logo_data_url.len() > 3_000_000 {
+        return Err("The hotel logo is too large. Choose a smaller image; logos are resized to 512px on upload.".into());
+    }
+    let director_email = profile["directorEmail"].as_str().unwrap_or("").to_string();
+    let manager_signature = profile["managerSignatureDataUrl"].as_str().unwrap_or("").to_string();
+    let hotel_stamp = profile["hotelStampDataUrl"].as_str().unwrap_or("").to_string();
+    if manager_signature.len() > 3_000_000 {
+        return Err("The manager's signature image is too large. Choose a smaller image; it is resized to 512px on upload.".into());
+    }
+    if hotel_stamp.len() > 3_000_000 {
+        return Err("The hotel stamp image is too large. Choose a smaller image; it is resized to 512px on upload.".into());
+    }
+    let palette_brand = profile["paletteBrand"].as_str().unwrap_or("#1E5B3F").to_string();
+    let palette_accent = profile["paletteAccent"].as_str().unwrap_or("#B8892B").to_string();
+    let features = payload["features"].clone();
+    let mut lock_vendor = payload["lockVendor"].as_str().unwrap_or("").to_string();
+    let smart = features["smartDoors"].as_bool().unwrap_or(false);
+    if smart && (lock_vendor.is_empty() || lock_vendor == "manual") {
+        return Err("Smart cards are enabled, so the lock vendor is required. Hotels without smart keys should leave smart cards unticked.".into());
+    }
+    if !smart {
+        lock_vendor = "manual".into();
+    }
+
+    let node = node_id(&conn);
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let pid = uuid_v7();
+    tx.execute(
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1, ?19, ?19, ?20)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, rc_number=?13, director_email=?14, manager_signature=?15, hotel_stamp=?16, features=?17, lock_vendor=?18, setup_complete=1, updated_at=?19",
+        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent,
+                profile["bankName"].as_str().unwrap_or(""), profile["bankAccountName"].as_str().unwrap_or(""),
+                profile["bankAccountNumber"].as_str().unwrap_or(""), profile["rcNumber"].as_str().unwrap_or(""),
+                director_email, manager_signature, hotel_stamp,
+                features.to_string(), lock_vendor, now, node],
+    )
+    .map_err(|e| e.to_string())?;
+
+    tx.execute("DELETE FROM rooms", []).map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM room_types", []).map_err(|e| e.to_string())?;
+
+    let mut type_ids: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Some(types) = payload["roomTypes"].as_array() {
+        for t in types {
+            let tname = t["name"].as_str().unwrap_or("Standard");
+            let trate = t["rateKobo"].as_i64().unwrap_or(0);
+            let tid = uuid_v7();
+            tx.execute(
+                "INSERT OR REPLACE INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![tid, tname, trate, now, node],
+            )
+            .map_err(|e| e.to_string())?;
+            type_ids.insert(tname.to_string(), tid.clone());
+        }
+    }
+    if let Some(rooms) = payload["rooms"].as_array() {
+        for r in rooms {
+            let num = r["number"].as_str().unwrap_or("");
+            if num.is_empty() { continue; }
+            let tname = r["typeName"].as_str().unwrap_or("Standard");
+            let tid = match type_ids.get(tname) {
+                Some(id) => id.clone(),
+                None => {
+                    let nid = uuid_v7();
+                    tx.execute(
+                        "INSERT OR REPLACE INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, 0, ?3, ?4)",
+                        params![nid, tname, now, node],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    type_ids.insert(tname.to_string(), nid.clone());
+                    nid
+                }
+            };
+            tx.execute(
+                "INSERT OR IGNORE INTO rooms (id, number, type_id, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![uuid_v7(), num, tid, now, node],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(staff) = payload["staff"].as_array() {
+        for s in staff {
+            let full = s["fullName"].as_str().unwrap_or("Manager");
+            let user = s["username"].as_str().unwrap_or("");
+            if user.is_empty() { continue; }
+            let role = s["role"].as_str().unwrap_or("Developer");
+            let pw = s["password"].as_str().unwrap_or("");
+            if pw.is_empty() { continue; }
+            tx.execute(
+                "INSERT OR REPLACE INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                params![uuid_v7(), full, user, role, hash_password(pw), now, node],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    if features["laundry"].as_bool().unwrap_or(false) {
+        tx.execute("DELETE FROM laundry_items", []).map_err(|e| e.to_string())?;
+        if let Some(items) = payload["laundryItems"].as_array() {
+            for it in items {
+                tx.execute(
+                    "INSERT INTO laundry_items (id, name, service, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![uuid_v7(), it["name"].as_str().unwrap_or(""), it["service"].as_str().unwrap_or(""),
+                            (it["price"].as_f64().unwrap_or(0.0) * 100.0).round() as i64, now, node],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
+/// Issue a fresh backend-signed session for a username that just proved
+/// itself at login. Sessions live 12 hours; every state-changing command
+/// resolves its actor from the token, never from a client-claimed name.
+pub fn issue_session(conn: &Connection, username: &str, hours: i64) -> Result<String, String> {
+    let token = uuid_v7();
+    let expires = (chrono::Utc::now() + chrono::Duration::hours(hours))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    conn.execute(
+        "INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        params![token, username, now_utc(), expires],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(token)
+}
+
+/// Resolve the actor of a state-changing command from the session token the
+/// client presents, checking the role server-side. A token the backend did
+/// not issue, or one that has expired, is refused.
+pub fn require_session(conn: &Connection, token: &str, allowed: &[&str]) -> Result<String, String> {
+    let username: String = conn
+        .query_row(
+            "SELECT username FROM sessions WHERE token = ?1 AND expires_at > ?2",
+            params![token, now_utc()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Sign in again: your session has expired or is not recognised".to_string())?;
+    let role = staff_role(conn, &username)
+        .ok_or_else(|| "Sign in again: this account is no longer active".to_string())?;
+    if role == "Developer" || allowed.contains(&role.as_str()) {
+        Ok(username)
+    } else {
+        Err(format!("Your role ({}) is not allowed to do this; sign in with an account that can", role))
+    }
+}
+
+
+pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
+    let row = conn.query_row(
+        "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
+        params![username],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
+    );
+    match row {
+        Ok((role, hash, hotel, pbrand, paccent)) => {
+            if verify_and_upgrade(&conn, &password, &username, &hash) {
+                let token = issue_session(&conn, &username, 12).map_err(|e| e.to_string())?;
+                Ok(json!({ "ok": true, "role": role, "hotel_name": hotel, "paletteBrand": pbrand, "paletteAccent": paccent, "token": token }))
+            } else {
+                Ok(json!({ "ok": false, "error": "Incorrect username or password" }))
+            }
+        }
+        Err(_) => Ok(json!({ "ok": false, "error": "Incorrect username or password" })),
+    }
+}
+
+pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
+    let row = conn.query_row(
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [],
+        |r| {
+            Ok(json!({
+                "hotelName": r.get::<_, String>(0)?,
+                "tagline": r.get::<_, String>(1)?,
+                "address": r.get::<_, String>(2)?,
+                "phone": r.get::<_, String>(3)?,
+                "email": r.get::<_, String>(4)?,
+                "logoDataUrl": r.get::<_, String>(5)?,
+                "paletteBrand": r.get::<_, String>(6)?,
+                "paletteAccent": r.get::<_, String>(7)?,
+                "features": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or(json!({})),
+                "checkoutTime": r.get::<_, String>(9)?,
+                "bankName": r.get::<_, String>(10)?,
+                "bankAccountName": r.get::<_, String>(11)?,
+                "bankAccountNumber": r.get::<_, String>(12)?,
+                "rcNumber": r.get::<_, String>(13)?,
+                "directorEmail": r.get::<_, String>(14)?,
+                "managerSignature": r.get::<_, String>(15)?,
+                "hotelStamp": r.get::<_, String>(16)?
+            }))
+        },
+    );
+    row.map_err(|e| e.to_string())
+}
+
+pub fn prefs_get_impl(conn: &Connection, username: String) -> CmdResult<Value> {
+    let mode: String = conn
+        .query_row(
+            "SELECT value FROM user_prefs WHERE user_id = ?1 AND key = 'mode'",
+            params![username],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|_| "system".to_string());
+    Ok(json!({ "mode": mode }))
+}
+
+pub fn prefs_set_impl(conn: &Connection, username: String, key: String, value: String) -> CmdResult<Value> {
+    if key != "mode" || !["light", "dark", "system"].contains(&value.as_str()) {
+        return Err("Unsupported preference".into());
+    }
+    conn.execute(
+        "INSERT INTO user_prefs (user_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(user_id, key) DO UPDATE SET value = ?3, updated_at = ?4",
+        params![username, key, value, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
+    let today = lagos_today();
+    let (checking_out, arrival): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM bookings WHERE status='checked_in' AND check_out = ?1 AND deleted_at IS NULL),
+                    (SELECT COUNT(*) FROM bookings WHERE status='reserved' AND check_in = ?1 AND deleted_at IS NULL)",
+            params![today],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let (total, ooo) = conn
+        .query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN state='out_of_order' THEN 1 ELSE 0 END), 0)
+             FROM rooms WHERE deleted_at IS NULL",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    // Occupancy comes from the booking calendar, not the room's stored state:
+    // a room is occupied tonight when a checked-in stay holds it tonight.
+    let occupied: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+             JOIN bookings b ON b.id = br.booking_id
+             WHERE b.deleted_at IS NULL AND b.status = 'checked_in'
+               AND b.check_in <= ?1 AND b.check_out > ?1
+               AND br.room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL)",
+            params![today],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let available = (total - occupied - ooo).max(0);
+    let mut by_type = Vec::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT t.name, t.rate_kobo, COUNT(r.id),
+                    (SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+                       JOIN bookings b ON b.id = br.booking_id
+                       JOIN rooms r2 ON r2.id = br.room_id
+                       WHERE r2.type_id = t.id AND b.deleted_at IS NULL AND b.status = 'checked_in'
+                         AND b.check_in <= ?1 AND b.check_out > ?1 AND br.deleted_at IS NULL),
+                    (SELECT COUNT(*) FROM rooms r3 WHERE r3.type_id = t.id AND r3.deleted_at IS NULL AND r3.state='out_of_order'),
+                    (SELECT COUNT(*) FROM booking_rooms br
+                       JOIN bookings b ON b.id = br.booking_id
+                       JOIN rooms r2 ON r2.id = br.room_id
+                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL AND br.deleted_at IS NULL)
+             FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id AND r.deleted_at IS NULL
+             WHERE t.deleted_at IS NULL
+             GROUP BY t.id ORDER BY t.id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![today], |r| {
+            let occ = r.get::<_, i64>(3)?;
+            let ooo = r.get::<_, i64>(4)?;
+            let total = r.get::<_, i64>(2)?;
+            Ok(json!({
+                "name": r.get::<_, String>(0)?,
+                "rate": r.get::<_, i64>(1)?,
+                "total": total,
+                "occupied": occ,
+                "available": (total - occ - ooo).max(0),
+                "outOfOrder": ooo,
+                "checkingOut": r.get::<_, i64>(5)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        by_type.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(json!({
+        "totalRooms": total, "occupied": occupied, "available": available,
+        "checkingOut": checking_out, "arrival": arrival, "outOfOrder": ooo,
+        "byType": by_type
+    }))
+}
+
+pub fn rooms_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT r.id, r.number, t.name, t.rate_kobo, r.state FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "number": r.get::<_, String>(1)?,
+                "typeName": r.get::<_, String>(2)?,
+                "rate": r.get::<_, i64>(3)?,
+                "state": r.get::<_, String>(4)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn room_types_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn.prepare("SELECT id, name, rate_kobo FROM room_types WHERE deleted_at IS NULL ORDER BY name").map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "rate": r.get::<_, i64>(2)? }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row("SELECT id FROM room_types WHERE name = ?1", params![name], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match existing {
+        Some(id) => tx.execute(
+            "UPDATE room_types SET rate_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+            params![id, rate_kobo, now],
+        )
+        .map_err(|e| e.to_string())?,
+        None => tx.execute(
+            "INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![uuid_v7(), name, rate_kobo, now, node_id(&tx)],
+        )
+        .map_err(|e| e.to_string())?,
+    };
+    audit(&tx, &actor, "room_type.upsert", "room_type", &name, "", None, Some(&json!({ "name": name, "rateKobo": rate_kobo })))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
+// ---- Menu items: the pick-list behind the Add-charge dropdown ----
+
+pub fn menu_items_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, category, price_kobo FROM menu_items ORDER BY category, name")
+        .map_err(|e| e.to_string())?;
+    let items: Vec<Value> = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "category": r.get::<_, String>(2)?,
+                "priceKobo": r.get::<_, i64>(3)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    Ok(Value::Array(items))
+}
+
+
+pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    // Prices are rate-bearing configuration: the manager sets them,
+    // reception picks from them (the same gate room types use).
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
+    let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
+    if name.is_empty() {
+        return Err("The item name is required.".into());
+    }
+    if price_kobo <= 0 {
+        return Err("The item price must be greater than zero.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT id FROM menu_items WHERE name = ?1 AND category = ?2",
+            params![name, category],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let existed = existing.is_some();
+    let id = match existing {
+        Some(id) => {
+            tx.execute(
+                "UPDATE menu_items SET price_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+                params![id, price_kobo, now],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+        None => {
+            let id = uuid_v7();
+            tx.execute(
+                "INSERT INTO menu_items (id, name, category, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, name, category, price_kobo, now, node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
+        None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
+    outbox(&tx, "menu_items", &id, if existed { "update" } else { "insert" }, &json!({ "name": name }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
+}
+
+
+pub fn menu_item_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let n = tx.execute("DELETE FROM menu_items WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("Menu item not found".into());
+    }
+    audit(&tx, &actor, "menu_item.delete", "menu_item", &id, "", None, None)?;
+    outbox(&tx, "menu_items", &id, "delete", &json!({}))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
+pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tid: String = tx
+        .query_row("SELECT id FROM room_types WHERE name = ?1", params![type_name], |r| r.get(0))
+        .map_err(|_| "Room type not found".to_string())?;
+    tx.execute(
+        "INSERT OR IGNORE INTO rooms (id, number, type_id, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![uuid_v7(), number, tid, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "room.add", "room", &number, "", None, Some(&json!({ "number": number, "typeName": type_name })))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
+pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare("SELECT id, full_name, username, role FROM staff WHERE deleted_at IS NULL ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "fullName": r.get::<_, String>(1)?,
+                "username": r.get::<_, String>(2)?,
+                "role": r.get::<_, String>(3)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+
+pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResult<Value> {
+    conn.execute(
+        "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![uuid_v7(), body, author, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn memo_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 20")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "body": r.get::<_, String>(1)?,
+                "author": r.get::<_, String>(2)?,
+                "createdAt": r.get::<_, String>(3)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+/// Robust feature-flag read: parse the profile JSON rather than string matching.
+pub fn profile_smart_cards(conn: &Connection) -> bool {
+    let raw: String = match conn.query_row(
+        "SELECT features FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [], |r| r.get(0)) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|f| f["smartDoors"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Write one audit entry (addendum SEC-2). Best-effort on the write path:
+/// callers decide whether failure is fatal.
+pub fn audit(
+    conn: &Connection,
+    actor: &str,
+    action: &str,
+    entity: &str,
+    entity_id: &str,
+    reason: &str,
+    before: Option<&serde_json::Value>,
+    after: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    let before_json = before.map(|v| v.to_string()).unwrap_or_default();
+    let after_json = after.map(|v| v.to_string()).unwrap_or_default();
+    conn.execute(
+        "INSERT INTO audit_log (id, actor, action, entity, entity_id, reason, before_json, after_json, at)\n         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![uuid_v7(), actor, action, entity, entity_id, reason, before_json, after_json, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}

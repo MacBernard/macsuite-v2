@@ -1,0 +1,11 @@
+//! macsuite-core: the database, billing, desk (bookings) and smart-key logic
+//! of MacSuite v2, with no Tauri dependency, so it compiles and is testable
+//! anywhere (Benedict's standard, Dec 15 2026). The Tauri command wrappers
+//! that call into these modules live in src-tauri/src/.
+
+pub mod billing;
+pub mod db;
+pub mod desk;
+pub mod locks;
+
+pub use db::*;

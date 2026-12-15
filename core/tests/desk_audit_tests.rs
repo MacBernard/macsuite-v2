@@ -4,12 +4,12 @@
 //! tests document the defects found in the Dec 14 audit and must fail until
 //! their fixes land; the baseline tests must pass throughout.
 
-use macsuite_lib::desk::{
+use macsuite_core::desk::{
     booking_change_room_impl, booking_check_in_impl, booking_create_impl, booking_extend_impl,
     booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
     profile_update_impl, rooms_board_impl,
 };
-use macsuite_lib::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
+use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
 
@@ -277,7 +277,7 @@ fn stage0_database_persists_across_close_and_reopen() {
     std::fs::create_dir_all(&dir).unwrap();
     let db_path = dir.join("macsuite.db");
     {
-        let mut handle = macsuite_lib::Db::open(&db_path).expect("first open");
+        let mut handle = macsuite_core::Db::open(&db_path).expect("first open");
         let mut conn = handle.0.lock().unwrap();
         seed(&conn);
         let tok = issue_session(&conn, "manager", 1).unwrap();
@@ -285,7 +285,7 @@ fn stage0_database_persists_across_close_and_reopen() {
         assert!(res["id"].as_str().is_some());
     } // the connection is dropped here: the app has "closed"
     {
-        let handle = macsuite_lib::Db::open(&db_path).expect("reopen");
+        let handle = macsuite_core::Db::open(&db_path).expect("reopen");
         let conn = handle.0.lock().unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM bookings WHERE deleted_at IS NULL", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1, "the booking survives close and reopen");
