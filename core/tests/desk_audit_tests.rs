@@ -5,11 +5,12 @@
 //! their fixes land; the baseline tests must pass throughout.
 
 use macsuite_core::desk::{
-    booking_change_room_impl, booking_check_in_impl, booking_create_impl, booking_extend_impl,
+    booking_change_room_impl, booking_check_in_impl, booking_create_impl, booking_extend_impl, booking_get_impl,
     booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
     profile_update_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::expenditure_add_impl;
+use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
@@ -705,4 +706,52 @@ fn staff_accounts_are_managed_by_a_manager() {
     // The deactivated account no longer signs in.
     let gone = macsuite_core::login_impl(&conn, "auditor1".into(), "secret1".into()).expect("login reads");
     assert_eq!(gone["ok"], json!(false), "a deactivated account is locked out");
+}
+
+
+// ---- Organisation: corporate accounts are created only by a manager, and
+// a booking that carries one prices its nights with the org's discount
+// rate, in exact integer kobo. ----
+
+#[test]
+fn corporate_accounts_price_bookings() {
+    let mut conn = db();
+    seed(&conn);
+    let manager_token = session(&conn, "manager");
+
+    let created = org_add_impl(&mut conn, json!({
+        "name": "Zenith Travels", "phone": "08030000001", "email": "corp@zenith.example",
+        "officeAddress": "12 Bank Road, Gombe", "state": "Gombe", "country": "Nigeria",
+        "discountRate": 10
+    }), manager_token.clone()).expect("a manager creates a corporate account");
+    let org_id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["discountBps"], json!(1000), "a 10% rate stores as 1000 basis points, an exact integer");
+
+    let list = org_list_impl(&conn).expect("the org list reads");
+    assert!(list.as_array().unwrap().iter().any(|o| o["name"] == json!("Zenith Travels")), "the new account lists");
+    assert_eq!(list.as_array().unwrap()[0]["discountRatePct"], json!(10.0), "the list shows the rate as a percent");
+
+    let reception_token = session(&conn, "reception");
+    assert!(
+        org_add_impl(&mut conn, json!({ "name": "Nope", "discountRate": 5 }), reception_token).is_err(),
+        "only a manager creates corporate accounts"
+    );
+
+    // A booking under the account prices its nights with the org's rate:
+    // the room is 19,250 kobo, 10% off is 1,925 kobo per night, exact.
+    let mut payload = booking_payload("r101", &day(20), &day(23));
+    payload["organisationId"] = json!(org_id);
+    let res = booking_create_impl(&mut conn, payload, manager_token.clone()).expect("an org booking books");
+    let bid = res["id"].as_str().unwrap().to_string();
+    let detail = booking_get_impl(&conn, bid).expect("the booking reads back");
+    assert_eq!(detail["bill"]["discountPerNight"], json!(1925), "10% of the 19,250 kobo rate is 1,925 kobo per night, floored to the kobo");
+    assert_eq!(detail["organisationName"], json!("Zenith Travels"), "the card carries the corporate account's name");
+
+    // Deactivated accounts stop pricing new bookings.
+    org_update_impl(&mut conn, json!({ "id": org_id, "name": "Zenith Travels", "discountRate": 10, "deactivate": true }), manager_token.clone())
+        .expect("a manager deactivates an account");
+    let mut payload2 = booking_payload("r102", &day(30), &day(33));
+    payload2["organisationId"] = json!(org_id);
+    let err = booking_create_impl(&mut conn, payload2, manager_token).unwrap_err();
+    assert!(err.contains("no longer exists"), "a deactivated account is refused: {err}");
 }

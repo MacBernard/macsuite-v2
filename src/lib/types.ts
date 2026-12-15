@@ -66,6 +66,7 @@ export type BookingDetail = {
   guestName: string; guestPhone: string; guestEmail: string;
   guestId: string; guestAddress: string; guestIdType: string; guestIdNumber: string;
   guestGender?: string; guestState?: string; guestCountry?: string;
+  organisationId?: string; organisationName?: string;
   rooms: BookingDetailRoom[]; bill: Bill; keycards: BookingDetailKeycard[];
   payments?: BookingDetailPayment[];
   charges?: BookingCharge[];

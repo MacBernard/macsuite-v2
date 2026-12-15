@@ -590,6 +590,36 @@ await step("administrator staff account", async () => {
   if (!/auditor1/.test(body)) throw new Error("the new staff account must appear in the list");
 });
 
+// ---- Organisation: the manager creates a corporate account, the New
+// booking drawer offers it, and the card shows it. ----
+await step("organisation corporate account", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Organisation", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Organisation" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Add organisation" }).first().click();
+  await fillField("Name", "Test Corp");
+  await fillField("Discount rate (%)", "10");
+  await shot("organisation-form");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("organisation-added");
+  const body = await page.locator("body").innerText();
+  if (!/Test Corp/.test(body)) throw new Error("the new corporate account must appear in the list");
+});
+
+await step("organisation booking dropdown", async () => {
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.getByLabel("Organisation").first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(600);
+  const opts = await page.getByLabel("Organisation").first().locator("option").allInnerTexts();
+  if (!opts.some(o => o.includes("Test Corp"))) throw new Error("the organisation dropdown must list the corporate account");
+  await shot("organisation-booking-dropdown");
+  await page.keyboard.press("Escape");
+});
+
 // ---- The Payments tab: the ledger lists the recorded payments with the
 // day's tiles (Deposit + Payout = Balance, as v1's Transactions showed). ----
 await step("payments tab", async () => {

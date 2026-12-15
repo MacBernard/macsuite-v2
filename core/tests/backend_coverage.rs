@@ -15,6 +15,7 @@ use macsuite_core::desk::{
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::{expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl};
+use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
@@ -211,6 +212,13 @@ fn sweep(conn: &mut Connection) {
     let sid = new_staff["id"].as_str().unwrap().to_string();
     assert!(staff_update_impl(conn, json!({ "id": sid, "fullName": "Coverage Staff Renamed" }), tok.clone())
         .is_ok(), "staff_update runs on a migrated database");
+    let new_org = org_add_impl(conn, json!({
+        "name": "Coverage Corp", "discountRate": 5
+    }), tok.clone()).expect("org_add runs on a migrated database");
+    let oid = new_org["id"].as_str().unwrap().to_string();
+    assert!(org_update_impl(conn, json!({ "id": oid, "name": "Coverage Corp Renamed", "discountRate": 7 }), tok.clone())
+        .is_ok(), "org_update runs on a migrated database");
+    assert!(org_list_impl(conn).is_ok(), "org_list runs on a migrated database");
     payment_record_impl(conn, json!({
         "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
         "details": "", "paidAt": format!("{}T10:00:00Z", today)

@@ -1,8 +1,8 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Building2, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "keycards" | "diagnostics";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -15,6 +15,7 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "payments", label: "Payments", icon: Wallet },
   { key: "accounting", label: "Accounting", icon: Calculator },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
+  { key: "organisation", label: "Organisation", icon: Building2 },
   { key: "keycards", label: "Keycards", icon: CreditCard },
   { key: "diagnostics", label: "Diagnostics", icon: Activity }
 ];

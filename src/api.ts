@@ -77,6 +77,12 @@ export const staffList = () => call("staff_list");
 // password is hashed server-side (Argon2id) and never travels back.
 export const staffAdd = (payload: Record<string, unknown>) => call("staff_add", { payload });
 export const staffUpdate = (payload: Record<string, unknown>) => call("staff_update", { payload });
+// Organisation: corporate accounts. The list is open to the desk (a booking
+// can carry one); creating or editing is manager-only. The discount rate is
+// stored server-side as exact basis points, never a float in a money path.
+export const orgList = () => call("org_list");
+export const orgAdd = (payload: Record<string, unknown>) => call("org_add", { payload });
+export const orgUpdate = (payload: Record<string, unknown>) => call("org_update", { payload });
 export const memoList = () => call("memo_list");
 export const memoAdd = (body: string) => call("memo_add", { body });
 

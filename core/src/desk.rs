@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
   adults INTEGER NOT NULL DEFAULT 1,
-  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
@@ -328,8 +329,9 @@ pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
 pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
         "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
-                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country, b.adults
+                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country, b.adults, b.organisation_id, o.name
          FROM bookings b LEFT JOIN guests g ON g.id = b.guest_id
+                LEFT JOIN orgs o ON o.id = b.organisation_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
         params![id],
         |r| {
@@ -346,7 +348,9 @@ pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, Strin
                 "guestIdType": r.get::<_, Option<String>>(16)?.unwrap_or_default(), "guestIdNumber": r.get::<_, Option<String>>(17)?.unwrap_or_default(),
                 "guestGender": r.get::<_, Option<String>>(18)?.unwrap_or_default(), "guestState": r.get::<_, Option<String>>(19)?.unwrap_or_default(),
                 "guestCountry": r.get::<_, Option<String>>(20)?.unwrap_or_default(),
-                "adults": r.get::<_, Option<i64>>(21)?.unwrap_or(1)
+                "adults": r.get::<_, Option<i64>>(21)?.unwrap_or(1),
+                "organisationId": r.get::<_, Option<String>>(22)?.unwrap_or_default(),
+                "organisationName": r.get::<_, Option<String>>(23)?.unwrap_or_default()
             }))
         },
     )
@@ -544,7 +548,7 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     let check_out = payload["checkOut"].as_str().unwrap_or("").to_string();
     let nights = nights_between(&check_in, &check_out)?;
     let source = payload["source"].as_str().unwrap_or("walk_in");
-    let discount_kobo = payload["discountPerNight"].as_i64().unwrap_or(0);
+    let mut discount_kobo = payload["discountPerNight"].as_i64().unwrap_or(0);
     let check_in_now = payload["checkInNow"].as_bool().unwrap_or(false);
 
     let rooms = payload["rooms"].as_array().ok_or("Pick at least one room")?;
@@ -600,19 +604,7 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
             gid
         }
     };
-    let bid = uuid_v7();
-    let now = now_utc();
-    let adults = payload["adults"].as_i64().unwrap_or(1).max(1);
-    tx.execute(
-        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, discount_per_night_kobo, notes, created_by, created_at, updated_at, origin_node)
-         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
-        params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
-                check_in, check_out, nights, adults, discount_kobo,
-                payload["notes"].as_str().unwrap_or(""), &actor,
-                now, node],
-    )
-    .map_err(|e| e.to_string())?;
-
+    let organisation_id = payload["organisationId"].as_str().unwrap_or("").to_string();
     // The rate is the server's room-type rate, snapshotted onto the booking:
     // the desk cannot price a stay by editing the client, and a later rate
     // change never rewrites an existing booking's bill.
@@ -630,6 +622,25 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
             .ok_or("A selected room no longer exists")?;
         room_rows.push((room_id, number, rate_kobo));
     }
+    // A corporate account on the booking applies its discount rate to the
+    // average nightly rate across the booking's rooms, floored to the kobo;
+    // the existing per-night discount then prices every room line the way
+    // the folio already does. No organisation picked, no discount.
+    if !organisation_id.is_empty() {
+        let (_org_name, discount_bps): (String, i64) = tx
+            .query_row(
+                "SELECT name, discount_bps FROM orgs WHERE id = ?1 AND deleted_at IS NULL",
+                params![organisation_id],
+                |x| Ok((x.get::<_, String>(0)?, x.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or("The selected organisation no longer exists")?;
+        if discount_bps > 0 {
+            let avg_rate = room_rows.iter().map(|x| x.2).sum::<i64>() / room_rows.len().max(1) as i64;
+            discount_kobo = avg_rate * discount_bps / 10000;
+        }
+    }
     if discount_kobo < 0 {
         return Err("Discount per night cannot be negative".into());
     }
@@ -641,6 +652,19 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
             naira_str(min_rate)
         ));
     }
+    let bid = uuid_v7();
+    let now = now_utc();
+    let adults = payload["adults"].as_i64().unwrap_or(1).max(1);
+    tx.execute(
+        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, discount_per_night_kobo, organisation_id, notes, created_by, created_at, updated_at, origin_node)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+        params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
+                check_in, check_out, nights, adults, discount_kobo, organisation_id,
+                payload["notes"].as_str().unwrap_or(""), &actor,
+                now, node],
+    )
+    .map_err(|e| e.to_string())?;
+
     // A walk-in that checks in on save passes the same three guards as the
     // desk's check-in button: arrival day, clean rooms, previous guest gone.
     if check_in_now {

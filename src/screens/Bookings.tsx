@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser,
-  menuItemsList, menuItemAdd
+  menuItemsList, menuItemAdd, orgList
 } from "../api";
 import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -577,6 +577,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <div><span className="text-muted">State</span><div className="text-text">{b.guestState || "-"}</div></div>
         <div><span className="text-muted">Country</span><div className="text-text">{b.guestCountry || "-"}</div></div>
         <div><span className="text-muted">Guest type</span><div className="text-text">{b.source === "walk_in" ? "Walk-in" : "Reservation"}</div></div>
+        {b.organisationName ? <div><span className="text-muted">Organisation</span><div className="text-text">{b.organisationName}</div></div> : null}
         <div><span className="text-muted">Guests (adults)</span><div className="tnum text-text">{b.adults ?? 1}</div></div>
       </div>
       )}
@@ -837,8 +838,21 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [discount, setDiscount] = useState("");
   const [notes, setNotes] = useState("");
+  // A corporate account prices the stay with its discount rate per night;
+  // the backend applies it, so no manual discount sits beside it.
+  const [orgId, setOrgId] = useState("");
+  const [orgs, setOrgs] = useState<{ id: string; name: string; discountRatePct: number }[]>([]);
+  const [orgError, setOrgError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => { (async () => {
+    try {
+      setOrgs((await orgList()) as unknown as { id: string; name: string; discountRatePct: number }[]);
+    } catch (err) {
+      setOrgError(err instanceof Error ? err.message : String(err));
+    }
+  })(); }, []);
 
   useEffect(() => { (async () => {
     const b = (await roomsBoard()) as RoomBoardRow[];
@@ -888,11 +902,12 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
-        discountPerNight: toKobo(discount || "0"), notes,
+        discountPerNight: orgId ? 0 : toKobo(discount || "0"), notes,
         createdBy: "Reception",
         checkInNow,
       };
       if (guestMode === "existing") payload.guestId = guestId; else payload.guest = guest;
+      if (orgId) payload.organisationId = orgId;
       const res = (await bookingCreate(payload)) as Ok;
       if (!res.id) throw "Booking id missing after save";
       onSaved(res.id, checkInNow ? "checked_in" : "reserved");
@@ -1001,9 +1016,22 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-4">
-        <Field label="Discount per night (optional)"><Input type="number" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
+        <Field label="Organisation (optional)">
+          <Select value={orgId} onChange={e => setOrgId(e.target.value)}>
+            <option value="">None · personal stay</option>
+            {orgs.map(o => <option key={o.id} value={o.id}>{o.name}{o.discountRatePct > 0 ? ` (${o.discountRatePct}% off)` : ""}</option>)}
+          </Select>
+        </Field>
         <Field label="Notes"><Input value={notes} onChange={e => setNotes(e.target.value)} /></Field>
       </div>
+      {orgError ? <p className="mt-1 text-xs text-danger">Corporate accounts unavailable: {orgError}</p> : null}
+      {orgId ? (
+        <p className="mt-1 text-xs text-muted">Corporate rate: {orgs.find(o => o.id === orgId)?.name ?? "the organisation"}'s discount applies per night automatically; the manual discount is not used.</p>
+      ) : (
+        <div className="mt-4">
+          <Field label="Discount per night (optional)"><Input type="number" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
+        </div>
+      )}
 
       <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
         <div className="text-sm text-muted">

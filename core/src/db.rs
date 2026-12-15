@@ -131,6 +131,15 @@ CREATE TABLE IF NOT EXISTS staff (
   role TEXT NOT NULL DEFAULT 'Reception', password_hash TEXT NOT NULL, created_at TEXT,
   __SYNC
 );
+CREATE TABLE IF NOT EXISTS orgs (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '', office_address TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT 'Nigeria',
+  -- The corporate discount as basis points (1000 = 10%), so the rate is an
+  -- exact integer and never a float in a money path.
+  discount_bps INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
+);
 CREATE TABLE IF NOT EXISTS laundry_items (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, service TEXT NOT NULL DEFAULT '', price_kobo INTEGER NOT NULL DEFAULT 0,
   __SYNC
@@ -156,7 +165,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
   adults INTEGER NOT NULL DEFAULT 1,
-  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   __SYNC
 );
@@ -357,6 +367,10 @@ impl Db {
         // backfill from updated_at so existing lines keep their order.
         let _ = conn.execute("ALTER TABLE charges ADD COLUMN created_at TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("UPDATE charges SET created_at = COALESCE(updated_at, '') WHERE created_at = ''", []);
+        // Corporate accounts (the Organisation tab) joined after some
+        // databases were created; bookings carry the account they were
+        // booked under, so its discount and name show on the card.
+        let _ = conn.execute("ALTER TABLE bookings ADD COLUMN organisation_id TEXT NOT NULL DEFAULT ''", []);
         // The room state narrowed to housekeeping only (ready, dirty,
         // out_of_order); occupancy and reservations now come from the booking
         // calendar, so legacy stored states are normalized once here.
@@ -1077,6 +1091,96 @@ pub fn staff_update_impl(conn: &mut Connection, payload: Value, token: String) -
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": id, "role": new_role, "deactivated": deactivate }))
+}
+
+/// Corporate accounts (v1's Organisation screen). The list is open to the
+/// desk so a booking can carry one; creating or editing is manager-only.
+/// The discount travels as basis points (1000 = 10%), an exact integer, and
+/// the backend turns a percent into bps with rounding, never float money.
+pub fn org_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, phone, email, office_address, state, country, discount_bps
+             FROM orgs WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            let bps: i64 = r.get(7)?;
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "phone": r.get::<_, String>(2)?,
+                "email": r.get::<_, String>(3)?,
+                "officeAddress": r.get::<_, String>(4)?,
+                "state": r.get::<_, String>(5)?,
+                "country": r.get::<_, String>(6)?,
+                "discountBps": bps,
+                "discountRatePct": bps as f64 / 100.0
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Array(out))
+}
+
+fn org_fields_from(payload: &Value) -> Result<(String, String, String, String, String, String, i64), String> {
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    if name.is_empty() {
+        return Err("The organisation's name is required".into());
+    }
+    let pct = payload["discountRate"].as_f64().unwrap_or(0.0);
+    if !(0.0..=99.0).contains(&pct) {
+        return Err("The discount rate must be between 0 and 99 percent".into());
+    }
+    let bps = (pct * 100.0).round() as i64;
+    let clean = |k: &str| payload[k].as_str().unwrap_or("").trim().to_string();
+    Ok((name, clean("phone"), clean("email"), clean("officeAddress"), clean("state"), clean("country"), bps))
+}
+
+pub fn org_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &["Manager"])?;
+    let (name, phone, email, address, state, country, bps) = org_fields_from(&payload)?;
+    let id = uuid_v7();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO orgs (id, name, phone, email, office_address, state, country, discount_bps, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![id, name, phone, email, address, state, country, bps, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "org.add", "org", &id, payload["reason"].as_str().unwrap_or(""), None, Some(&payload))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id, "name": name, "discountBps": bps }))
+}
+
+pub fn org_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &["Manager"])?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let existing: Option<String> = conn
+        .query_row("SELECT name FROM orgs WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if existing.is_none() {
+        return Err("That organisation does not exist".into());
+    }
+    let (name, phone, email, address, state, country, bps) = org_fields_from(&payload)?;
+    let deactivate = payload["deactivate"].as_bool().unwrap_or(false);
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE orgs SET name = ?2, phone = ?3, email = ?4, office_address = ?5, state = ?6, country = ?7, discount_bps = ?8,
+           deleted_at = CASE WHEN ?9 THEN ?10 ELSE deleted_at END, updated_at = ?10, rev = rev + 1 WHERE id = ?1",
+        params![id, name, phone, email, address, state, country, bps, deactivate, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "org.update", "org", &id, payload["reason"].as_str().unwrap_or(""), None, Some(&payload))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id, "name": name, "discountBps": bps, "deactivated": deactivate }))
 }
 pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResult<Value> {
     conn.execute(

@@ -22,6 +22,7 @@ import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
 import Accounting from "./screens/Accounting";
 import Administrator from "./screens/Administrator";
+import Organisation from "./screens/Organisation";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
 import ErrorBanner from "./components/ErrorBanner";
@@ -40,6 +41,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   payments: ["Payments", "Every deposit and payout the desk recorded"],
   accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
   administrator: ["Administrator", "Staff accounts and access"],
+  organisation: ["Organisation", "Corporate accounts and their discount rates"],
   keycards: ["Keycards", "Smart keys issued, active and expired"],
   diagnostics: ["Diagnostics", "Build, database and the last backend error"]
 };
@@ -155,6 +157,7 @@ export default function App() {
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
       { id: "n-administrator", label: "Administrator", hint: "Manager", run: go("administrator") },
+      { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
     ];
@@ -204,6 +207,7 @@ export default function App() {
           {nav === "payments" && <Payments />}
           {nav === "accounting" && <Accounting />}
           {nav === "administrator" && <Administrator />}
+          {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
         </main>
