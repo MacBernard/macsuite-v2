@@ -16,32 +16,77 @@ let shotIndex = 0;
 const results = [];
 let page;
 
+// Every check gets a ~15s budget so a hung renderer or a missing element
+// costs seconds, not minutes (Benedict's standard, Dec 15 2026).
+const STEP_MS = 15000;
+const withBudget = (p, ms) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)}s`)), ms);
+  p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
+
 const shot = async (name) => {
   shotIndex++;
   const file = `${SHOTS}/${String(shotIndex).padStart(2, "0")}-${name}.png`;
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, timeout: 5000 });
   console.log(`shot  ${file}`);
 };
 
-async function step(name, fn) {
+async function step(name, fn, budget = STEP_MS) {
   try {
-    await fn();
+    await withBudget(Promise.resolve().then(fn), budget);
     results.push(`PASS ${name}`);
     console.log(`PASS  ${name}`);
   } catch (e) {
-    results.push(`FAIL ${name}: ${String(e.message || e)}`);
-    console.error(`FAIL  ${name}: ${e.message}`);
-    try { await shot(`FAIL-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`); } catch {}
+    // The FAIL line carries the exact error and the screenshot that shows it,
+    // so the run summary pairs every failure with its evidence.
+    let shotName = "";
+    try {
+      const file = `${SHOTS}/${String(shotIndex + 1).padStart(2, "0")}-fail-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.png`;
+      await shot(`fail-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`);
+      shotName = ` (screenshot ${file})`;
+    } catch {}
+    const msg = String(e.message || e);
+    results.push(`FAIL ${name}: ${msg}${shotName}`);
+    console.error(`FAIL  ${name}: ${msg}${shotName}`);
   }
 }
 
+async function portUp() {
+  try {
+    const r = await fetch(`${CDP}/json/version`);
+    return r.ok;
+  } catch { return false; }
+}
+
 async function waitCdp() {
+  // Grace for the instance the launch step already started.
+  for (let i = 0; i < 15; i++) {
+    if (await portUp()) return;
+    await sleep(1000);
+  }
+  // The launch-step instance never exposed the port: kill it and start the
+  // exe ourselves with the WebView2 debug arguments in THIS process env, so
+  // the driver is self-sufficient regardless of how the launch step ran.
+  if (process.platform === "win32") {
+    const cp = await import("node:child_process");
+    try { cp.execSync("taskkill /IM macsuite.exe /F", { stdio: "ignore" }); } catch {}
+    await sleep(2000);
+    const exe = process.env.MACSUITE_EXE || "src-tauri/target/release/macsuite.exe";
+    const child = cp.spawn(exe, [], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222",
+        WEBVIEW2_USER_DATA_FOLDER: process.env.WEBVIEW2_USER_DATA_FOLDER || "wv2-profile",
+      },
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+  }
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    try {
-      const r = await fetch(`${CDP}/json/version`);
-      if (r.ok) return;
-    } catch {}
+    if (await portUp()) return;
     await sleep(1000);
   }
   throw new Error("the built exe never exposed its debug port; is WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set?");
@@ -66,6 +111,8 @@ const browser = await chromium.connectOverCDP(CDP);
 const context = browser.contexts()[0] ?? (await browser.waitForEvent("context", { timeout: 30000 }));
 page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 30000 }));
 await page.waitForLoadState("domcontentloaded");
+// Uncaught page errors land in the log so a silent frontend failure is visible.
+page.on("pageerror", (e) => console.log("PAGE-ERROR:", String(e).slice(0, 300)));
 
 // ---- Setup wizard on the real exe ----
 await step("setup: hotel details", async () => {
@@ -86,13 +133,19 @@ await step("setup: rooms", async () => {
   await page.waitForTimeout(500);
   await page.getByPlaceholder("Type name").first().fill("Standard");
   await page.getByPlaceholder(/Rate per night/).first().fill("20000");
-  await page.getByRole("button", { name: "+ Room" }).first().click();
+  // exact: true — "+ Room type" also contains "+ Room" and sits earlier in
+  // the DOM, so a substring match adds a type row and no room field appears.
+  await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
   await page.getByPlaceholder("Room number").first().fill("101");
   await shot("setup-rooms");
   await page.getByRole("button", { name: "Continue" }).first().click();
 });
 await step("setup: staff", async () => {
   await page.waitForTimeout(500);
+  // Laundry is not selected, so the wizard lands on its empty laundry step
+  // and needs one more Continue before the staff accounts appear.
+  try { await page.getByPlaceholder("Full name").waitFor({ timeout: 3000 }); }
+  catch { await page.getByRole("button", { name: "Continue" }).first().click(); await page.waitForTimeout(800); }
   await page.getByPlaceholder("Full name").first().fill("CI Manager");
   await page.getByPlaceholder("Username").first().fill("manager");
   await page.getByPlaceholder("Password").first().fill("ci-pass-1");
@@ -125,9 +178,9 @@ await step("diagnostics page", async () => {
   await page.waitForTimeout(800);
   await shot("diagnostics");
   const body = await page.locator("body").innerText();
-  if (!/Schema version/.test(body)) throw new Error("schema version not shown");
+  if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("Schema version[\\s\\S]{0,40}\\b7\\b").test(body)) throw new Error("database schema version is not 7");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b7\\b", "i").test(body)) throw new Error("database schema version is not 7");
 });
 
 // ---- New booking, created in the UI ----
@@ -136,16 +189,43 @@ await step("new booking", async () => {
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "New booking" }).first().click();
   await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Guest");
   await fillField("Phone", "08011112222");
   await page.getByRole("button", { name: /101 ·/ }).first().click();
   await page.waitForTimeout(400);
   await shot("new-booking");
   await page.getByRole("button", { name: "Save booking" }).first().click();
-  await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2000);
+  // The save itself must open the booking's own card (Benedict, Dec 15 2026);
+  // "Edit details" only exists on that card.
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("after-save");
+  // Dump what the window actually shows right after the save, then read the
+  // Diagnostics page so the recorded last backend error lands in the log.
+  const afterSave = await page.locator("body").innerText();
+  console.log("PAGE-AFTER-SAVE:", afterSave.replace(/\s+/g, " ").slice(0, 1200));
+  // The saved booking's card stays open over the screen (the fix Benedict
+  // asked for), and its backdrop blocks sidebar clicks: close it first
+  // (run 49558772652, FAIL new booking).
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByText("Diagnostics", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await shot("diag-after-save");
+  // A saved reservation lists on the Reservations screen; open its card from there.
+  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await shot("reservations-after-save");
+  // The card the save opened still sits over the list; close it so the
+  // list row is clickable, then reopen the card from Reservations.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByText("CI Guest", { exact: true }).first().click();
+  await page.waitForTimeout(1000);
   await shot("booking-card");
-});
+  await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
+}, 30000);
 
 // ---- Check in on the real exe ----
 await step("check in", async () => {
@@ -153,7 +233,7 @@ await step("check in", async () => {
   await page.waitForTimeout(1500);
   await shot("checked-in");
   const body = await page.locator("body").innerText();
-  if (!/In-house/.test(body)) throw new Error("the stay did not move to In-house");
+  if (!/Checked in/i.test(body)) throw new Error("the stay did not move to Checked in");
 });
 
 // ---- Post a charge by picking a menu item; the price fills itself ----
@@ -224,6 +304,64 @@ for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
   });
 }
 
+// ---- Guest-card payment: the guest profile records it and says so ----
+await step("guest-card payment", async () => {
+  // The document steps leave the booking card open; close it so the
+  // sidebar is cleanly clickable.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Guest chart" }).first().click();
+  // The click must actually switch screens; assert the chart's own header
+  // so a swallowed click is caught here, not by the step budget.
+  await page.getByRole("heading", { name: "Guest chart" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(800);
+  await page.getByText("CI Guest", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  // Issue 8: the stay actions sit at the top of the guest card, above
+  // Guest details, and the open panel's button carries the highlight.
+  await page.getByRole("button", { name: "Make payment" }).first().waitFor({ state: "visible", timeout: 8000 });
+  const profileBody = await page.locator("body").innerText();
+  // The headings render in capitals (STAY \u00b7, GUEST DETAILS), so match
+  // case-insensitively (run 49558772652, FAIL guest-card payment).
+  const lc = profileBody.toLowerCase();
+  const stayAt = lc.indexOf("stay \u00b7");
+  const detailsAt = lc.indexOf("guest details");
+  if (stayAt < 0 || detailsAt < 0 || stayAt > detailsAt) throw new Error("the stay actions must sit at the top of the guest card, above Guest details");
+  await page.getByRole("button", { name: "Make payment" }).first().click();
+  await page.getByRole("button", { name: "Close payment" }).first().waitFor({ state: "visible", timeout: 5000 });
+  await fillField("Amount (\u20a6)", "5000");
+  await shot("guest-card-payment-form");
+  await page.getByRole("button", { name: "Save payment" }).first().click();
+  await page.getByRole("button", { name: "Yes", exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+  // The save must say so and show the balance it left (issue 7, Dec 15 2026).
+  await page.getByText(/Payment of .* recorded \u00b7 balance now/).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("guest-card-payment");
+}, 30000);
+
+// ---- Guest-card document: the sheet opens beside the card like the
+// booking card's documents, and Close document really closes it (issue 14,
+// Dec 15 2026 video). ----
+await step("guest-card document", async () => {
+  await page.getByRole("button", { name: "Guest invoice" }).first().click();
+  await page.waitForTimeout(1200);
+  // Runs 49566463782 + 49567327763 both timed out waiting for Close document
+  // while the fail screenshot shows it plainly on screen, and the identical
+  // selector passes on the booking card every run: say outright whether the
+  // window stops responding after the guest-card document opens.
+  try {
+    const t0 = Date.now();
+    await page.locator("body").innerText({ timeout: 3000 });
+    console.log("DOC-OPEN: page responsive,", Date.now() - t0, "ms");
+  } catch {
+    console.log("DOC-OPEN: page did NOT respond within 3s; window frozen after the document opened");
+    throw new Error("the window froze after the guest-card document opened");
+  }
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await shot("guest-card-invoice-panel");
+  await page.getByRole("button", { name: "Close document" }).first().click();
+  await page.getByRole("button", { name: "Close document" }).first().waitFor({ state: "detached", timeout: 10000 });
+  await shot("guest-card-invoice-closed");
+});
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);
@@ -233,3 +371,7 @@ if (failed.length) {
   process.exit(1);
 }
 console.log("All steps passed on the real exe.");
+// The CDP connection keeps node's event loop alive; exit explicitly so a
+// green verification ends in seconds instead of hanging to the job cap
+// (run 49520955662 sat 50 minutes after an all-PASS summary).
+process.exit(0);

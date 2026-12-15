@@ -5,7 +5,7 @@
 //! verbatim from those builds in git history, so these tests exercise the
 //! exact databases an older install would carry, not a hand-waved stand-in.
 
-use macsuite_lib::desk::{
+use macsuite_core::desk::{
     booking_cancel_impl, booking_change_room_impl, booking_check_in_impl, booking_check_out_impl,
     booking_create_impl, booking_extend_impl, booking_get_impl, booking_move_impl,
     bookings_list_impl, chart_ledger_impl, charge_add_impl, charge_delete_impl,
@@ -14,7 +14,7 @@ use macsuite_lib::desk::{
     housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
-use macsuite_lib::{
+use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
     memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
     open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl,

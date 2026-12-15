@@ -1,0 +1,5 @@
+# The whole workspace builds into src-tauri/target so the Tauri bundle, the
+# exe paths in the CI workflow, and the exe-verify driver all stay where they
+# were before the core crate split (Benedict's hardening standard, Dec 15 2026).
+[build]
+target-dir = "src-tauri/target"

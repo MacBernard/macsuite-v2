@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - hardening
     tags:
       - "v*"
   pull_request:
@@ -15,9 +16,30 @@ permissions:
   contents: write
 
 jobs:
+  test-linux:
+    name: Fast tests (Linux, core crate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo / Rust target
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./core -> target"
+          shared-key: "macsuite-v2-core"
+
+      - name: Run core tests (database, billing, booking, migration)
+        run: cargo test --manifest-path core/Cargo.toml
+
   build-windows:
     name: Windows x64 Tauri 2 Build
+    needs: test-linux
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -35,34 +57,69 @@ jobs:
       - name: Cache Cargo / Rust target
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: |
+            ./src-tauri -> target
+            ./core -> target
           shared-key: "macsuite-v2"
 
       - name: Install frontend dependencies
         run: npm ci --legacy-peer-deps --no-audit --no-fund
 
+      - name: Stamp build info (date + commit)
+        run: node -e 'const fs=require("fs");const d=new Date().toISOString().slice(0,10);const sha=(process.env.GITHUB_SHA||"dev").slice(0,7);const f="src/api.ts";let s=fs.readFileSync(f,"utf8");const re=/export const BUILD_INFO = "[^"]*";/;if(!re.test(s)){console.error("BUILD_INFO line not found");process.exit(1);}s=s.replace(re,"export const BUILD_INFO = \"build "+d+" ("+sha+")\";");fs.writeFileSync(f,s);console.log("stamped build "+d+" ("+sha+")");'
+
       - name: Typecheck & build frontend (Vite)
         run: npm run build
 
-      - name: Run Rust unit tests (billing B1-B7)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Run Rust tests (workspace core + src-tauri)
+        run: cargo test --workspace
 
       - name: Build Tauri 2 Windows Installer (.exe & .msi)
         shell: pwsh
         run: npx tauri build
 
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macsuite-windows-x64
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/macsuite.exe
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Launch the built exe with remote debugging
         shell: pwsh
+        env:
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
+          WEBVIEW2_USER_DATA_FOLDER: ${{ github.workspace }}\wv2-profile
         run: |
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          # WebView2 runtime 150+ on an elevated host (runneradmin) ignores the
+          # WEBVIEW2_* environment variables, so set the machine policy the
+          # loader still honours; value name = host exe, data = the args.
+          New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" -Force | Out-Null
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" -Name "macsuite.exe" -Value "--remote-debugging-port=9222 --remote-allow-origins=*"
           Start-Process -FilePath "src-tauri\target\release\macsuite.exe"
           Start-Sleep -Seconds 5
+          Get-Process macsuite -ErrorAction SilentlyContinue | Select-Object Id,ProcessName | Format-Table | Out-String
 
       - name: Run real-exe verification (drives the real window)
+        continue-on-error: true
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path verify-shots | Out-Null
           npm i --no-save playwright-core --no-audit --no-fund
-          node scripts/ci/exe-verify.mjs
+          node scripts/ci/exe-verify.mjs 2>&1 | Tee-Object -FilePath verify-shots/log.txt
+
+      - name: Show PASS / FAIL list on the run summary
+        if: always()
+        shell: pwsh
+        run: |
+          "## Real-exe verification" >> $env:GITHUB_STEP_SUMMARY
+          if (Test-Path verify-shots/log.txt) {
+            Get-Content verify-shots/log.txt | Select-String -Pattern "^(PASS|FAIL)" | ForEach-Object { "- " + $_.Line } >> $env:GITHUB_STEP_SUMMARY
+          } else { "- no log was produced (the exe did not start)" >> $env:GITHUB_STEP_SUMMARY }
 
       - name: Capture the real window (full desktop)
         if: always()
@@ -85,16 +142,14 @@ jobs:
           path: verify-shots/
           if-no-files-found: warn
 
-      - name: Upload Windows Installer Artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: macsuite-windows-x64
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/macsuite.exe
-          if-no-files-found: error
-          retention-days: 30
+      - name: Fail the job when verification failed
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path verify-shots/log.txt)) { Write-Host "::error::no verification log was produced (the exe did not start)"; exit 1 }
+          if (!(Select-String -Path verify-shots/log.txt -Pattern "real-exe verification summary" -Quiet)) { Write-Host "::error::verification never reached its summary (the exe did not start)"; exit 1 }
+          $fails = Get-Content verify-shots/log.txt | Select-String -Pattern "^FAIL"
+          if ($fails) { $fails | ForEach-Object { Write-Host "::error::$($_.Line)" }; exit 1 }
 
       - name: Publish GitHub Release (on v* tag)
         if: startsWith(github.ref, 'refs/tags/v')

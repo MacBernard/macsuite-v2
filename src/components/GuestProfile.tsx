@@ -57,6 +57,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const [stayPayOpen, setStayPayOpen] = useState(false);
   const [stayPayConfirm, setStayPayConfirm] = useState(false);
   const [stayPay, setStayPay] = useState({ amount: "", category: "deposit", method: "cash", details: "" });
+  const [stayPayMsg, setStayPayMsg] = useState("");
 
   const load = async (id: string) => {
     setError("");
@@ -71,7 +72,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   useEffect(() => { if (guestId) load(guestId); else setData(null); }, [guestId]);
 
   useEffect(() => {
-    setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false);
+    setStayDoc(null); setStayPayOpen(false); setStayPayConfirm(false); setStayPayMsg("");
     setStayDetail(null); setStayProfile(null);
     if (!bookingId) return;
     (async () => {
@@ -94,9 +95,15 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         paidAt: new Date().toISOString(), recordedBy: sessionUser() || "Reception"
       });
       setStayPayOpen(false); setStayPayConfirm(false); setStayPay({ amount: "", category: "deposit", method: "cash", details: "" });
-      setStayDetail((await bookingGet(bookingId)) as unknown as BookingDetail);
+      // The save must say so: name the amount recorded and the balance it
+      // left behind (issue 7, Benedict Dec 15 2026).
+      const fresh = (await bookingGet(bookingId)) as unknown as BookingDetail;
+      setStayDetail(fresh);
       if (guestId) await load(guestId);
-    } catch (e) { setError(String(e)); }
+      const freshDeposits = (fresh.payments ?? []).filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+      const freshPayouts = (fresh.payments ?? []).filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+      setStayPayMsg(`Payment of ${naira(toKobo(stayPay.amount))} recorded · balance now ${naira(fresh.bill.totalBills - freshDeposits + freshPayouts)}.`);
+    } catch (e) { setError(String(e)); setStayPayMsg(""); }
     setStayBusy(false);
   };
 
@@ -127,18 +134,63 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
     return () => window.removeEventListener("keydown", onKey);
   }, [stayDoc]);
 
-  return (
-    <>
-    <Drawer
-      open={!!guestId}
-      onOpenChange={o => { if (!o) onClose(); }}
-      title={data ? data.guest.fullName : ""}
-      subtitle={data ? "Guest profile, history and preferences" : ""}
-      width="max-w-2xl"
-    >
-      {data ? (
+  const body = data ? (
         <div className="space-y-5">
           {error && <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div>}
+
+          {bookingId && stayDetail && (() => {
+            const pays = stayDetail.payments ?? [];
+            const deposits = pays.filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
+            const payouts = pays.filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
+            const balance = stayDetail.bill.totalBills - deposits + payouts;
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Stay · {stayDetail.code}</h3>
+                  <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
+                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
+                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
+                  {onOpenStay && (
+                    <Button size="sm" variant="ghost" className="min-w-32" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
+                  )}
+                </div>
+
+                {stayPayMsg && (
+                  <div className="rounded-[var(--radius-control)] border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{stayPayMsg}</div>
+                )}
+
+                {stayPayOpen && (
+                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+                    <Field label="Amount (₦)">
+                      <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
+                    </Field>
+                    <Field label="Category">
+                      <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
+                        <option value="deposit">Deposit</option>
+                        <option value="payout">Payout (refund to guest)</option>
+                      </Select>
+                    </Field>
+                    <Field label="Method">
+                      <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
+                        <option value="cash">Cash</option>
+                        <option value="pos">Point of Sale</option>
+                        <option value="transfer">Transfer</option>
+                      </Select>
+                    </Field>
+                    <Field label="Details (optional)">
+                      <Input value={stayPay.details} onChange={e => setStayPay(p => ({ ...p, details: e.target.value }))} placeholder="Reference, teller number…" />
+                    </Field>
+                    <div className="col-span-2 flex justify-end">
+                      <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest details</h3>
@@ -201,56 +253,6 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
               <div className="tnum mt-1 text-lg font-semibold text-text">{naira(Math.max(data.totalBalance ?? (data.visits.reduce((t, v) => t + (v.balance ?? 0), 0)), 0))}</div>
             </div>
           </div>
-
-          {bookingId && stayDetail && (() => {
-            const pays = stayDetail.payments ?? [];
-            const deposits = pays.filter(p => p.category === "deposit").reduce((t, p) => t + p.amountKobo, 0);
-            const payouts = pays.filter(p => p.category === "payout").reduce((t, p) => t + p.amountKobo, 0);
-            const balance = stayDetail.bill.totalBills - deposits + payouts;
-            return (
-              <div className="space-y-3 border-t border-border pt-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Stay · {stayDetail.code}</h3>
-                  <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => setStayDoc(stayDoc === "bill" ? null : "bill")}>Guest bill</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setStayDoc(stayDoc === "invoice" ? null : "invoice")}>Guest invoice</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setStayPayOpen(o => !o)}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
-                  {onOpenStay && (
-                    <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open stay card</Button>
-                  )}
-                </div>
-
-                {stayPayOpen && (
-                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-                    <Field label="Amount (₦)">
-                      <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
-                    </Field>
-                    <Field label="Category">
-                      <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
-                        <option value="deposit">Deposit</option>
-                        <option value="payout">Payout (refund to guest)</option>
-                      </Select>
-                    </Field>
-                    <Field label="Method">
-                      <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
-                        <option value="cash">Cash</option>
-                        <option value="pos">Point of Sale</option>
-                        <option value="transfer">Transfer</option>
-                      </Select>
-                    </Field>
-                    <Field label="Details (optional)">
-                      <Input value={stayPay.details} onChange={e => setStayPay(p => ({ ...p, details: e.target.value }))} placeholder="Reference, teller number…" />
-                    </Field>
-                    <div className="col-span-2 flex justify-end">
-                      <Button onClick={() => { if (!(parseFloat(stayPay.amount) > 0)) { setError("Enter the amount being paid."); return; } setStayPayConfirm(true); }} disabled={stayBusy}>{stayBusy ? "Saving…" : "Save payment"}</Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
 
           <div className="space-y-3 border-t border-border pt-4">
             <div className="flex items-center gap-2">
@@ -327,9 +329,20 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
             </DataTable>
           </div>
         </div>
-      ) : (
-        <p className="py-6 text-center text-sm text-muted">Loading profile…</p>
-      )}
+  ) : (
+    <p className="py-6 text-center text-sm text-muted">Loading profile…</p>
+  );
+
+  return (
+    <>
+    <Drawer
+      open={!!guestId}
+      onOpenChange={o => { if (!o) onClose(); }}
+      title={data ? data.guest.fullName : ""}
+      subtitle={data ? "Guest profile, history and preferences" : ""}
+      width={stayDoc && stayDetail ? "max-w-6xl" : "max-w-xl"}
+    >
+      {body}
       {stayPayConfirm && stayDetail && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
           <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
@@ -347,22 +360,33 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
       )}
     </Drawer>
 
-    {/* The stay documents open full-window over everything, the sheet at
-        true A4 width and the actions pinned at the top. */}
+    {/* The stay documents open exactly like the booking card's documents:
+        the sheet takes the space to the LEFT of the card, the card stays
+        open on the right, and nothing is ever replaced by the document. */}
     {stayDoc && stayDetail && (
-      <div className="fixed inset-0 z-[70] flex flex-col bg-surface-2">
-        <div className="no-print flex items-center justify-between gap-2 border-b border-border bg-surface px-5 py-3">
-          <span className="text-sm font-semibold text-text">
-            {stayDoc === "bill" ? "Guest bill" : "Guest invoice"} · {stayDetail.code}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button size="sm" onClick={() => window.print()}>Print</Button>
-            <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
+      <div className="fixed inset-0 z-[70] grid h-screen grid-cols-[minmax(0,1fr)_minmax(0,36rem)] overflow-hidden bg-surface">
+        <div className="flex min-w-0 flex-col overflow-hidden bg-surface">
+          <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+            <span className="text-sm font-semibold text-text">
+              {stayDoc === "bill" ? "Guest bill" : "Guest invoice"} · {stayDetail.code}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => window.print()}>Print</Button>
+              <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto bg-brand-hover/10 p-4">
+            {stayDoc === "bill" && <BillSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+            {stayDoc === "invoice" && <InvoiceSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          {stayDoc === "bill" && <BillSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
-          {stayDoc === "invoice" && <InvoiceSheet detail={stayDetail} profile={stayProfile ?? emptyProfile} />}
+        <div className="relative flex min-h-0 flex-col border-l border-border bg-surface">
+          <button type="button" aria-label="Close" title="Close" onClick={onClose} className="absolute right-4 top-4 z-10 rounded-[var(--radius-control)] border border-border bg-surface p-2 text-muted hover:bg-surface-2 hover:text-text">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+          </button>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            {body}
+          </div>
         </div>
       </div>
     )}

@@ -1804,6 +1804,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hex",
+ "macsuite-core",
  "password-hash",
  "rand_core",
  "rusqlite",
@@ -1812,6 +1813,23 @@ dependencies = [
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
+ "uuid",
+]
+
+[[package]]
+name = "macsuite-core"
+version = "2.0.0"
+dependencies = [
+ "argon2",
+ "chrono",
+ "chrono-tz",
+ "hex",
+ "password-hash",
+ "rand_core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "uuid",
 ]
 
