@@ -31,9 +31,9 @@ const shot = async (name) => {
   console.log(`shot  ${file}`);
 };
 
-async function step(name, fn) {
+async function step(name, fn, budget = STEP_MS) {
   try {
-    await withBudget(Promise.resolve().then(fn), STEP_MS);
+    await withBudget(Promise.resolve().then(fn), budget);
     results.push(`PASS ${name}`);
     console.log(`PASS  ${name}`);
   } catch (e) {
@@ -212,11 +212,15 @@ await step("new booking", async () => {
   await page.getByText("Reservations", { exact: true }).first().click();
   await page.waitForTimeout(800);
   await shot("reservations-after-save");
-  await page.getByText("CI Guest").first().click();
+  // The card the save opened still sits over the list; close it so the
+  // list row is clickable, then reopen the card from Reservations.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByText("CI Guest", { exact: true }).first().click();
   await page.waitForTimeout(1000);
   await shot("booking-card");
   await page.getByText(/MS-/).first().waitFor({ timeout: 30000 });
-});
+}, 30000);
 
 // ---- Check in on the real exe ----
 await step("check in", async () => {
@@ -297,7 +301,14 @@ for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
 
 // ---- Guest-card payment: the guest profile records it and says so ----
 await step("guest-card payment", async () => {
-  await page.getByText("Guest chart", { exact: true }).first().click();
+  // The document steps leave the booking card open; close it so the
+  // sidebar is cleanly clickable.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Guest chart" }).first().click();
+  // The click must actually switch screens; assert the chart's own header
+  // so a swallowed click is caught here, not by the step budget.
+  await page.getByRole("heading", { name: "Guest chart" }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.waitForTimeout(800);
   await page.getByText("CI Guest", { exact: true }).first().click();
   await page.waitForTimeout(800);
@@ -317,7 +328,7 @@ await step("guest-card payment", async () => {
   // The save must say so and show the balance it left (issue 7, Dec 15 2026).
   await page.getByText(/Payment of .* recorded \u00b7 balance now/).first().waitFor({ state: "visible", timeout: 8000 });
   await shot("guest-card-payment");
-});
+}, 30000);
 
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");

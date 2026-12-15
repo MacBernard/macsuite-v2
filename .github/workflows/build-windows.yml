@@ -139,6 +139,15 @@ jobs:
           path: verify-shots/
           if-no-files-found: warn
 
+      - name: Fail the job when verification failed
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path verify-shots/log.txt)) { Write-Host "::error::no verification log was produced (the exe did not start)"; exit 1 }
+          if (!(Select-String -Path verify-shots/log.txt -Pattern "real-exe verification summary" -Quiet)) { Write-Host "::error::verification never reached its summary (the exe did not start)"; exit 1 }
+          $fails = Get-Content verify-shots/log.txt | Select-String -Pattern "^FAIL"
+          if ($fails) { $fails | ForEach-Object { Write-Host "::error::$($_.Line)" }; exit 1 }
+
       - name: Publish GitHub Release (on v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
