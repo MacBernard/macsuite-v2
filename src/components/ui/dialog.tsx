@@ -9,17 +9,23 @@ export const DialogTitle = DialogPrimitive.Title;
 
 /** A right-hand drawer, the workflow surface for details and forms. */
 export function Drawer({
-  open, onOpenChange, title, subtitle, width = "max-w-xl", children
+  open, onOpenChange, title, subtitle, width = "max-w-xl", children, holdOpen
 }: {
   open: boolean; onOpenChange: (o: boolean) => void;
   title: React.ReactNode; subtitle?: React.ReactNode;
   width?: string; children: React.ReactNode;
+  /** While true (e.g. a document sheet sits beside the drawer), clicks and
+   * focus outside the drawer do not dismiss it. */
+  holdOpen?: boolean;
 }) {
+  const keepOpen = (e: { preventDefault: () => void }) => { if (holdOpen) e.preventDefault(); };
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-brand-hover/60" />
         <DialogPrimitive.Content
+          onPointerDownOutside={keepOpen}
+          onFocusOutside={keepOpen}
           className={cn(
             "fixed inset-y-0 right-0 z-50 w-full overflow-y-auto bg-surface-2 p-6 shadow-2xl focus:outline-none",
             width

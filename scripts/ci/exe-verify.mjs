@@ -408,6 +408,11 @@ await step("guest-card document", async () => {
   }
   await closeDoc.waitFor({ state: "detached", timeout: 4000 });
   await shot("guest-card-invoice-closed");
+  // Closing the document must NOT close the guest card behind it: the
+  // outside-dismiss guard (holdOpen) is what keeps the card alive.
+  const cardOpen = await page.locator("button", { hasText: "Guest bill" }).count();
+  console.log("DOC-CARD-OPEN after close:", cardOpen);
+  if (!cardOpen) throw new Error("DOC-CARD-CLOSED: closing the document also closed the guest card");
 });
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");

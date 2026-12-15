@@ -341,6 +341,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
       title={data ? data.guest.fullName : ""}
       subtitle={data ? "Guest profile, history and preferences" : ""}
       width={stayDoc && stayDetail ? "max-w-6xl" : "max-w-xl"}
+      holdOpen={!!(stayDoc && stayDetail)}
     >
       {body}
       {stayPayConfirm && stayDetail && (
@@ -364,7 +365,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         the sheet takes the space to the LEFT of the card, the card stays
         open on the right, and nothing is ever replaced by the document. */}
     {stayDoc && stayDetail && (
-      <div className="fixed inset-0 z-[70] grid h-screen grid-cols-[minmax(0,1fr)_minmax(0,36rem)] overflow-hidden bg-surface">
+      <div className="pointer-events-auto fixed inset-0 z-[70] grid h-screen grid-cols-[minmax(0,1fr)_minmax(0,36rem)] overflow-hidden bg-surface">
         <div className="flex min-w-0 flex-col overflow-hidden bg-surface">
           <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
             <span className="text-sm font-semibold text-text">
