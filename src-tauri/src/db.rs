@@ -413,6 +413,10 @@ const ADMIN_ROLES: [&str; 1] = ["Manager"];
 #[tauri::command]
 pub fn db_info(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    db_info_impl(&conn)
+}
+
+pub fn db_info_impl(conn: &Connection) -> CmdResult<Value> {
     let schema_version: String = conn
         .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
         .unwrap_or_default();
@@ -426,10 +430,13 @@ pub fn db_info(db: tauri::State<Db>) -> CmdResult<Value> {
         "sqlite_version": rusqlite::version().to_string()
     }))
 }
-
 #[tauri::command]
 pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    setup_get_state_impl(&conn)
+}
+
+pub fn setup_get_state_impl(conn: &Connection) -> CmdResult<Value> {
     let row = conn.query_row(
         "SELECT hotel_name, setup_complete FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
@@ -440,7 +447,6 @@ pub fn setup_get_state(db: tauri::State<Db>) -> CmdResult<Value> {
         Err(_) => Ok(json!({ "setup_complete": false, "hotel_name": "" })),
     }
 }
-
 #[tauri::command]
 pub fn setup_complete(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
@@ -621,6 +627,10 @@ pub fn require_session(conn: &Connection, token: &str, allowed: &[&str]) -> Resu
 #[tauri::command]
 pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    login_impl(&conn, username, password)
+}
+
+pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
     let row = conn.query_row(
         "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND p.setup_complete = 1",
         params![username],
@@ -638,10 +648,13 @@ pub fn login(db: tauri::State<Db>, username: String, password: String) -> CmdRes
         Err(_) => Ok(json!({ "ok": false, "error": "Incorrect username or password" })),
     }
 }
-
 #[tauri::command]
 pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    profile_get_impl(&conn)
+}
+
+pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
     let row = conn.query_row(
         "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
@@ -669,10 +682,13 @@ pub fn profile_get(db: tauri::State<Db>) -> CmdResult<Value> {
     );
     row.map_err(|e| e.to_string())
 }
-
 #[tauri::command]
 pub fn prefs_get(db: tauri::State<Db>, username: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    prefs_get_impl(&conn, username)
+}
+
+pub fn prefs_get_impl(conn: &Connection, username: String) -> CmdResult<Value> {
     let mode: String = conn
         .query_row(
             "SELECT value FROM user_prefs WHERE user_id = ?1 AND key = 'mode'",
@@ -682,13 +698,16 @@ pub fn prefs_get(db: tauri::State<Db>, username: String) -> CmdResult<Value> {
         .unwrap_or_else(|_| "system".to_string());
     Ok(json!({ "mode": mode }))
 }
-
 #[tauri::command]
 pub fn prefs_set(db: tauri::State<Db>, username: String, key: String, value: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    prefs_set_impl(&conn, username, key, value)
+}
+
+pub fn prefs_set_impl(conn: &Connection, username: String, key: String, value: String) -> CmdResult<Value> {
     if key != "mode" || !["light", "dark", "system"].contains(&value.as_str()) {
         return Err("Unsupported preference".into());
     }
-    let conn = db.0.lock().unwrap();
     conn.execute(
         "INSERT INTO user_prefs (user_id, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(user_id, key) DO UPDATE SET value = ?3, updated_at = ?4",
@@ -697,10 +716,13 @@ pub fn prefs_set(db: tauri::State<Db>, username: String, key: String, value: Str
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 #[tauri::command]
 pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    dashboard_stats_impl(&conn)
+}
+
+pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
     let today = lagos_today();
     let (checking_out, arrival): (i64, i64) = conn
         .query_row(
@@ -777,10 +799,13 @@ pub fn dashboard_stats(db: tauri::State<Db>) -> CmdResult<Value> {
         "byType": by_type
     }))
 }
-
 #[tauri::command]
 pub fn rooms_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    rooms_list_impl(&conn)
+}
+
+pub fn rooms_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT r.id, r.number, t.name, t.rate_kobo, r.state FROM rooms r JOIN room_types t ON t.id = r.type_id WHERE r.deleted_at IS NULL ORDER BY r.number",
@@ -803,10 +828,13 @@ pub fn rooms_list(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    room_types_list_impl(&conn)
+}
+
+pub fn room_types_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn.prepare("SELECT id, name, rate_kobo FROM room_types WHERE deleted_at IS NULL ORDER BY name").map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -819,7 +847,6 @@ pub fn room_types_list(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
@@ -878,6 +905,10 @@ pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, t
 #[tauri::command]
 pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    staff_list_impl(&conn)
+}
+
+pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare("SELECT id, full_name, username, role FROM staff WHERE deleted_at IS NULL ORDER BY id")
         .map_err(|e| e.to_string())?;
@@ -897,10 +928,13 @@ pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn memo_add(db: tauri::State<Db>, body: String, author: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    memo_add_impl(&conn, body, author)
+}
+
+pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResult<Value> {
     conn.execute(
         "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![uuid_v7(), body, author, now_utc()],
@@ -908,10 +942,13 @@ pub fn memo_add(db: tauri::State<Db>, body: String, author: String) -> CmdResult
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 #[tauri::command]
 pub fn memo_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    memo_list_impl(&conn)
+}
+
+pub fn memo_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 20")
         .map_err(|e| e.to_string())?;
@@ -931,7 +968,6 @@ pub fn memo_list(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 /// Robust feature-flag read: parse the profile JSON rather than string matching.
 pub fn profile_smart_cards(conn: &Connection) -> bool {
     let raw: String = match conn.query_row(

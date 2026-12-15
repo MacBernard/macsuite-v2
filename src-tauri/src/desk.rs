@@ -233,6 +233,10 @@ pub fn checkout_in_tx(
 #[tauri::command]
 pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    guests_list_impl(&conn, query)
+}
+
+pub fn guests_list_impl(conn: &Connection, query: String) -> CmdResult<Value> {
     let like = format!("%{}%", query.trim());
     let mut stmt = conn
         .prepare(
@@ -257,10 +261,13 @@ pub fn guests_list(db: tauri::State<Db>, query: String) -> CmdResult<Value> {
     for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn guest_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    guest_add_impl(&mut conn, payload, token)
+}
+
+pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() { return Err("Guest name is required".into()); }
@@ -326,7 +333,6 @@ pub fn guest_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResu
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": id, "matched": was_matched }))
 }
-
 // ---- Booking helpers --------------------------------------------------------
 
 pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
@@ -729,6 +735,10 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
 #[tauri::command]
 pub fn bookings_list(db: tauri::State<Db>, status: String, from_date: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    bookings_list_impl(&conn, status, from_date)
+}
+
+pub fn bookings_list_impl(conn: &Connection, status: String, from_date: String) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
@@ -753,10 +763,13 @@ pub fn bookings_list(db: tauri::State<Db>, status: String, from_date: String) ->
     for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    booking_get_impl(&conn, id)
+}
+
+pub fn booking_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     let mut b = booking_row(&conn, &id)?;
     let rooms = rooms_of(&conn, &id)?;
     let bill = bill_for(&conn, &id, b["nights"].as_i64().unwrap_or(1), b["discountPerNight"].as_i64().unwrap_or(0))?;
@@ -781,10 +794,13 @@ pub fn booking_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     b["charges"] = charges;
     Ok(b)
 }
-
 #[tauri::command]
 pub fn booking_cancel(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    booking_cancel_impl(&mut conn, id, token)
+}
+
+pub fn booking_cancel_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let (status, code): (String, String) = conn
         .query_row(
@@ -812,7 +828,6 @@ pub fn booking_cancel(db: tauri::State<Db>, id: String, token: String) -> CmdRes
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 #[tauri::command]
 pub fn booking_check_in(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
@@ -875,6 +890,10 @@ pub fn booking_check_out_impl(conn: &mut Connection, id: String, token: String) 
 #[tauri::command]
 pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    desk_autoclose_impl(&mut conn)
+}
+
+pub fn desk_autoclose_impl(conn: &mut Connection) -> CmdResult<Value> {
     let today = crate::db::lagos_today();
     let lagos_time = chrono::Utc::now()
         .with_timezone(&chrono_tz::Africa::Lagos)
@@ -919,7 +938,6 @@ pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(json!({ "ok": true, "closed": closed.len(), "failed": failed.len() }))
 }
-
 /// Extend a stay: push the check-out date later and add the new nights to the
 /// live calendar. Each added night re-uses the same availability guard as
 /// booking_create, so a clash names the exact date instead of corrupting the
@@ -1341,12 +1359,16 @@ fn issue_cards_for_room(tx: &rusqlite::Transaction, booking_id: &str, room_id: &
 
 #[tauri::command]
 pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    room_set_state_impl(&mut conn, room_id, state, token)
+}
+
+pub fn room_set_state_impl(conn: &mut Connection, room_id: String, state: String, token: String) -> CmdResult<Value> {
     // Only the housekeeping states live on the room now: occupied and
     // reserved are derived from the booking calendar, never stored here.
     if !matches!(state.as_str(), "ready" | "dirty" | "out_of_order") {
         return Err("Room state must be Ready (clean), Dirty or Out of order".into());
     }
-    let mut conn = db.0.lock().unwrap();
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let before: String = tx
@@ -1363,7 +1385,6 @@ pub fn room_set_state(db: tauri::State<Db>, room_id: String, state: String, toke
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 #[tauri::command]
 pub fn rooms_board(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
@@ -1436,6 +1457,10 @@ pub fn rooms_board_impl(conn: &Connection) -> CmdResult<Value> {
 #[tauri::command]
 pub fn rack_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    rack_grid_impl(&conn, start_date, days)
+}
+
+pub fn rack_grid_impl(conn: &Connection, start_date: String, days: i64) -> CmdResult<Value> {
     let start = chrono::NaiveDate::parse_from_str(&start_date, "%Y-%m-%d")
         .map_err(|_| "start date must be YYYY-MM-DD".to_string())?;
     let days = days.clamp(1, 31);
@@ -1495,12 +1520,15 @@ pub fn rack_grid(db: tauri::State<Db>, start_date: String, days: i64) -> CmdResu
     }
     Ok(json!({ "dates": dates, "today": crate::db::lagos_today(), "rows": out }))
 }
-
 // ---- Keycards ---------------------------------------------------------------
 
 #[tauri::command]
 pub fn keycards_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    keycards_list_impl(&conn)
+}
+
+pub fn keycards_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT k.id, k.booking_id, b.code, r.number, k.card_code, k.vendor, k.status, k.issued_at, k.expires_at, k.deactivated_at
@@ -1523,10 +1551,13 @@ pub fn keycards_list(db: tauri::State<Db>) -> CmdResult<Value> {
     for row in rows { out.push(row.map_err(|e| e.to_string())?); }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn keycard_deactivate(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    keycard_deactivate_impl(&mut conn, id, token)
+}
+
+pub fn keycard_deactivate_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = now_utc();
@@ -1541,7 +1572,6 @@ pub fn keycard_deactivate(db: tauri::State<Db>, id: String, token: String) -> Cm
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 /// Guest Chart (addendum 3.3 / section 1): the in-stay ledger. One row per
 /// live, non-cancelled booking: guest, room(s), check-in, check-out, adults,
 /// nights, discount, total dues and outstanding balance. Dues and balance are
@@ -1549,6 +1579,10 @@ pub fn keycard_deactivate(db: tauri::State<Db>, id: String, token: String) -> Cm
 #[tauri::command]
 pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    chart_ledger_impl(&conn)
+}
+
+pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
@@ -1617,7 +1651,6 @@ pub fn chart_ledger(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 /// Record one payment (addendum 4.1 rules 11 and 12). Append-only: a
 /// correction is a new reversing entry with a reason, never an edit.
 #[tauri::command]
@@ -1832,6 +1865,10 @@ const HOUSEKEEPING_TASKS: [&str; 3] = ["clean", "maintenance", "inspection"];
 #[tauri::command]
 pub fn housekeeping_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    housekeeping_list_impl(&conn)
+}
+
+pub fn housekeeping_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
             "SELECT h.id, h.room_id, r.number, t.name, h.task, h.status, h.assigned_to,
@@ -1870,10 +1907,13 @@ pub fn housekeeping_list(db: tauri::State<Db>) -> CmdResult<Value> {
     }
     Ok(Value::Array(out))
 }
-
 #[tauri::command]
 pub fn housekeeping_create(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    housekeeping_create_impl(&mut conn, payload, token)
+}
+
+pub fn housekeeping_create_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let room_id = payload["roomId"].as_str().ok_or("Room is required")?.to_string();
     let task = payload["task"].as_str().unwrap_or("clean").to_string();
@@ -1907,13 +1947,16 @@ pub fn housekeeping_create(db: tauri::State<Db>, payload: Value, token: String) 
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": tid }))
 }
-
 #[tauri::command]
 pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    housekeeping_set_status_impl(&mut conn, id, status, token)
+}
+
+pub fn housekeeping_set_status_impl(conn: &mut Connection, id: String, status: String, token: String) -> CmdResult<Value> {
     if !matches!(status.as_str(), "pending" | "in_progress" | "done") {
         return Err("Status must be Pending, In Progress or Done".into());
     }
-    let mut conn = db.0.lock().unwrap();
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let (room_id, task, current): (String, String, String) = conn
         .query_row(
@@ -1976,10 +2019,13 @@ pub fn housekeeping_set_status(db: tauri::State<Db>, id: String, status: String,
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 #[tauri::command]
 pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    housekeeping_assign_impl(&mut conn, id, staff_id, token)
+}
+
+pub fn housekeeping_assign_impl(conn: &mut Connection, id: String, staff_id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let exists: Option<String> = conn
         .query_row("SELECT id FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
@@ -2000,7 +2046,6 @@ pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String, t
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 // ---- Guest CRM (proposal 3.5) ----------------------------------------------
 // A guest profile is their registry record plus their history: past visits,
 // what they paid across those visits, stay patterns, VIP flag and preferences.
@@ -2008,6 +2053,10 @@ pub fn housekeeping_assign(db: tauri::State<Db>, id: String, staff_id: String, t
 #[tauri::command]
 pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    guest_get_impl(&conn, id)
+}
+
+pub fn guest_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     let guest = conn
         .query_row(
             "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at, gender, state, country
@@ -2108,10 +2157,13 @@ pub fn guest_get(db: tauri::State<Db>, id: String) -> CmdResult<Value> {
         "totalBalance": total_bills - total_paid
     }))
 }
-
 #[tauri::command]
 pub fn guest_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
+    guest_update_impl(&mut conn, payload, token)
+}
+
+pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     let id = payload["id"].as_str().ok_or("Guest is required")?.to_string();
     let exists: Option<String> = conn
@@ -2175,12 +2227,15 @@ pub fn guest_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdR
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
-
 /// The desk looks a guest up by phone or ID before typing a fresh record, so
 /// a returning guest's details and history are found instead of duplicated.
 #[tauri::command]
 pub fn guest_match(db: tauri::State<Db>, phone: String, id_number: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
+    guest_match_impl(&conn, phone, id_number)
+}
+
+pub fn guest_match_impl(conn: &Connection, phone: String, id_number: String) -> CmdResult<Value> {
     let phone = phone.trim();
     let id_number = id_number.trim();
     if phone.is_empty() && id_number.is_empty() {

@@ -1,0 +1,268 @@
+//! Benedict's verification standard (Dec 15 2026): a database created by each
+//! older build must migrate cleanly, and after migrating, every backend
+//! command the screens use must run against it. The fixtures in
+//! tests/fixtures are the real schemas of schema vintages 4, 5 and 6, lifted
+//! verbatim from those builds in git history, so these tests exercise the
+//! exact databases an older install would carry, not a hand-waved stand-in.
+
+use macsuite_lib::desk::{
+    booking_cancel_impl, booking_change_room_impl, booking_check_in_impl, booking_check_out_impl,
+    booking_create_impl, booking_extend_impl, booking_get_impl, booking_move_impl,
+    bookings_list_impl, chart_ledger_impl, charge_add_impl, charge_delete_impl,
+    desk_autoclose_impl, guest_add_impl, guest_get_impl, guest_match_impl, guest_update_impl,
+    guests_list_impl, housekeeping_assign_impl, housekeeping_create_impl, housekeeping_list_impl,
+    housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl,
+    rack_grid_impl, room_set_state_impl, rooms_board_impl,
+};
+use macsuite_lib::{
+    dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
+    memo_list_impl, open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl,
+    profile_update_impl, rooms_list_impl, room_types_list_impl, setup_get_state_impl,
+    staff_list_impl, Db,
+};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+/// A date `offset` days from today (Lagos), so the tests never rot with the calendar.
+fn day(offset: i64) -> String {
+    (chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap() + chrono::Duration::days(offset)).to_string()
+}
+
+// ---- Older-build databases: migrate, keep data, then run everything ----
+
+fn vintage_path(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("macsuite-vintage-{}-{}", tag, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("macsuite.db")
+}
+
+/// A database exactly as an older build left it on disk.
+fn make_vintage(version: &str, sql: &str) -> std::path::PathBuf {
+    let path = vintage_path(version);
+    let _ = std::fs::remove_file(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(sql).unwrap();
+    conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1)", params![version]).unwrap();
+    // A guest written by the older build, in that build's own column set.
+    conn.execute(
+        "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, created_at)
+         VALUES ('g-legacy', 'Legacy Guest', '08011111111', '', '', '', '', 'returning guest', '2026-11-01T09:00:00Z')",
+        [],
+    ).unwrap();
+    drop(conn);
+    path
+}
+
+fn assert_migrated_columns(conn: &Connection) {
+    for (table, col) in [
+        ("guests", "gender"), ("guests", "state"), ("guests", "country"), ("guests", "vip"), ("guests", "preferences"),
+        ("hotel_profile", "logo_data_url"), ("hotel_profile", "bank_name"), ("hotel_profile", "bank_account_name"),
+        ("hotel_profile", "bank_account_number"), ("hotel_profile", "rc_number"), ("hotel_profile", "director_email"),
+        ("hotel_profile", "manager_signature"), ("hotel_profile", "hotel_stamp"), ("charges", "created_at"),
+    ] {
+        let n: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{}') WHERE name = '{}'", table, col), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "after migration {}.{} must exist", table, col);
+    }
+}
+
+#[test]
+fn every_older_build_database_migrates_and_keeps_its_data() {
+    for (version, sql) in [
+        ("4", include_str!("fixtures/schema_v4.sql")),
+        ("5", include_str!("fixtures/schema_v5.sql")),
+        ("6", include_str!("fixtures/schema_v6.sql")),
+    ] {
+        let path = make_vintage(version, sql);
+        let db = Db::open(&path).expect("an older-build database migrates on open");
+        let conn = db.0.lock().unwrap();
+        let v: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, "7", "vintage {} must migrate to the current schema", version);
+        assert_migrated_columns(&conn);
+        let (name, vip, country): (String, i64, String) = conn
+            .query_row("SELECT full_name, vip, country FROM guests WHERE id = 'g-legacy'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(name, "Legacy Guest", "the older build's guest must survive the migration");
+        assert_eq!(vip, 0, "new columns take their defaults, data is preserved");
+        assert_eq!(country, "Nigeria");
+        drop(conn);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+}
+
+#[test]
+fn pre_foundation_database_is_set_aside_never_deleted() {
+    let path = vintage_path("pre");
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE guests (id INTEGER PRIMARY KEY, full_name TEXT);
+             INSERT INTO guests (id, full_name) VALUES (1, 'Old Guest');",
+        ).unwrap();
+    }
+    let db = Db::open(&path).expect("a pre-foundation database opens");
+    {
+        let conn = db.0.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM guests", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "a pre-foundation database starts clean, by design");
+    }
+    drop(db);
+    let siblings: Vec<String> = std::fs::read_dir(path.parent().unwrap()).unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_string()))
+        .collect();
+    assert!(
+        siblings.iter().any(|f| f.starts_with("macsuite.db-legacy-")),
+        "the pre-foundation file is renamed aside, never deleted: {:?}",
+        siblings
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+// ---- Every backend command the screens use, on a migrated older-build database ----
+
+fn seed(conn: &Connection) {
+    conn.execute("INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES ('t1','Standard',19250,'2026-12-14T00:00:00Z','node1')", []).unwrap();
+    for (rid, num) in [("r101", "101"), ("r102", "102"), ("r201", "201")] {
+        conn.execute("INSERT INTO rooms (id, number, type_id, state, updated_at, origin_node) VALUES (?1, ?2, 't1', 'ready', '2026-12-14T00:00:00Z', 'node1')", params![rid, num]).unwrap();
+    }
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s2','Reception One','reception','Reception','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1','Test Hotel','','','','','','','','','','','','','','','12:00','{}','manual',1,'2026-12-14T00:00:00Z','2026-12-14T00:00:00Z','node1')", []).unwrap();
+}
+
+fn booking_room_of(conn: &Connection, booking_id: &str) -> String {
+    conn.query_row(
+        "SELECT id FROM booking_rooms WHERE booking_id = ?1 AND deleted_at IS NULL",
+        params![booking_id], |r| r.get(0),
+    ).unwrap()
+}
+
+/// Calls every command the screens use. Assertions stay on shape: the audit
+/// tests already own the behavioural rules; this sweep proves the commands
+/// themselves run end to end on a database an older build created.
+fn sweep(conn: &mut Connection) {
+    let today = lagos_today();
+    let tok = issue_session(conn, "manager", 1).expect("session issues");
+
+    // Software, session and hotel setup
+    let st = setup_get_state_impl(conn).unwrap();
+    assert_eq!(st["setup_complete"], json!(true));
+    let lg = login_impl(conn, "manager".into(), "wrongpass".into()).unwrap();
+    assert_eq!(lg["ok"], json!(false), "a wrong password is refused, not crashed");
+    let prof = profile_get_impl(conn).unwrap();
+    assert_eq!(prof["hotelName"], json!("Test Hotel"));
+    profile_update_impl(conn, json!({"hotelName": "Test Hotel", "phone": "08099999999", "address": "12 Emergency Road, Gombe"}), tok.clone()).expect("profile saves");
+    assert_eq!(prefs_get_impl(conn, "manager".into()).unwrap()["mode"], json!("system"));
+    prefs_set_impl(conn, "manager".into(), "mode".into(), "dark".into()).unwrap();
+    assert_eq!(prefs_get_impl(conn, "manager".into()).unwrap()["mode"], json!("dark"));
+    assert!(dashboard_stats_impl(conn).unwrap().is_object());
+    assert!(!rooms_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    assert!(!room_types_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    assert!(!staff_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    memo_add_impl(conn, "handover note".into(), tok.clone()).unwrap();
+    assert_eq!(memo_list_impl(conn).unwrap().as_array().unwrap().len(), 1);
+
+    // Guests
+    assert!(guests_list_impl(conn, "".into()).unwrap().is_array());
+    let g = guest_add_impl(conn, json!({"fullName": "Ada Obi", "phone": "08022222222", "idType": "NIN", "idNumber": "12345678901"}), tok.clone()).unwrap();
+    assert_eq!(g["matched"], json!(false));
+    let gid = g["id"].as_str().unwrap().to_string();
+    let m = guest_match_impl(conn, "08022222222".into(), "".into()).unwrap();
+    assert!(!m.is_null());
+    guest_get_impl(conn, gid.clone()).unwrap();
+    guest_update_impl(conn, json!({"id": gid, "fullName": "Ada Obi", "notes": "late arrival"}), tok.clone()).unwrap();
+
+    // Booking lifecycle
+    let b1 = booking_create_impl(conn, json!({
+        "checkIn": today, "checkOut": day(2), "source": "reservation",
+        "rooms": [{"roomId": "r101"}],
+        "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
+    }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    assert!(!bookings_list_impl(conn, "".into(), "".into()).unwrap().as_array().unwrap().is_empty());
+    let det = booking_get_impl(conn, b1.clone()).unwrap();
+    assert!(det["rooms"].as_array().unwrap().len() >= 1);
+    booking_extend_impl(conn, b1.clone(), day(3), tok.clone()).expect("extend while reserved");
+    booking_move_impl(conn, b1.clone(), day(5), Some("r101".into()), Some("r102".into()), tok.clone()).expect("move to another room");
+    booking_change_room_impl(conn, b1.clone(), booking_room_of(conn, &b1), "r101".into(), tok.clone()).expect("room change back");
+
+    // A second stay runs the whole in-house flow: check in, pay, charge, out.
+    let b2 = booking_create_impl(conn, json!({
+        "checkIn": today, "checkOut": day(2), "source": "walk_in",
+        "rooms": [{"roomId": "r102"}],
+        "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
+    }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    booking_check_in_impl(conn, b2.clone(), tok.clone()).expect("check in");
+    assert!(keycards_list_impl(conn).unwrap().as_array().unwrap().is_empty(), "manual-key hotels issue no cards");
+    payment_record_impl(conn, json!({
+        "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
+        "details": "", "paidAt": format!("{}T10:00:00Z", today)
+    }), tok.clone()).expect("payment records");
+    charge_add_impl(conn, json!({"bookingId": b2, "category": "bar", "amountKobo": 500, "description": "coke"}), tok.clone()).expect("charge posts");
+    let det = booking_get_impl(conn, b2.clone()).unwrap();
+    assert_eq!(det["payments"].as_array().unwrap().len(), 1, "the payment shows on the stay");
+    assert_eq!(det["charges"].as_array().unwrap().len(), 1, "the charge shows on the stay");
+    let cid = det["charges"][0]["id"].as_str().unwrap().to_string();
+    charge_delete_impl(conn, cid, tok.clone()).expect("charge delete");
+    assert_eq!(booking_get_impl(conn, b2.clone()).unwrap()["charges"].as_array().unwrap().len(), 0);
+    booking_check_out_impl(conn, b2.clone(), tok.clone()).expect("check out");
+    assert_eq!(chart_ledger_impl(conn).unwrap().as_array().unwrap().len(), 0, "the checked-out guest leaves the in-stay ledger");
+
+    // Rooms, rack and housekeeping
+    room_set_state_impl(conn, "r201".into(), "out_of_order".into(), tok.clone()).expect("room state");
+    rooms_board_impl(conn).unwrap();
+    rack_grid_impl(conn, today.clone(), 7).unwrap();
+    let hk = housekeeping_list_impl(conn).unwrap();
+    let tasks = hk.as_array().unwrap();
+    assert!(!tasks.is_empty(), "check-out opens a clean task");
+    let tid = tasks[0]["id"].as_str().unwrap().to_string();
+    housekeeping_assign_impl(conn, tid.clone(), "s2".into(), tok.clone()).expect("assign");
+    housekeeping_set_status_impl(conn, tid.clone(), "in_progress".into(), tok.clone()).expect("start");
+    housekeeping_set_status_impl(conn, tid.clone(), "done".into(), tok.clone()).expect("done returns the room to service");
+    housekeeping_create_impl(conn, json!({"roomId": "r101", "task": "maintenance", "notes": "AC check"}), tok.clone()).expect("create task");
+
+    // Cancellation and auto-close
+    let b3 = booking_create_impl(conn, json!({
+        "checkIn": day(5), "checkOut": day(7), "source": "reservation",
+        "rooms": [{"roomId": "r101"}],
+        "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
+    }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    booking_cancel_impl(conn, b3, tok.clone()).expect("cancel reservation");
+    desk_autoclose_impl(conn).expect("auto-close runs");
+
+    // Keycards work for smart-door hotels too: a hand-issued card deactivates.
+    conn.execute(
+        "INSERT INTO keycards (id, booking_id, room_id, card_code, vendor, status, expires_at, issued_at)
+         VALUES ('k1', ?1, 'r102', 'C-TEST-1', 'manual', 'active', '', '')",
+        params![b2],
+    ).unwrap();
+    keycard_deactivate_impl(conn, "k1".into(), tok.clone()).expect("keycard deactivates");
+
+    // Diagnostics
+    let info = db_info_impl(conn).unwrap();
+    assert_eq!(info["schema_version"], json!("7"));
+    assert!(info["node_id"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+}
+
+#[test]
+fn every_command_runs_on_a_migrated_older_build_database() {
+    let path = make_vintage("4", include_str!("fixtures/schema_v4.sql"));
+    let mut db = Db::open(&path).expect("the older database migrates");
+    {
+        let conn = db.0.lock().unwrap();
+        seed(&conn);
+    }
+    {
+        let mut conn = db.0.lock().unwrap();
+        sweep(&mut conn);
+    }
+    std::fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn every_command_runs_on_a_fresh_database_too() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed(&conn);
+    sweep(&mut conn);
+}
