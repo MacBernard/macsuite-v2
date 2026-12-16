@@ -40,11 +40,11 @@ export type Payment = {
 export type Memo = { id: string; body: string; author: string; createdAt: string };
 
 export type BillLine = { room: string; type: string; nights: number; perNightGross: number; lineTotal: number };
-export type Bill = { trc: number; vat: number; net: number; discountPerNight: number; lines: BillLine[]; otherTotal: number; totalBills: number };
+export type Bill = { trc: number; vat: number; net: number; discountPerNight: number; vatExempt: boolean; lines: BillLine[]; otherTotal: number; totalBills: number };
 
 export type BookingRow = {
   id: string; code: string; guestName: string; status: string; source: string;
-  checkIn: string; checkOut: string; nights: number; roomCount: number; discountPerNight: number;
+  checkIn: string; checkOut: string; nights: number; roomCount: number; discountPerNight: number; vatExempt: boolean;
 };
 
 export type BookingDetailRoom = { bookingRoomId: string; roomId: string; room: string; type: string; rate: number };

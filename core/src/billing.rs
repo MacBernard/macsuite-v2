@@ -10,7 +10,9 @@
 //! 5. Per room-night: gross = rate - discount. room_total = gross * nights.
 //! 6. VAT is computed ONCE on the total of taxable folio lines, not per
 //!    night and not per line.
-//! 7. VAT-exempt bookings pay the net amount: room_total / 1.075.
+//! 7. VAT-exempt bookings pay the net amount: room_total / 1.075. Exemption
+//!    applies per night (room_night_charge_kobo), so the folio total and
+//!    every daily analysis sum agree to the kobo.
 //!
 //! No screen, report or query may do its own arithmetic. Everything goes
 //! through this module.
@@ -43,6 +45,19 @@ pub fn vat_extract_kobo(taxable_total_kobo: i64) -> (i64, i64) {
 /// A VAT-exempt booking pays the net amount of the VAT-inclusive total.
 pub fn vat_exempt_payable_kobo(vat_inclusive_total_kobo: i64) -> i64 {
     round_half_up(vat_inclusive_total_kobo * EXEMPT_NUM, EXEMPT_DEN)
+}
+
+/// The charge for ONE room night. Non-exempt: the gross (rate - discount),
+/// floored at zero. VAT-exempt: the net the exempt guest pays, 40/43 of the
+/// gross, rounded half up (rule 7). Exemption applies per night so the
+/// folio total and every daily analysis sum agree to the kobo.
+pub fn room_night_charge_kobo(rate_kobo: i64, discount_per_night_kobo: i64, vat_exempt: bool) -> i64 {
+    let gross = (rate_kobo - discount_per_night_kobo).max(0);
+    if vat_exempt {
+        round_half_up(gross * EXEMPT_NUM, EXEMPT_DEN)
+    } else {
+        gross
+    }
 }
 
 /// Which folio lines attract VAT is owner question 8.3(1); the old app
@@ -123,6 +138,17 @@ mod tests {
     }
 
     // B4: Standard ₦19,250, 2 nights, VAT-exempt. Pays the net: 35,813.95.
+    #[test]
+    fn b5_exempt_night_charge_per_night() {
+        // 20,000 gross -> 40/43 = 18,604.65 -> 18,605 rounded half up.
+        assert_eq!(room_night_charge_kobo(20_000, 0, true), 18_605);
+        // The discount comes off the VAT-inclusive rate before the exemption.
+        assert_eq!(room_night_charge_kobo(20_000, 2_000, true), 16_744);
+        assert_eq!(room_night_charge_kobo(20_000, 0, false), 20_000);
+        // A discount above the rate never bills a negative night.
+        assert_eq!(room_night_charge_kobo(5_000, 6_000, true), 0);
+    }
+
     #[test]
     fn b4_vat_exempt_pays_net() {
         let total = room_line_total_kobo(k(19_250), 0, 2);

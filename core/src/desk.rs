@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
   adults INTEGER NOT NULL DEFAULT 1,
-  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, vat_exempt INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
@@ -337,7 +337,7 @@ pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, Strin
         "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
                 g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country, b.adults, b.organisation_id, o.name
          FROM bookings b LEFT JOIN guests g ON g.id = b.guest_id
-                LEFT JOIN orgs o ON o.id = b.organisation_id
+                LEFT JOIN orgs o ON o.id = b.organisation_id, b.vat_exempt
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
         params![id],
         |r| {
@@ -356,7 +356,8 @@ pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, Strin
                 "guestCountry": r.get::<_, Option<String>>(20)?.unwrap_or_default(),
                 "adults": r.get::<_, Option<i64>>(21)?.unwrap_or(1),
                 "organisationId": r.get::<_, Option<String>>(22)?.unwrap_or_default(),
-                "organisationName": r.get::<_, Option<String>>(23)?.unwrap_or_default()
+                "organisationName": r.get::<_, Option<String>>(23)?.unwrap_or_default(),
+                "vatExempt": r.get::<_, i64>(24)? != 0
             }))
         },
     )
@@ -367,6 +368,9 @@ pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, Strin
 }
 
 fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i64) -> Result<Value, String> {
+    let vat_exempt: i64 = conn
+        .query_row("SELECT vat_exempt FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
+        .unwrap_or(0);
     let mut stmt = conn
         .prepare(
             "SELECT r.number, t.name, br.rate_kobo FROM booking_rooms br
@@ -381,10 +385,14 @@ fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i
         .map_err(|e| e.to_string())?;
     let mut lines = Vec::new();
     let mut trc: i64 = 0;
+    let mut exempt_part: i64 = 0;
     for row in rows {
         let (number, tname, rate) = row.map_err(|e| e.to_string())?;
-        let line_total = billing::room_line_total_kobo(rate, discount_kobo, nights);
+        let line_total = nights.max(0) * billing::room_night_charge_kobo(rate, discount_kobo, vat_exempt != 0);
         trc += line_total;
+        if vat_exempt != 0 {
+            exempt_part += line_total;
+        }
         let per_night_gross = line_total / nights.max(1);
         lines.push(json!({
             "room": number, "type": tname, "nights": nights,
@@ -392,9 +400,11 @@ fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i
         }));
     }
     // VAT is computed ONCE on the folio total, never per night or per line.
-    let taxable = billing::taxable_total_kobo(trc, 0, 0, 0);
-    let (vat, net) = billing::vat_extract_kobo(taxable);
-    Ok(json!({ "trc": trc, "vat": vat, "net": net, "lines": lines, "discountPerNight": discount_kobo }))
+    // VAT-exempt nights carry no VAT inside, so only the non-exempt part of
+    // the total feeds the extraction; the exempt part is already net.
+    let taxable = billing::taxable_total_kobo(trc - exempt_part, 0, 0, 0);
+    let (vat, _) = billing::vat_extract_kobo(taxable.max(0));
+    Ok(json!({ "trc": trc, "vat": vat, "net": trc - vat, "lines": lines, "discountPerNight": discount_kobo, "vatExempt": vat_exempt != 0 }))
 }
 
 // The stay's payment history, oldest first. Deposits and payouts as recorded,
@@ -661,13 +671,14 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     let bid = uuid_v7();
     let now = now_utc();
     let adults = payload["adults"].as_i64().unwrap_or(1).max(1);
+    let vat_exempt: i64 = if payload["vatExempt"].as_bool().unwrap_or(false) { 1 } else { 0 };
     tx.execute(
-        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, discount_per_night_kobo, organisation_id, notes, created_by, created_at, updated_at, origin_node)
-         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
+        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, discount_per_night_kobo, organisation_id, notes, created_by, created_at, updated_at, origin_node, vat_exempt)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)",
         params![bid, guest_id, source, if check_in_now { "checked_in" } else { "reserved" },
                 check_in, check_out, nights, adults, discount_kobo, organisation_id,
                 payload["notes"].as_str().unwrap_or(""), &actor,
-                now, node],
+                now, node, vat_exempt],
     )
     .map_err(|e| e.to_string())?;
 
@@ -751,7 +762,7 @@ pub fn bookings_list_impl(conn: &Connection, status: String, from_date: String) 
     let mut stmt = conn
         .prepare(
             "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
-                    g.full_name, (SELECT COUNT(*) FROM booking_rooms br WHERE br.booking_id = b.id AND br.deleted_at IS NULL) AS room_count
+                    g.full_name, (SELECT COUNT(*) FROM booking_rooms br WHERE br.booking_id = b.id AND br.deleted_at IS NULL) AS room_count, b.vat_exempt
              FROM bookings b JOIN guests g ON g.id = b.guest_id
              WHERE b.deleted_at IS NULL AND (?1 = '' OR b.status = ?1) AND (?2 = '' OR b.check_out >= ?2)
              ORDER BY b.check_in, b.created_at DESC LIMIT 300",
@@ -764,7 +775,8 @@ pub fn bookings_list_impl(conn: &Connection, status: String, from_date: String) 
                 "status": r.get::<_, String>(2)?, "source": r.get::<_, String>(3)?,
                 "checkIn": r.get::<_, String>(4)?, "checkOut": r.get::<_, String>(5)?,
                 "nights": r.get::<_, i64>(6)?, "discountPerNight": r.get::<_, i64>(7)?,
-                "guestName": r.get::<_, String>(8)?, "roomCount": r.get::<_, i64>(9)?
+                "guestName": r.get::<_, String>(8)?, "roomCount": r.get::<_, i64>(9)?,
+                "vatExempt": r.get::<_, i64>(10)? != 0
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -1526,7 +1538,7 @@ pub fn keycard_deactivate_impl(conn: &mut Connection, id: String, token: String)
 pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
-            "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo
+            "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo, b.vat_exempt
              FROM bookings b JOIN guests g ON g.id = b.guest_id
              WHERE b.deleted_at IS NULL AND b.status IN ('checked_in','checked_out')
              ORDER BY b.check_in, b.code",
@@ -1545,12 +1557,13 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for b in bookings {
-        let (id, code, guest_id, guest, status, check_in, check_out, adults, nights, discount) =
+        let (id, code, guest_id, guest, status, check_in, check_out, adults, nights, discount, vat_exempt) =
             b.map_err(|e| e.to_string())?;
         let mut rooms: Vec<String> = Vec::new();
         let mut dues: i64 = 0;
@@ -1568,7 +1581,7 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
             .map_err(|e| e.to_string())?;
         for row in rows {
             let (number, rate) = row.map_err(|e| e.to_string())?;
-            dues += billing::room_line_total_kobo(rate, discount, nights);
+            dues += nights.max(0) * billing::room_night_charge_kobo(rate, discount, vat_exempt != 0);
             rooms.push(number);
         }
         let (deposits, payouts): (i64, i64) = conn
@@ -1586,7 +1599,7 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
             "id": id, "code": code, "guestId": guest_id, "guest": guest, "status": status,
             "checkIn": check_in, "checkOut": check_out,
             "adults": adults, "nights": nights,
-            "discountPerNight": discount, "rooms": rooms.join(", "),
+            "discountPerNight": discount, "rooms": rooms.join(", "), "vatExempt": vat_exempt != 0,
             "totalDues": dues, "balance": balance
         }));
     }

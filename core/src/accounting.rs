@@ -599,17 +599,36 @@ fn pnl_statement_impl(conn: &Connection, month: &str) -> crate::db::CmdResult<Va
    // at that stay's nightly rate less its nightly discount. Counting
     // nights from the booking calendar keeps extended and moved stays
     // in the month they were actually sold.
-    let (room_kobo, nights_sold): (i64, i64) = conn
-        .query_row(
-            "SELECT COALESCE(SUM(br.rate_kobo - b.discount_per_night_kobo), 0), COUNT(*)
+    // VAT-exempt nights charge the net (billing rule 7), so the month's
+    // room revenue splits: the gross the guests pay, and the non-exempt
+    // part that actually carries VAT for the extraction below.
+    let mut room_kobo: i64 = 0;
+    let mut room_exempt_kobo: i64 = 0;
+    let mut nights_sold: i64 = 0;
+    let mut rstmt = conn
+        .prepare(
+            "SELECT br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
-             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1",
-            params![like],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
+             GROUP BY br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
+    for row in rstmt
+        .query_map(params![like], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
+        })
+        .map_err(|e| e.to_string())?
+    {
+        let (rate, discount, exempt, count) = row.map_err(|e| e.to_string())?;
+        let charge = count * crate::billing::room_night_charge_kobo(rate, discount, exempt != 0);
+        nights_sold += count;
+        room_kobo += charge;
+        if exempt != 0 {
+            room_exempt_kobo += charge;
+        }
+    }
 
     // The other divisions post through charges; each belongs to the Lagos
     // month it was posted in.
@@ -676,8 +695,11 @@ fn pnl_statement_impl(conn: &Connection, month: &str) -> crate::db::CmdResult<Va
     // earnings. The taxable total follows the billing module's rule (room
     // charges only, pending owner question 8.3(1)), and VAT is extracted
     // by the same integer division the folio uses, never a fresh guess.
-    let taxable = crate::billing::taxable_total_kobo(room_kobo, restaurant, laundry, other_charges);
-    let (vat_kobo, room_net) = crate::billing::vat_extract_kobo(taxable.max(0));
+    // Only the non-exempt part of the room revenue carries VAT; the exempt
+    // nights are already net and pass through whole.
+    let taxable = crate::billing::taxable_total_kobo(room_kobo - room_exempt_kobo, restaurant, laundry, other_charges);
+    let (vat_kobo, non_exempt_net) = crate::billing::vat_extract_kobo(taxable.max(0));
+    let room_net = non_exempt_net + room_exempt_kobo;
     let net_revenue = room_net + restaurant + bar + laundry + other_charges + other_income + forfeited_kobo - credit_sales;
 
     // Departmental expenses from the expenditure ledger.
@@ -1234,7 +1256,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut stmt = conn
         .prepare(
             "SELECT b.id, b.code, g.full_name, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
-                    bn.room_id, r.number, t.name, br.rate_kobo
+                    bn.room_id, r.number, t.name, br.rate_kobo, b.vat_exempt
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN guests g ON g.id = b.guest_id
@@ -1251,11 +1273,11 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
                 r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
-                r.get::<_, String>(9)?, r.get::<_, i64>(10)?,
+                r.get::<_, String>(9)?, r.get::<_, i64>(10)?, r.get::<_, i64>(11)?,
             ))
         })
         .map_err(|e| e.to_string())?;
-    let mut stays: Vec<(String, String, String, String, String, i64, i64, String, String, String, i64)> = Vec::new();
+    let mut stays: Vec<(String, String, String, String, String, i64, i64, String, String, String, i64, i64)> = Vec::new();
     for row in mapped {
         stays.push(row.map_err(|e| e.to_string())?);
     }
@@ -1295,26 +1317,31 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
 
     // The stay's room charges come from its own nights (rate less the
     // nightly discount), so extensions and room moves stay exact.
+    // Each night is the unit of sale: the charge is the billing module's
+    // per-night figure (gross, or the exempt net), summed over the stay's
+    // own nights, so extensions and room moves stay exact and VAT-exempt
+    // bookings carry the net the guest actually pays (audit rule 4).
     let mut night_rates: std::collections::BTreeMap<(String, String), i64> = std::collections::BTreeMap::new();
     let mut nstmt = conn
         .prepare(
-            "SELECT bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo
+            "SELECT bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
-             WHERE bn.deleted_at IS NULL",
+             WHERE bn.deleted_at IS NULL
+             GROUP BY bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     for row in nstmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?))
     }).map_err(|e| e.to_string())? {
-        let (booking_id, room_id, rate, discount) = row.map_err(|e| e.to_string())?;
-        *night_rates.entry((booking_id, room_id)).or_insert(0) += rate - discount;
+        let (booking_id, room_id, rate, discount, exempt, count) = row.map_err(|e| e.to_string())?;
+        *night_rates.entry((booking_id, room_id)).or_insert(0) += count * crate::billing::room_night_charge_kobo(rate, discount, exempt != 0);
     }
 
     let mut guests: Vec<Value> = Vec::new();
     let mut sn: i64 = 0;
-    for (booking_id, code, guest, check_in, check_out, nights, discount_per_night, room_id, room_number, type_name, rate) in &stays {
+    for (booking_id, code, guest, check_in, check_out, nights, discount_per_night, room_id, room_number, type_name, rate, vat_flag) in &stays {
         sn += 1;
         let money = booking_money.entry(booking_id.clone()).or_insert((0, 0, 0, 0, 0, 0));
         let room_charges = *night_rates.get(&(booking_id.clone(), room_id.clone())).unwrap_or(&0);
@@ -1328,7 +1355,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
             "restaurantKobo": money.2, "barKobo": money.3, "laundryKobo": money.4,
             "otherKobo": money.5, "totalBillsKobo": total_bills,
             "depositKobo": money.0, "payoutKobo": money.1, "balanceKobo": total_bills - money.0 + money.1,
-            "receivedBy": ""
+            "receivedBy": "", "vatExempt": *vat_flag != 0
         }));
     }
 
@@ -1370,17 +1397,34 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
         .map_err(|e| e.to_string())?;
 
     // ---- Revenue: the day's takings, less the day's expenditure. ----
-    let room_revenue: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(br.rate_kobo - b.discount_per_night_kobo), 0)
+    // The day's room revenue is the gross charge the guests pay (item 4),
+    // with the exempt part tracked apart so the VAT extraction below only
+    // touches money that actually carries the tax.
+    let mut room_revenue: i64 = 0;
+    let mut room_exempt_revenue: i64 = 0;
+    let mut rrstmt = conn
+        .prepare(
+            "SELECT br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
-             WHERE bn.deleted_at IS NULL AND bn.date = ?1",
-            params![day],
-            |r| r.get(0),
+             WHERE bn.deleted_at IS NULL AND bn.date = ?1
+             GROUP BY br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
+    for row in rrstmt
+        .query_map(params![day], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
+        })
+        .map_err(|e| e.to_string())?
+    {
+        let (rate, discount, exempt, count) = row.map_err(|e| e.to_string())?;
+        let charge = count * crate::billing::room_night_charge_kobo(rate, discount, exempt != 0);
+        room_revenue += charge;
+        if exempt != 0 {
+            room_exempt_revenue += charge;
+        }
+    }
     let mut day_charges: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut cstmt = conn
         .prepare("SELECT category, amount_kobo, created_at FROM charges WHERE deleted_at IS NULL")
@@ -1401,8 +1445,11 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     // VAT-out (audit stage 4): the tax inside the room revenue is not
     // earnings; the day's net income is computed after VAT is extracted,
     // by the billing module's division.
-    let taxable = crate::billing::taxable_total_kobo(room_revenue, restaurant, laundry, other);
-    let (vat_kobo, room_net) = crate::billing::vat_extract_kobo(taxable.max(0));
+    // Only the non-exempt part of the room revenue carries VAT; exempt
+    // nights are already net and pass through whole (audit rule 4).
+    let taxable = crate::billing::taxable_total_kobo(room_revenue - room_exempt_revenue, restaurant, laundry, other);
+    let (vat_kobo, non_exempt_net) = crate::billing::vat_extract_kobo(taxable.max(0));
+    let room_net = non_exempt_net + room_exempt_revenue;
     let total_revenue = room_revenue + restaurant + bar + laundry + hall;
     let expenses: i64 = conn
         .query_row(
@@ -1442,6 +1489,17 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
             _ => {}
         }
     }
+    // Rule 3: money received today against older credit arrives here as
+    // payments, never netted into the day's revenue.
+    let mut collstmt = conn
+        .prepare("SELECT method, amount_kobo FROM credit_collections WHERE deleted_at IS NULL AND day = ?1")
+        .map_err(|e| e.to_string())?;
+    for row in collstmt.query_map(params![day], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    }).map_err(|e| e.to_string())? {
+        let (method, amount) = row.map_err(|e| e.to_string())?;
+        *received.entry(method).or_insert(0) += amount;
+    }
     let methods = ["cash", "pos", "transfer"];
     let method_label = |m: &str| match m {
         "cash" => "Cash",
@@ -1465,20 +1523,22 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut list: Vec<Value> = Vec::new();
     let mut nstmt = conn
         .prepare(
-            "SELECT bn.date, COUNT(*), COALESCE(SUM(br.rate_kobo - b.discount_per_night_kobo), 0)
+            "SELECT bn.date, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
-             GROUP BY bn.date",
+             GROUP BY bn.date, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     let mut by_day: std::collections::BTreeMap<String, (i64, i64)> = std::collections::BTreeMap::new();
     for row in nstmt.query_map(params![month_like], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?))
     }).map_err(|e| e.to_string())? {
-        let (d, n, kobo) = row.map_err(|e| e.to_string())?;
-        by_day.insert(d, (n, kobo));
+        let (d, rate, discount, exempt, count) = row.map_err(|e| e.to_string())?;
+        let e = by_day.entry(d).or_insert((0, 0));
+        e.0 += count;
+        e.1 += count * crate::billing::room_night_charge_kobo(rate, discount, exempt != 0);
     }
     let mut day_dep: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut pstmt = conn.prepare("SELECT category, amount_kobo, paid_at FROM payments").map_err(|e| e.to_string())?;
@@ -1697,5 +1757,88 @@ mod subscription_tests {
         assert_eq!(gate["active"], json!(true));
         assert!(gate["months"].as_array().unwrap().contains(&json!(current_month())));
         assert!(!gate["months"].as_array().unwrap().contains(&json!(prev_month())));
+    }
+}
+
+
+#[cfg(test)]
+mod sales_vat_tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    fn next_day(offset: i64) -> String {
+        let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap();
+        (today + chrono::Duration::days(offset)).format("%Y-%m-%d").to_string()
+    }
+
+    fn seed_house(conn: &Connection) -> String {
+        conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('st-sales', 'Sales Tester', 'sales-tester', 'Manager', 'x', '2026-01-01T00:00:00Z')", []).unwrap();
+        let token = "sales-test-token".to_string();
+        conn.execute("INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?1, 'sales-tester', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z')", params![token]).unwrap();
+        conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-sales', 'MS2:test', 'accounting', '2099-12-31', ?1, 'sales-tester', ?1, 1)", params![now_utc()]).unwrap();
+        conn.execute("INSERT INTO room_types (id, name, rate_kobo) VALUES ('rt-1', 'Standard', 20000)", []).unwrap();
+        conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r-101', '101', 'rt-1', 'ready')", []).unwrap();
+        conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r-102', '102', 'rt-1', 'ready')", []).unwrap();
+        conn.execute("INSERT INTO guests (id, full_name) VALUES ('g-1', 'Imrana')", []).unwrap();
+        conn.execute("INSERT INTO guests (id, full_name) VALUES ('g-2', 'Musa')", []).unwrap();
+        // Imrana: VAT-exempt, two nights from today, 20,000 kobo -> 18,605 per night.
+        conn.execute(
+            "INSERT INTO bookings (id, code, guest_id, status, check_in, check_out, nights, discount_per_night_kobo, vat_exempt, created_at)
+             VALUES ('b-1', 'BK-EXEMPT', 'g-1', 'checked_in', ?1, ?2, 2, 0, 1, '2026-01-01T00:00:00Z')",
+            params![lagos_today(), next_day(2)],
+        ).unwrap();
+        conn.execute("INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo) VALUES ('br-1', 'b-1', 'r-101', 20000)", []).unwrap();
+        for i in 0..2 {
+            conn.execute(
+                "INSERT INTO booking_nights (id, booking_id, room_id, date) VALUES (?1, 'b-1', 'r-101', ?2)",
+                params![format!("bn-1-{}", i), next_day(i)],
+            ).unwrap();
+        }
+        // Musa: ordinary, one night tonight, 10,000 kobo, 40,000 deposit.
+        conn.execute(
+            "INSERT INTO bookings (id, code, guest_id, status, check_in, check_out, nights, discount_per_night_kobo, vat_exempt, created_at)
+             VALUES ('b-2', 'BK-NORMAL', 'g-2', 'checked_in', ?1, ?2, 1, 0, 0, '2026-01-01T00:00:00Z')",
+            params![lagos_today(), next_day(1)],
+        ).unwrap();
+        conn.execute("INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo) VALUES ('br-2', 'b-2', 'r-102', 10000)", []).unwrap();
+        conn.execute("INSERT INTO booking_nights (id, booking_id, room_id, date) VALUES ('bn-2-0', 'b-2', 'r-102', ?1)", params![lagos_today()]).unwrap();
+        conn.execute(
+            "INSERT INTO payments (id, booking_id, category, method, amount_kobo, paid_at) VALUES ('pay-1', 'b-2', 'deposit', 'cash', 40000, ?1)",
+            params![format!("{}T10:00:00Z", lagos_today())],
+        ).unwrap();
+        // A credit collection today: money received, never revenue (rule 3).
+        conn.execute("INSERT INTO credit_sales (id, organisation, amount_kobo, day) VALUES ('cs-1', 'Test Corp', 30000, ?1)", params![lagos_today()]).unwrap();
+        conn.execute("INSERT INTO credit_collections (id, sale_id, amount_kobo, method, day) VALUES ('cc-1', 'cs-1', 5000, 'cash', ?1)", params![lagos_today()]).unwrap();
+        token
+    }
+
+    #[test]
+    fn exempt_guests_pay_the_net_and_revenue_stays_gross() {
+        let conn = open_in_memory().unwrap();
+        let token = seed_house(&conn);
+        let month: String = lagos_today().chars().take(7).collect();
+        let out = sales_analysis_impl(&conn, json!({ "month": month, "day": lagos_today() }), token).unwrap();
+        // Room revenue is what the guests pay: today's exempt night at 18,605
+        // plus Musa's ordinary night at 10,000.
+        assert_eq!(out["revenue"]["roomKobo"], json!(18_605 + 10_000));
+        // The VAT line counts only the tax inside the non-exempt charges.
+        assert_eq!(out["revenue"]["vatKobo"], json!(crate::billing::vat_extract_kobo(10_000).0));
+        // Net income keeps the exempt charge whole.
+        assert_eq!(
+            out["revenue"]["netKobo"],
+            json!(10_000 - crate::billing::vat_extract_kobo(10_000).0 + 18_605)
+        );
+        let guests = out["guests"].as_array().unwrap();
+        let imrana = guests.iter().find(|g| g["guest"] == json!("Imrana")).unwrap();
+        assert_eq!(imrana["roomChargesKobo"], json!(2 * 18_605));
+        assert_eq!(imrana["vatExempt"], json!(true));
+        let musa = guests.iter().find(|g| g["guest"] == json!("Musa")).unwrap();
+        assert_eq!(musa["roomChargesKobo"], json!(10_000));
+        // Rule 2: charges subtract from the balance. Musa owes 10,000 against
+        // a 40,000 deposit: a 30,000 credit on the folio.
+        assert_eq!(musa["balanceKobo"], json!(-30_000));
+        assert_eq!(imrana["balanceKobo"], json!(2 * 18_605));
+        // Rule 3: the day's credit collection lands in the payments block.
+        assert_eq!(out["payments"]["rows"][0]["receivedKobo"], json!(40_000 + 5_000));
     }
 }

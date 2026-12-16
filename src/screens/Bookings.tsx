@@ -611,7 +611,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
         <tbody>{(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
           <tr key={i}>
-            <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}</Td>
+            <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}{b.bill.vatExempt ? " · VAT exempt" : ""}</Td>
             <Td className="tnum">{l.nights}</Td>
             <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
             <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
@@ -837,6 +837,9 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const [board, setBoard] = useState<RoomBoardRow[]>([]);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [discount, setDiscount] = useState("");
+  // A VAT-exempt booking prices its nights at the net, 40/43 of the
+  // VAT-inclusive rate, the way v1's Exclude_VAT guests paid (audit rule 4).
+  const [vatExempt, setVatExempt] = useState(false);
   const [notes, setNotes] = useState("");
   // A corporate account prices the stay with its discount rate per night;
   // the backend applies it, so no manual discount sits beside it.
@@ -902,7 +905,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
-        discountPerNight: orgId ? 0 : toKobo(discount || "0"), notes,
+        discountPerNight: orgId ? 0 : toKobo(discount || "0"), vatExempt, notes,
         createdBy: "Reception",
         checkInNow,
       };
@@ -1030,6 +1033,10 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       ) : (
         <div className="mt-4">
           <Field label="Discount per night (optional)"><Input type="number" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={vatExempt} onChange={(e) => setVatExempt(e.target.checked)} />
+            VAT exempt (guest pays the net rate)
+          </label>
         </div>
       )}
 

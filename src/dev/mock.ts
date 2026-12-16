@@ -156,7 +156,7 @@ function billFor(b: Booking) {
   const otherTotal = otherCharges.reduce((s, x) => s + x.amountKobo, 0);
   // VAT once on the folio total, by division (billing.rs mirror).
   const [vat, net] = vatExtractKobo(trc);
-  return { trc, vat, net, discountPerNight: b.discountPerNightKobo, lines, otherTotal, totalBills: trc + otherTotal };
+  return { trc, vat, net, discountPerNight: b.discountPerNightKobo, vatExempt: false, lines, otherTotal, totalBills: trc + otherTotal };
 }
 
 function issueCards(tx: { bookingId: string; rooms: string[] }) {
@@ -654,6 +654,25 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
     case "memo_add": {
       state.memos.push({ id: uuid(), body: argStr(args, "body"), author: argStr(args, "author"), createdAt: new Date().toISOString() });
       return ok() as T;
+    }
+
+    // Dev-bridge sample for the accounting subscription gate: the current
+    // month onward is covered so the screens stay browsable, and earlier
+    // months show the uncovered warning. Production builds never ship this
+    // file; the real answer comes from accounting_gate_impl.
+    case "accounting_gate": {
+      const now = new Date();
+      const y = now.getFullYear();
+      const currentMonth = `${y}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      const payload = (args.payload ?? {}) as Record<string, string>;
+      const month = payload.month ?? "";
+      const year = month ? month.slice(0, 4) : String(y);
+      const months: string[] = [];
+      for (let m = 1; m <= 12; m++) {
+        const ym = `${year}-${String(m).padStart(2, "0")}`;
+        if (ym >= currentMonth) months.push(ym);
+      }
+      return { active: true, month, covered: month !== "" ? months.includes(month) : true, year, months, currentMonth, currentCovered: true } as T;
     }
 
     // Dev-bridge sample for the Sales analysis view so the screen can be

@@ -246,6 +246,16 @@ export default function Accounting() {
   const [sales, setSales] = useState<SalesData | null>(null);
   const [salesDay, setSalesDay] = useState("");
   const [salesDoc, setSalesDoc] = useState(false);
+  // Correction item 3: the Daily Sales Analysis prints A4 landscape. The
+  // rule rides in only while the document is open, so the other print
+  // views keep their own paper.
+  useEffect(() => {
+    if (!salesDoc) return;
+    const style = document.createElement("style");
+    style.textContent = "@page { size: A4 landscape; }";
+    document.head.appendChild(style);
+    return () => { style.remove(); };
+  }, [salesDoc]);
   const [pnlYear, setPnlYear] = useState(thisMonth().slice(0, 4));
   const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
   const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);

@@ -786,8 +786,45 @@ await step("sales analysis", async () => {
   if (!/Payments reconciliation/i.test(doc)) throw new Error("the document must show the payments reconciliation");
   if (!/Net income/i.test(doc)) throw new Error("the document must net the day's takings against its expenditure");
   if (!/of which VAT/i.test(doc)) throw new Error("the day document must show the VAT taken out of the room revenue (audit stage 4)");
+  // Correction item 4: the revenue line is the GROSS charge the guest pays
+  // (CI Guest's 20,000 night), never the net of VAT; the VAT sits on the
+  // totals as "of which VAT 7.5%" (20,000 x 3/43 = 1,395.35).
+  if (!/Room revenue\s*\u20a620,000\.00/.test(doc)) throw new Error("the document's room revenue must show the gross charge the guest pays, not the net of VAT (item 4)");
+  if (!/of which VAT 7\.5%\s*\u20a61,395\.35/.test(doc)) throw new Error("of which VAT 7.5% must show the VAT extracted by division (20,000 x 3/43 = 1,395.35)");
+  // Correction item 3: the document prints A4 landscape; the rule rides in
+  // with the open document.
+  const landscape = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("style")).some((s) => (s.textContent || "").includes("size: A4 landscape")));
+  if (!landscape) throw new Error("the sales document must print A4 landscape (item 3)");
   await page.getByRole("button", { name: "Close" }).first().click();
   await page.waitForTimeout(500);
+});
+
+// ---- Correction rule 4: a VAT-exempt booking pays the net, 40/43 of the
+// VAT-inclusive rate, rounded half up, per night (billing rule 7). ----
+await step("vat exempt booking pays the net", async () => {
+  const lagosPlus2 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 2 * 86400000).toISOString().slice(0, 10);
+  const lagosPlus3 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 3 * 86400000).toISOString().slice(0, 10);
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "Exempt Guest");
+  await fillField("Phone", "08055556666");
+  await fillField("Check in", lagosPlus2);
+  await fillField("Check out", lagosPlus3);
+  await page.getByRole("button", { name: /102 \u00b7/ }).first().click();
+  await page.getByLabel("VAT exempt").first().check();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(2000);
+  await shot("vat-exempt-booking");
+  const body = await page.locator("body").innerText();
+  // 20,000 gross -> 40/43 -> 18,604.65 net for the night.
+  if (!/\u20a618,604\.65/.test(body)) throw new Error("the exempt booking's folio must charge the net, 18,604.65 of the 20,000 rate (40/43, rounded half up)");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
 });
 
 // ---- Accounting reports: v1's Daily, Monthly and Yearly deposit cards

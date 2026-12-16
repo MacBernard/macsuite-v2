@@ -165,7 +165,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   source TEXT NOT NULL DEFAULT 'walk_in', status TEXT NOT NULL DEFAULT 'reserved',
   check_in TEXT NOT NULL, check_out TEXT NOT NULL, nights INTEGER NOT NULL,
   adults INTEGER NOT NULL DEFAULT 1,
-  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0, vat_exempt INTEGER NOT NULL DEFAULT 0, organisation_id TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
   __SYNC
@@ -406,6 +406,7 @@ impl Db {
         // databases were created; bookings carry the account they were
         // booked under, so its discount and name show on the card.
         let _ = conn.execute("ALTER TABLE bookings ADD COLUMN organisation_id TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE bookings ADD COLUMN vat_exempt INTEGER NOT NULL DEFAULT 0", []);
         // Expenditures carry an incurred date beside v1's posted day (audit
         // stage 5, Dec 16 2026): the P&L matches a cost to the month it was
         // incurred; the ledger still lists it on the day it was posted.
