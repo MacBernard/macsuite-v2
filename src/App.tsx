@@ -241,7 +241,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className={nav === "rack" ? "flex min-w-0 flex-1 flex-col overflow-y-auto p-6 xl:overflow-hidden" : "min-w-0 flex-1 overflow-y-auto p-6"}>
+        <main className={nav === "rack" ? "flex min-w-0 flex-1 flex-col overflow-y-auto p-6 lg:overflow-hidden" : "min-w-0 flex-1 overflow-y-auto p-6"}>
           {nav === "rack" && <RackView refreshKey={refreshKey} onQuickBook={p => {
             // A reservation's card lives in Reservations; a stay's card in Bookings.
             if ("openBookingId" in p) { setNav(p.nav === "reservations" ? "reservations" : "bookings"); setBookingPrefill(p); }

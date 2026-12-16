@@ -371,7 +371,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_17rem] xl:grid-rows-[minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] lg:grid-rows-[minmax(0,1fr)]">
         <section className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-2 shrink-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -385,7 +385,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
-              <span className="hidden min-w-0 max-w-full xl:inline text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
+              <span className="hidden min-w-0 max-w-full lg:inline text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>
@@ -420,7 +420,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                             <span className="min-w-0 truncate text-[10px] uppercase tracking-wide text-muted">{row.type}</span>
                             {row.state === "dirty" && (
                               <button onClick={() => markClean(row.roomId)} title="Housekeeping cleared this room"
-                                className="rounded-[var(--radius-pill)] border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] font-medium text-warn hover:bg-warn/20">
+                                className="shrink-0 whitespace-nowrap rounded-[var(--radius-pill)] border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] font-medium text-warn hover:bg-warn/20">
                                 mark clean
                               </button>
                             )}

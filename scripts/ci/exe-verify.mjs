@@ -1159,7 +1159,8 @@ await step("rack: the grid hugs the room rows", async () => {
     if (!box || rows.length === 0) return null;
     const b = box.getBoundingClientRect();
     const last = rows[rows.length - 1].getBoundingClientRect();
-    return { gap: b.bottom - last.bottom, noVScroll: box.scrollHeight <= box.clientHeight + 2 };
+    const hscroll = box.offsetHeight - box.clientHeight; // the horizontal scrollbar strip
+    return { gap: b.bottom - hscroll - last.bottom, noVScroll: box.scrollHeight <= box.clientHeight + 2 };
   });
   if (!read) throw new Error("the rack grid or its rows were not found");
   if (read.gap > 6) throw new Error(`the rack box still runs ${read.gap.toFixed(0)}px of empty band past the last room row (screenshot rack-box-height)`);
@@ -1397,6 +1398,7 @@ await step("POS: payment settles the docket", async () => {
   await page.waitForTimeout(600);
   const amt = await page.locator('input[type="number"]').last().inputValue();
   if (amt !== "7200.00") throw new Error(`the payment drawer should prefill the ₦7,200.00 due; it shows "${amt}"`);
+  await page.locator("select").last().selectOption("pos"); // Method: Point of Sale
   await shot("pos-payment-drawer");
   await page.getByRole("button", { name: "Record payment" }).first().click();
   await page.waitForTimeout(1000);
