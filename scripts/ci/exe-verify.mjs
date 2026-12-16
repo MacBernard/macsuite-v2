@@ -866,7 +866,11 @@ await step("subscription gating", async () => {
   const gatingBody = await page.locator("body").innerText();
   if (!/subscription does not cover that month/i.test(gatingBody))
     throw new Error("clicking an uncovered month's card did not show the subscription warning");
-  if (/Net revenue/i.test(gatingBody))
+  // The statement overlay carries the unique "Profit & loss statement"
+  // kicker; "net revenue" also appears in the cards view's explainer line,
+  // so a /Net revenue/i check over the whole body false-positived there
+  // (59-fail, run 49813960601) even though the overlay never opened.
+  if (/Profit & loss statement/i.test(gatingBody))
     throw new Error("the uncovered month's statement opened; it must stay closed");
   await page.getByRole("button", { name: "Close" }).first().click().catch(() => {});
   await page.waitForTimeout(500);
