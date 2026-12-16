@@ -107,6 +107,9 @@ async function fillField(label, value) {
 }
 
 await waitCdp();
+const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+
 const browser = await chromium.connectOverCDP(CDP);
 const context = browser.contexts()[0] ?? (await browser.waitForEvent("context", { timeout: 30000 }));
 page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 30000 }));
@@ -547,9 +550,6 @@ await step("guest-card extend stay", async () => {
 // (every minute once the hotel's checkout time has passed) checks them out,
 // and the stay then sits RED for the day while the room waits for
 // housekeeping. The bar must never just vanish.
-const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
-const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
-
 async function readBar(room) {
   const bar = page.locator(`tr[data-room-number="${room}"]`).getByText("CI Dueout", { exact: true }).first();
   if (!(await bar.count())) return "missing";

@@ -89,23 +89,20 @@ export default function Rooms({ refreshKey = 0 }: { refreshKey?: number }) {
               <div className="mt-1 text-[11px] font-medium opacity-90">{r.type} · {naira(r.rate)} / night</div>
               {r.currentGuest && <div className="mt-1 truncate text-[11px] font-semibold">Guest: {r.currentGuest}</div>}
               {r.nextGuest && <div className="mt-0.5 truncate text-[11px] font-medium opacity-80">Next: {r.nextGuest}</div>}
-              {hk && (
-                <div className="mt-1">
+              <div className="mt-auto flex min-h-[1.25rem] items-center gap-1 pt-1">
+                {hk && (
                   <span className={cn("inline-flex rounded-[var(--radius-pill)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide", hk.chip)}>
                     {hk.label}
                   </span>
-                </div>
-              )}
-              {actionsFor(r).length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {actionsFor(r).map(a => (
-                    <button key={a.state} type="button" onClick={() => act(r.id, a.state)}
-                      className="inline-flex h-5 items-center rounded-[var(--radius-control)] px-2 text-[11px] font-medium text-room-ink transition-colors hover:bg-black/10 disabled:opacity-50 disabled:pointer-events-none">
-                      {a.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                )}
+                {actionsFor(r).map(a => (
+                  <button key={a.state} type="button" onClick={() => act(r.id, a.state)}
+                    className="ml-auto inline-flex h-5 items-center rounded-[var(--radius-control)] px-2 text-[11px] font-medium text-room-ink transition-colors hover:bg-black/10 disabled:opacity-50 disabled:pointer-events-none"
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
             </div>
           );
         })}

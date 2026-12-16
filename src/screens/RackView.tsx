@@ -359,7 +359,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
   })();
 
   return (
-    <div>
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="mb-5 grid grid-cols-5 gap-3">
         {tiles.map(t => (
           <div key={t.label} className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
@@ -371,8 +371,8 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
-        <section className="min-w-0">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
+        <section className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-2 space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
@@ -392,7 +392,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
+          <div className="min-h-0 flex-1 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
               <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
@@ -527,8 +527,16 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
           </div>
         </section>
 
-        <aside className="space-y-4">
-          <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
+        <aside className="flex min-h-0 flex-col gap-4">
+          <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rates · incl. VAT</div>
+            {(stats?.byType ?? []).map(r => (
+              <div key={r.name} className="flex items-center justify-between border-b border-border/60 py-1.5 text-sm last:border-0">
+                <span className="text-text">{r.name}</span><span className="tnum font-medium">{naira(r.rate)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
               <button aria-label="Previous month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(-1)}>‹</button>
               <div className="text-sm font-semibold text-text">{calLabel}</div>
@@ -547,9 +555,9 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
             <div className="mt-2 text-[11px] text-muted">Rack from {fmtFocus(focus)} · pick a date to move it</div>
           </div>
-          <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
+          <div className="flex min-h-0 flex-1 flex-col rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
-            <div className="max-h-40 space-y-2 overflow-y-auto">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
               {memos.length === 0 && <div className="text-xs text-muted">No memos yet.</div>}
               {memos.map(m => (
                 <div key={m.id} className="rounded-[var(--radius-control)] bg-brand-soft px-3 py-2">
@@ -566,14 +574,6 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                 setMemos((await memoList()) as Memo[]); setMemoDraft("");
               }}>Post</Button>
             </div>
-          </div>
-          <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rates · incl. VAT</div>
-            {(stats?.byType ?? []).map(r => (
-              <div key={r.name} className="flex items-center justify-between border-b border-border/60 py-1.5 text-sm last:border-0">
-                <span className="text-text">{r.name}</span><span className="tnum font-medium">{naira(r.rate)}</span>
-              </div>
-            ))}
           </div>
         </aside>
       </div>
