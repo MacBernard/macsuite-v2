@@ -230,7 +230,7 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
 export default function Accounting() {
-  const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("expenditures");
+  const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("reports");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [rprofile, setRprofile] = useState<Profile | null>(null);
