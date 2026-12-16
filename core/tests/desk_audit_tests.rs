@@ -653,6 +653,17 @@ fn accounting_expenditures_and_profit_and_loss() {
     let payouts = pnl["payoutsKobo"].as_i64().unwrap_or(0);
     assert_eq!(card["totalReceivedKobo"].as_i64(), Some(dep_total - payouts), "total received is deposits less refunds");
 
+    // The KPIs read the same books: the house tonight, the month's bookings
+    // by source, the transactions the desk handled, the orders posted, and
+    // the ADR line across the year.
+    let kpis = macsuite_core::accounting::accounting_kpis_impl(&conn, json!({}), token.clone())
+        .expect("the KPIs read");
+    assert!(kpis["rooms"]["totalRooms"].as_i64().unwrap_or(0) >= 1, "the house tonight counts real rooms");
+    assert!(kpis["bookings"]["total"].as_i64().unwrap_or(0) >= 1, "the month's bookings are counted");
+    assert!(kpis["transactions"]["count"].as_i64().unwrap_or(0) >= 1, "the desk's transactions are counted");
+    assert!(kpis["orders"]["count"].as_i64().unwrap_or(0) >= 1, "posted orders are counted");
+    assert_eq!(kpis["adrByMonth"].as_array().map(|a| a.len()), Some(12), "the ADR line reads twelve months");
+
     // An empty month reads as honest zeros, never a fabricated figure.
     let quiet = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({ "month": "2030-01" }), token)
         .expect("the P&L reads a quiet month");

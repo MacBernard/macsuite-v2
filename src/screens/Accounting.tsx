@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingKpis, accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -56,6 +56,17 @@ type PnlData = {
 // received net of refunds.
 type PnlCard = { month: string; nightsSold: number; grossKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; refundsKobo: number; totalReceivedKobo: number };
 type PnlYearData = { year: string; months: PnlCard[] };
+// v1's KPIs screen in one read: the house tonight, the month's bookings by
+// source with the average per day, the month's transactions and orders, and
+// the ADR line month by month across the year.
+type KpisData = {
+  month: string;
+  rooms: { totalRooms: number; occupied: number; vacant: number; outOfOrder: number };
+  bookings: { total: number; days: number; perDayBp: number; bySource: { source: string; count: number }[] };
+  transactions: { count: number; receivedKobo: number; refundedKobo: number };
+  orders: { count: number; chargesKobo: number };
+  adrByMonth: { month: string; adrKobo: number }[];
+};
 type DashData = { total: number; occupied: number; available: number; ooo: number; checkingOut: number; arrival: number };
 // v1's Daily, Monthly and Yearly reports: one card per Lagos day, month or
 // year, each with its own Deposit, Payout and Balance totals.
@@ -104,6 +115,96 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
+const DONUT_COLORS = ["#1E5B3F", "#B8892B", "#9CA3AF", "#2563EB", "#7C3AED", "#0F766E"];
+const pct = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
+const sourceLabel = (source: string) => {
+  const labels: Record<string, string> = { walk_in: "Walk-in", phone: "Phone", online: "Online", corporate: "Corporate", organisation: "Organisation", ota: "OTA" };
+  return labels[source] ?? source.charAt(0).toUpperCase() + source.slice(1);
+};
+// A short naira reading for chart labels only; every stored figure stays in kobo.
+const nairaShort = (kobo: number) => {
+  if (kobo >= 100_000_000) return `\u20a6${(kobo / 100_000_000).toFixed(1)}m`;
+  if (kobo >= 100_000) return `\u20a6${Math.round(kobo / 100_000)}k`;
+  return naira(kobo);
+};
+
+// v1's KPIs donut: the month's mix as a ring, its legend beside it, and the
+// headline figure in the middle.
+function Donut({ title, parts, centerTop, centerSub, empty }: { title: string; parts: { label: string; value: number; color: string }[]; centerTop: string; centerSub: string; empty: string }) {
+  const total = parts.reduce((sum, p) => sum + p.value, 0);
+  const r = 56;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <div className="border border-border bg-surface p-4">
+      <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">{title}</div>
+      <div className="flex items-center gap-5">
+        <svg width="150" height="150" viewBox="0 0 150 150" className="shrink-0" role="img" aria-label={title}>
+          <circle cx="75" cy="75" r={r} fill="none" stroke="#E5E7EB" strokeWidth="18" />
+          {total > 0
+            ? parts.filter((p) => p.value > 0).map((p) => {
+                const len = (p.value / total) * circ;
+                const slice = (
+                  <circle key={p.label} cx="75" cy="75" r={r} fill="none" stroke={p.color} strokeWidth="18"
+                    strokeDasharray={`${len} ${circ - len}`} strokeDashoffset={-offset} transform="rotate(-90 75 75)" />
+                );
+                offset += len;
+                return slice;
+              })
+            : null}
+          <text x="75" y="72" textAnchor="middle" style={{ fontSize: 18, fontWeight: 600, fill: "#111111" }}>{centerTop}</text>
+          <text x="75" y="89" textAnchor="middle" style={{ fontSize: 10, fill: "#6B7280" }}>{centerSub}</text>
+        </svg>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          {total > 0
+            ? parts.filter((p) => p.value > 0).map((p) => (
+                <div key={p.label} className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 text-text/90">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />{p.label}
+                  </span>
+                  <span className="text-muted">{p.value} · {pct(p.value, total)}%</span>
+                </div>
+              ))
+            : <div className="text-xs text-muted">{empty}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// v1's ADR line: the year's average daily rate, month by month, straight
+// off the P&L's month cards.
+function AdrLine({ points }: { points: { month: string; adrKobo: number }[] }) {
+  const w = 560, h = 170, padL = 46, padR = 12, padT = 20, padB = 26;
+  const max = Math.max(1, ...points.map((p) => p.adrKobo));
+  const stepX = (w - padL - padR) / Math.max(1, points.length - 1);
+  const x = (i: number) => padL + i * stepX;
+  const y = (v: number) => padT + (1 - v / max) * (h - padT - padB);
+  const path = points.map((p, i) => `${i === 0 ? "M" : "L"} ${x(i).toFixed(1)} ${y(p.adrKobo).toFixed(1)}`).join(" ");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-44 w-full" role="img" aria-label="Average daily rate by month">
+      {[0, 0.5, 1].map((g) => (
+        <g key={g}>
+          <line x1={padL} x2={w - padR} y1={padT + g * (h - padT - padB)} y2={padT + g * (h - padT - padB)} stroke="#E5E7EB" strokeWidth="1" />
+          <text x={padL - 6} y={padT + g * (h - padT - padB) + 3} textAnchor="end" style={{ fontSize: 9, fill: "#6B7280" }}>{g === 0 ? "\u20a60" : nairaShort(max * g)}</text>
+        </g>
+      ))}
+      <path d={path} fill="none" stroke="#1E5B3F" strokeWidth="2" />
+      {points.map((p, i) => (
+        <g key={p.month}>
+          <circle cx={x(i)} cy={y(p.adrKobo)} r="3" fill="#1E5B3F" />
+          {p.adrKobo > 0 ? (
+            <text x={x(i)} y={y(p.adrKobo) - 8} textAnchor="middle" style={{ fontSize: 9, fill: "#374151" }}>{nairaShort(p.adrKobo)}</text>
+          ) : null}
+          <text x={x(i)} y={h - 8} textAnchor="middle" style={{ fontSize: 9, fill: "#6B7280" }}>
+            {new Date(`${p.month}-01T12:00:00`).toLocaleDateString("en-GB", { month: "short" })}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 function Row({ label, kobo, strong }: { label: string; kobo: number; strong?: boolean }) {
   return (
     <div className={`flex items-center justify-between border-b border-border/60 py-1.5 text-sm ${strong ? "font-semibold text-text" : "text-text/90"}`}>
@@ -129,6 +230,7 @@ export default function Accounting() {
   const [pnlYear, setPnlYear] = useState(thisMonth().slice(0, 4));
   const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
   const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);
+  const [kpis, setKpis] = useState<KpisData | null>(null);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
   const [pnl, setPnl] = useState<PnlData | null>(null);
@@ -222,6 +324,22 @@ export default function Accounting() {
     })();
     return () => { alive = false; };
   }, [view, pnlYear]);
+
+  // The KPIs read on their own: opening the tab or moving the month
+  // refetches the month's figures.
+  useEffect(() => {
+    if (view !== "kpis") return;
+    let alive = true;
+    (async () => {
+      try {
+        const k = (await accountingKpis({ month })) as unknown as KpisData;
+        if (alive) setKpis(k);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, month]);
 
   const openPnlStatement = async (m: string) => {
     try {
@@ -691,55 +809,108 @@ export default function Accounting() {
         </div>
       ) : null}
 
-            {view === "kpis" && dash ? (
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Tile label="Occupancy tonight" value={`${dash.total > 0 ? Math.round((dash.occupied / dash.total) * 100) : 0}%`} sub={`${dash.occupied} of ${dash.total} rooms`} />
-            <Tile label="Rooms available" value={String(dash.available)} sub="clean and open" />
-            <Tile label="Arrivals today" value={String(dash.arrival)} sub="reservations checking in" />
-            <Tile label="Due out today" value={String(dash.checkingOut)} sub="in-house stays closing" />
-          </div>
-          {pnl && rev ? (
+            {view === "kpis" ? (
+        kpis ? (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Tile label="Occupancy tonight" value={`${kpis.rooms.totalRooms > 0 ? Math.round((kpis.rooms.occupied / kpis.rooms.totalRooms) * 100) : 0}%`} sub={`${kpis.rooms.occupied} of ${kpis.rooms.totalRooms} rooms`} />
+              <Tile label="Rooms available" value={String(kpis.rooms.vacant)} sub="clean and open" />
+              <Tile label="Arrivals today" value={String(dash?.arrival ?? 0)} sub="reservations checking in" />
+              <Tile label="Due out today" value={String(dash?.checkingOut ?? 0)} sub="in-house stays closing" />
+            </div>
+
+            {/* v1's KPIs charts: the house tonight as an occupancy bar and a
+                room-status pie, the month's bookings as a source donut with
+                its average per day, the month's stat figures, and the ADR
+                line month by month across the year. Every figure is read
+                from the ledgers; nothing here is estimated. */}
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="border border-border bg-surface p-4">
+                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Occupancy bar · {monthLabel(kpis.month)}</div>
+                <div className="flex h-3 overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-3" style={{ width: `${pct(kpis.rooms.occupied, kpis.rooms.totalRooms)}%`, background: "#1E5B3F" }} />
+                  <div className="h-3" style={{ width: `${pct(kpis.rooms.vacant, kpis.rooms.totalRooms)}%`, background: "#B8892B" }} />
+                  <div className="h-3" style={{ width: `${pct(kpis.rooms.outOfOrder, kpis.rooms.totalRooms)}%`, background: "#9CA3AF" }} />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#1E5B3F" }} />Occupied {kpis.rooms.occupied}</span>
+                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#B8892B" }} />Vacant {kpis.rooms.vacant}</span>
+                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#9CA3AF" }} />Out of order {kpis.rooms.outOfOrder}</span>
+                </div>
+              </div>
+              <Donut
+                title="Room status"
+                parts={[
+                  { label: "Occupied", value: kpis.rooms.occupied, color: "#1E5B3F" },
+                  { label: "Vacant", value: kpis.rooms.vacant, color: "#B8892B" },
+                  { label: "Out of order", value: kpis.rooms.outOfOrder, color: "#9CA3AF" }
+                ]}
+                centerTop={kpis.rooms.totalRooms > 0 ? `${Math.round((kpis.rooms.occupied / kpis.rooms.totalRooms) * 100)}%` : "0%"}
+                centerSub="occupied"
+                empty="No rooms yet"
+              />
+              <Donut
+                title={`Bookings by source · ${monthLabel(kpis.month)}`}
+                parts={kpis.bookings.bySource.map((b, i) => ({ label: sourceLabel(b.source), value: b.count, color: DONUT_COLORS[i % DONUT_COLORS.length] }))}
+                centerTop={`${(kpis.bookings.perDayBp / 100).toFixed(1)}`}
+                centerSub="bookings / day"
+                empty="No bookings this month"
+              />
+              <div className="grid content-start gap-3 sm:grid-cols-3">
+                <Tile label={`Revenue · ${monthLabel(kpis.month)}`} value={naira(pnl?.revenue.netKobo ?? 0)} sub="net of credit sales" />
+                <Tile label="Transactions" value={String(kpis.transactions.count)} sub={`received ${naira(kpis.transactions.receivedKobo)} · refunded ${naira(kpis.transactions.refundedKobo)}`} />
+                <Tile label="Orders posted" value={String(kpis.orders.count)} sub={naira(kpis.orders.chargesKobo)} />
+              </div>
+            </div>
+
             <div className="border border-border bg-surface p-4">
-              <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Revenue by division · {monthLabel(pnl.month)}</div>
-              {([
-                ["Room", rev.roomKobo], ["Restaurant", rev.restaurantKobo], ["Bar", rev.barKobo],
-                ["Laundry", rev.laundryKobo], ["Other charges", rev.otherChargesKobo]
-              ] as const).map(([label, kobo]) => {
-                const max = Math.max(1, rev.roomKobo, rev.restaurantKobo, rev.barKobo, rev.laundryKobo, rev.otherChargesKobo);
-                return (
-                  <div key={label} className="mb-2">
+              <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Average daily rate · {kpis.month.slice(0, 4)}</div>
+              <AdrLine points={kpis.adrByMonth} />
+            </div>
+
+            {pnl && rev ? (
+              <div className="border border-border bg-surface p-4">
+                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Revenue by division · {monthLabel(pnl.month)}</div>
+                {([
+                  ["Room", rev.roomKobo], ["Restaurant", rev.restaurantKobo], ["Bar", rev.barKobo],
+                  ["Laundry", rev.laundryKobo], ["Other charges", rev.otherChargesKobo]
+                ] as const).map(([label, kobo]) => {
+                  const max = Math.max(1, rev.roomKobo, rev.restaurantKobo, rev.barKobo, rev.laundryKobo, rev.otherChargesKobo);
+                  return (
+                    <div key={label} className="mb-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-text/90">{label}</span>
+                        <span className="text-muted">{naira(kobo)}</span>
+                      </div>
+                      <div className="mt-1 h-2 rounded-full bg-surface-2">
+                        <div className="h-2 rounded-full bg-brand" style={{ width: `${Math.round((kobo / max) * 100)}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+            {exp ? (
+              <div className="border border-border bg-surface p-4">
+                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Expenditure by category · {monthLabel(exp.month)}</div>
+                {exp.byCategory.length === 0 ? <div className="text-sm text-muted">Nothing posted</div> : exp.byCategory.map(c => (
+                  <div key={c.category} className="mb-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-text/90">{label}</span>
-                      <span className="text-muted">{naira(kobo)}</span>
+                      <span className="text-text/90">{c.category}</span>
+                      <span className="text-muted">{naira(c.kobo)}</span>
                     </div>
                     <div className="mt-1 h-2 rounded-full bg-surface-2">
-                      <div className="h-2 rounded-full bg-brand" style={{ width: `${Math.round((kobo / max) * 100)}%` }} />
+                      <div className="h-2 rounded-full bg-warn" style={{ width: `${Math.round((c.kobo / Math.max(1, exp.totalKobo)) * 100)}%` }} />
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          ) : null}
-          {exp ? (
-            <div className="border border-border bg-surface p-4">
-              <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Expenditure by category · {monthLabel(exp.month)}</div>
-              {exp.byCategory.length === 0 ? <div className="text-sm text-muted">Nothing posted</div> : exp.byCategory.map(c => (
-                <div key={c.category} className="mb-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-text/90">{c.category}</span>
-                    <span className="text-muted">{naira(c.kobo)}</span>
-                  </div>
-                  <div className="mt-1 h-2 rounded-full bg-surface-2">
-                    <div className="h-2 rounded-full bg-warn" style={{ width: `${Math.round((c.kobo / Math.max(1, exp.totalKobo)) * 100)}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="text-sm text-muted">Loading the KPIs…</div>
+        )
       ) : null}
-
 
       {view === "sales" && sales && salesDoc ? (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">

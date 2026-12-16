@@ -126,6 +126,7 @@ export const accountingReports = (payload: Record<string, unknown> = {}) => call
 // the guest folio rows, the occupancy block, the revenue block and the
 // payments reconciliation, all server arithmetic in integer kobo.
 export const salesAnalysis = (payload: Record<string, unknown> = {}) => call("sales_analysis", { payload });
+export const accountingKpis = (payload: Record<string, unknown> = {}) => call("accounting_kpis", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });

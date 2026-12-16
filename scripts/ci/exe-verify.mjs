@@ -681,6 +681,26 @@ await step("profit and loss", async () => {
   await page.waitForTimeout(500);
 });
 
+// ---- KPIs: v1's KPIs screen, read from the ledgers: the occupancy bar and
+// room-status pie, the month's bookings donut, the stat figures, and the
+// ADR line across the year. ----
+await step("kpis", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "KPIs" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("kpis");
+  const kpisBody = await page.locator("body").innerText();
+  if (!/Occupancy bar/i.test(kpisBody)) throw new Error("the KPIs must show the occupancy bar");
+  if (!/Room status/i.test(kpisBody)) throw new Error("the KPIs must show the room-status pie");
+  if (!/Bookings by source/i.test(kpisBody)) throw new Error("the KPIs must show the month's bookings donut");
+  if (!/Transactions/i.test(kpisBody)) throw new Error("the KPIs must show the month's transactions");
+  if (!/Average daily rate/i.test(kpisBody)) throw new Error("the KPIs must show the ADR line by month");
+});
+
 // ---- Administrator: the manager creates a staff account on the real exe
 // and reads it back in the list. ----
 await step("administrator staff account", async () => {

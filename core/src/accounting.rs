@@ -402,10 +402,141 @@ pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: Strin
             "profitKobo": statement["profitKobo"].as_i64().unwrap_or(0),
             "depositsKobo": deposits_total,
             "refundsKobo": payouts,
-            "totalReceivedKobo": deposits_total - payouts
+            "totalReceivedKobo": deposits_total - payouts,
+            "adrKobo": statement["adrKobo"].as_i64().unwrap_or(0)
         }));
     }
     Ok(json!({ "year": year, "months": months }))
+}
+
+
+/// The Accounting tab's KPIs (v1's KPIs screen) in one read: the house
+/// tonight as room statuses for the occupancy bar and the room-status pie,
+/// the month's bookings by source with the average per day, the month's
+/// transactions and posted orders, and the ADR line month by month across
+/// the year. Every figure comes from the same ledgers the reports read;
+/// nothing here is estimated.
+
+pub fn accounting_kpis_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    require_session(&conn, &token, &VIEW_ROLES)?;
+    let month = month_param(&payload);
+    if month.is_empty() {
+        return Err("Month must be YYYY-MM".into());
+    }
+    let like = format!("{}-%", month);
+    let dash = crate::db::dashboard_stats_impl(conn)?;
+    let total_rooms = dash["totalRooms"].as_i64().unwrap_or(0);
+    let occupied = dash["occupied"].as_i64().unwrap_or(0);
+    let out_of_order = dash["outOfOrder"].as_i64().unwrap_or(0);
+    let vacant = (total_rooms - occupied - out_of_order).max(0);
+
+    // Bookings by source, counted by the nights a booking sold in the
+    // month, the same definition the P&L uses for room revenue.
+    let mut by_source: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut bstmt = conn
+        .prepare(
+            "SELECT b.source, COUNT(DISTINCT b.id)
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
+             GROUP BY b.source",
+        )
+        .map_err(|e| e.to_string())?;
+    let bmapped = bstmt
+        .query_map(params![like], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in bmapped {
+        let (source, count) = row.map_err(|e| e.to_string())?;
+        by_source.insert(source, count);
+    }
+    let bookings_total: i64 = by_source.values().sum();
+
+    // The month's length, for the average-per-day figure.
+    let (y, m) = month.split_once('-').map(|(a, b)| (a.parse::<i32>().unwrap_or(0), b.parse::<u32>().unwrap_or(1))).unwrap_or((0, 1));
+    let days: i64 = match (chrono::NaiveDate::from_ymd_opt(y, m, 1), if m == 12 {
+        chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1)
+    } else {
+        chrono::NaiveDate::from_ymd_opt(y, m + 1, 1)
+    }) {
+        (Some(first), Some(next)) => (next - first).num_days() as i64,
+        _ => 30,
+    };
+    let per_day_bp = if days > 0 { bookings_total * 10_000 / days } else { 0 };
+    let sources: Vec<Value> = by_source
+        .into_iter()
+        .map(|(src, count)| json!({ "source": src, "count": count }))
+        .collect();
+
+    // Transactions: every payment the desk handled this month, deposits
+    // against refunds. Orders: every charge posted to a stay this month.
+    let mut txn_count: i64 = 0;
+    let mut received: i64 = 0;
+    let mut refunded: i64 = 0;
+    let mut pstmt = conn
+        .prepare("SELECT category, amount_kobo, paid_at FROM payments")
+        .map_err(|e| e.to_string())?;
+    let pmapped = pstmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in pmapped {
+        let (category, amount, paid_at) = row.map_err(|e| e.to_string())?;
+        if lagos_month_of(&paid_at) != month {
+            continue;
+        }
+        txn_count += 1;
+        if category == "payout" {
+            refunded += amount;
+        } else {
+            received += amount;
+        }
+    }
+    let mut order_count: i64 = 0;
+    let mut charges_kobo: i64 = 0;
+    let mut cstmt = conn
+        .prepare(
+            "SELECT amount_kobo, COALESCE(NULLIF(created_at, ''), updated_at) FROM charges",
+        )
+        .map_err(|e| e.to_string())?;
+    let cmapped = cstmt
+        .query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in cmapped {
+        let (amount, when) = row.map_err(|e| e.to_string())?;
+        if lagos_month_of(&when) == month {
+            order_count += 1;
+            charges_kobo += amount;
+        }
+    }
+
+    // The ADR line across the year, straight off the P&L's month cards.
+    let year: String = month.chars().take(4).collect();
+    let pnl_year = profit_and_loss_year_impl(conn, json!({ "year": year }), token.clone())?;
+    let adr_by_month: Vec<Value> = pnl_year["months"]
+        .as_array()
+        .map(|cards| {
+            cards
+                .iter()
+                .map(|c| json!({ "month": c["month"].clone(), "adrKobo": c["adrKobo"].as_i64().unwrap_or(0) }))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(json!({
+        "month": month,
+        "rooms": { "totalRooms": total_rooms, "occupied": occupied, "vacant": vacant, "outOfOrder": out_of_order },
+        "bookings": { "total": bookings_total, "days": days, "perDayBp": per_day_bp, "bySource": sources },
+        "transactions": { "count": txn_count, "receivedKobo": received, "refundedKobo": refunded },
+        "orders": { "count": order_count, "chargesKobo": charges_kobo },
+        "adrByMonth": adr_by_month
+    }))
 }
 
 pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {

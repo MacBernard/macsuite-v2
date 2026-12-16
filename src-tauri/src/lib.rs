@@ -70,6 +70,7 @@ pub fn run() {
             accounting::expenditure_list,
             accounting::profit_and_loss,
             accounting::profit_and_loss_year,
+            accounting::accounting_kpis,
             accounting::accounting_reports,
             accounting::sales_analysis,
             desk::charge_add,
