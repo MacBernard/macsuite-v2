@@ -1120,6 +1120,131 @@ await step("rack: due-out amber, auto-close, then red", async () => {
 }, 120000);
 
 
+// ---- Benedict's Dec 16 evening review, correction list #3: the sidebar
+// scrollbar, the rack box height, the red out-of-order chip, and the memo
+// column without the rates card. ----
+await step("sidebar: the nav scrolls but shows no scrollbar", async () => {
+  const read = await page.evaluate(() => {
+    const nav = document.querySelector("nav.overflow-y-auto");
+    if (!nav) return null;
+    return { hidden: getComputedStyle(nav).scrollbarWidth === "none" };
+  });
+  if (!read) throw new Error("the sidebar nav scroller was not found");
+  if (!read.hidden) throw new Error("the sidebar still shows its scrollbar strip (screenshot sidebar-scrollbar)");
+  await shot("sidebar-no-scrollbar");
+});
+
+await step("rack: the grid hugs the room rows", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  const read = await page.evaluate(() => {
+    const box = document.querySelector("section div.overflow-auto");
+    const rows = [...document.querySelectorAll("tr[data-room-number]")];
+    if (!box || rows.length === 0) return null;
+    const b = box.getBoundingClientRect();
+    const last = rows[rows.length - 1].getBoundingClientRect();
+    return { gap: b.bottom - last.bottom, noVScroll: box.scrollHeight <= box.clientHeight + 2 };
+  });
+  if (!read) throw new Error("the rack grid or its rows were not found");
+  if (read.gap > 6) throw new Error(`the rack box still runs ${read.gap.toFixed(0)}px of empty band past the last room row (screenshot rack-box-height)`);
+  if (!read.noVScroll) throw new Error("the rack box hides overflow instead of hugging the rows");
+  await shot("rack-hugs-rows");
+});
+
+await step("rack: the out-of-order chip is red, in front, and the row keeps its height", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+  await page.waitForTimeout(700);
+  const oooBtn = page.getByRole("button", { name: "Out of order", exact: true }).first();
+  if (!(await oooBtn.count())) throw new Error("no room card offers the Out of order action");
+  const roomNum = await oooBtn.evaluate((b) => {
+    let el = b;
+    for (let i = 0; i < 8 && el; i++) {
+      el = el.parentElement;
+      if (el && String(el.className).includes("radius-card")) {
+        const m = el.textContent.match(/\b(1\d{2})\b/);
+        return m ? m[1] : "";
+      }
+    }
+    return "";
+  });
+  if (!roomNum) throw new Error("could not read the room number of the card being marked out of order");
+  await oooBtn.click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  const read = await page.evaluate((roomNum) => {
+    const rows = [...document.querySelectorAll("tr[data-room-number]")];
+    const row = rows.find((r) => r.dataset.roomNumber === roomNum);
+    if (!row) return { missing: true };
+    const chip = [...row.querySelectorAll("span")].find((s) => s.textContent.trim() === "OOO");
+    if (!chip) return { noChip: true };
+    const cs = getComputedStyle(chip);
+    const rgb = (cs.backgroundColor.match(/\d+/g) || []).map(Number);
+    const chipBox = chip.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const label = row.querySelector("td").getBoundingClientRect();
+    return {
+      redness: (rgb[0] || 0) - Math.max(rgb[1] || 0, rgb[2] || 0),
+      inFront: cs.position === "absolute",
+      overCells: chipBox.left >= label.right - 2,
+      heights: rows.map((r) => r.getBoundingClientRect().height)
+    };
+  }, roomNum);
+  if (read.missing) throw new Error(`room ${roomNum} vanished from the rack`);
+  if (read.noChip) throw new Error(`the OOO chip is missing on room ${roomNum} after marking it out of order`);
+  if (read.redness < 40) throw new Error(`the OOO chip is not red (redness ${read.redness})`);
+  if (!read.inFront) throw new Error("the OOO chip sits in the row's flow instead of in front of it");
+  if (!read.overCells) throw new Error("the OOO chip does not sit in front of the date cells");
+  const hs = read.heights;
+  if (Math.max(...hs) - Math.min(...hs) > 2) throw new Error(`marking the room out of order changed the row height (${Math.min(...hs).toFixed(1)}px to ${Math.max(...hs).toFixed(1)}px)`);
+  await shot("rack-ooo-red");
+  // Bring the room back in service: the chip must go and no row may move.
+  await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+  await page.waitForTimeout(700);
+  const backBtn = page.locator('[class*="radius-card"]', { hasText: new RegExp("^\\s*" + roomNum + "\\b") }).getByRole("button", { name: "Back in service" }).first();
+  if (!(await backBtn.count())) throw new Error(`room ${roomNum} does not offer Back in service after being marked out of order`);
+  await backBtn.click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  const after = await page.evaluate((roomNum) => {
+    const rows = [...document.querySelectorAll("tr[data-room-number]")];
+    const row = rows.find((r) => r.dataset.roomNumber === roomNum);
+    return {
+      chipGone: !row || ![...row.querySelectorAll("span")].some((s) => s.textContent.trim() === "OOO"),
+      heights: rows.map((r) => r.getBoundingClientRect().height)
+    };
+  }, roomNum);
+  if (!after.chipGone) throw new Error("the OOO chip is still shown after Back in service");
+  const hs2 = after.heights;
+  if (Math.max(...hs2) - Math.min(...hs2) > 2) throw new Error("bringing the room back in service changed the row heights");
+  await shot("rack-ooo-restored");
+}, 90000);
+
+await step("rack: no rates card, the desk memo is fully on screen", async () => {
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  const read = await page.evaluate(() => {
+    const rates = [...document.querySelectorAll("div")].some((d) => d.children.length === 0 && d.textContent.trim() === "Rates · incl. VAT");
+    const h = [...document.querySelectorAll("div")].find((d) => d.children.length === 0 && d.textContent.trim() === "Desk memo");
+    if (!h) return null;
+    const card = h.parentElement.getBoundingClientRect();
+    const list = h.nextElementSibling ? h.nextElementSibling.getBoundingClientRect() : null;
+    return { rates, cardBottom: card.bottom, vh: window.innerHeight, listH: list ? list.height : 0 };
+  });
+  if (!read) throw new Error("the desk memo card was not found");
+  if (read.rates) throw new Error("the rates card is still on the rack page");
+  if (read.cardBottom > read.vh + 1) throw new Error(`the desk memo card still runs ${Math.round(read.cardBottom - read.vh)}px past the window bottom`);
+  if (read.listH < 60) throw new Error(`the desk memo list area is only ${Math.round(read.listH)}px tall; the memo is still squeezed out of view`);
+  await shot("rack-memo-visible");
+});
+
+
 // ---- Benedict's privilege map, verified on the real exe: the
 // receptionist sees the desk through Payments and nothing above it; the
 // manager signs back in and sees everything. ----

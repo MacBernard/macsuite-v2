@@ -61,7 +61,7 @@ export function Sidebar({
         <Search size={13} /> Search <kbd className="ml-auto rounded bg-surface/10 px-1.5 py-0.5 text-[10px]">Ctrl K</kbd>
       </button>
 
-      <nav className="flex-1 overflow-y-auto px-3">
+      <nav className="no-scrollbar flex-1 overflow-y-auto px-3">
         <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-widest text-brand-ink/40">Front desk</div>
         {live.map(x => {
           // Correction item 2: Accounting is visible but not clickable

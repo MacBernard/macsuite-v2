@@ -3,7 +3,7 @@ import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../ap
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { bookingExtend, bookingMove } from "../api";
-import { DAY_LABELS, addDays, dateLabel, fmtDateTime, naira, todayStr } from "../lib/utils";
+import { DAY_LABELS, addDays, dateLabel, fmtDateTime, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 
@@ -373,7 +373,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <section className="flex min-h-0 min-w-0 flex-col">
-          <div className="mb-2 space-y-1">
+          <div className="mb-2 shrink-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -392,7 +392,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
+          <div className="min-h-0 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
               <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
@@ -424,7 +424,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                                 mark clean
                               </button>
                             )}
-                            {row.state === "out_of_order" && <span className="rounded-[var(--radius-pill)] border border-ooo/40 bg-ooo/15 px-2 py-0.5 text-[10px] text-muted">OOO</span>}
+                            {row.state === "out_of_order" && <span title="Room is out of order" className="absolute left-full top-1/2 z-20 ml-1 -translate-y-1/2 whitespace-nowrap rounded-[var(--radius-pill)] bg-room-ooo px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm">OOO</span>}
                           </div>
                         </td>
                         {grid.dates.map((d, i) => {
@@ -528,14 +528,6 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
         </section>
 
         <aside className="flex min-h-0 flex-col gap-4">
-          <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Rates · incl. VAT</div>
-            {(stats?.byType ?? []).map(r => (
-              <div key={r.name} className="flex items-center justify-between border-b border-border/60 py-1.5 text-sm last:border-0">
-                <span className="text-text">{r.name}</span><span className="tnum font-medium">{naira(r.rate)}</span>
-              </div>
-            ))}
-          </div>
           <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
               <button aria-label="Previous month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(-1)}>‹</button>
