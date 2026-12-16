@@ -19,9 +19,15 @@ const DEPARTMENTS = [
   "Food & Beverage", "Front Desk", "Housekeeping", "Maintenance",
   "Management", "Security", "Accounting", "Electricity/Water"
 ];
+// v1's category list, read off the Expenditure form's dropdown in the
+// accounting walkthrough: the same 24 entries, in the same order.
 const CATEGORIES = [
-  "Fuel Expense", "Building Expense", "Utilities (Water/Electricity)", "Staff Salaries",
-  "Other Expense", "Internet Expense", "Cleaning Materials", "Security", "Refunds", "Taxes"
+  "Utilities (Water, Electricity)", "Bank Charges", "Electronics", "Inventory",
+  "Furniture & Equipment", "Building Expense", "Accounts Payable",
+  "Government Charges (VAT, TAX)", "Service Charge", "Owner Capital", "Drinks",
+  "Bed Linens", "Toiletries", "Stock", "Laundry supplies", "Hall and Event",
+  "Staff Salaries", "Overtime Expense", "Fuel Expense", "Internet Expense",
+  "Maintenance Expense", "Cleaning Materials", "Food Supplies", "Refund"
 ];
 const UNITS = ["Litre", "Bag", "Kg", "Roll", "Pail", "Carton", "Cyl", "Crate", "Basket", "Bucket", "Box"];
 const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale", transfer: "Transfer" };
@@ -125,12 +131,18 @@ export default function Accounting() {
 
   const [openNew, setOpenNew] = useState(false);
   const [formDay, setFormDay] = useState(todayStr());
-  const [formDepartment, setFormDepartment] = useState(DEPARTMENTS[2]);
-  const [formCategory, setFormCategory] = useState(CATEGORIES[6]);
+  const [formDepartment, setFormDepartment] = useState("Maintenance");
+  const [formCategory, setFormCategory] = useState("Fuel Expense");
   const [formDescription, setFormDescription] = useState("");
   const [formApproved, setFormApproved] = useState("");
   const [items, setItems] = useState<ItemDraft[]>([emptyItem()]);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  // v1's Monthly Expenditure toolbar (a department filter, a search box and
+  // an export) plus the form's own Print, which lays the entry out as a
+  // document before or instead of saving it.
+  const [expDept, setExpDept] = useState("All");
+  const [searchDraft, setSearchDraft] = useState("");
+  const [searchQ, setSearchQ] = useState("");
+  const [printExp, setPrintExp] = useState<{ day: string; department: string; category: string; description: string; approvedBy: string; items: ExpenditureItem[] } | null>(null);
 
   const load = useCallback(async (m: string) => {
     setLoading(true);
@@ -197,6 +209,17 @@ export default function Accounting() {
 
   const draftsTotalKobo = items.reduce((sum, it) => sum + Math.max(0, parseInt(it.qty || "0", 10) || 0) * toKobo(it.unitCost || "0"), 0);
 
+  // The expenditure ledger reads the way v1's Monthly Expenditure read: one
+  // row per line item, narrowed by the department filter and the search
+  // term. The export and its total follow the same narrowed set.
+  const allExpRows = exp ? exp.entries.flatMap((e) => e.items.map((it) => ({ e, it }))) : [];
+  const expQuery = searchQ.trim().toLowerCase();
+  const expRows = allExpRows.filter(({ e, it }) =>
+    (expDept === "All" || e.department === expDept) &&
+    (!expQuery || [it.description, e.category, e.department, e.description, e.postedBy, e.approvedBy]
+      .some((v) => (v || "").toLowerCase().includes(expQuery))));
+  const expRowsTotalKobo = expRows.reduce((sum, r) => sum + r.it.subtotalKobo, 0);
+
   const saveExpenditure = async () => {
     setError("");
     setNotice("");
@@ -214,8 +237,8 @@ export default function Accounting() {
       const res = (await expenditureAdd(payload)) as unknown as { totalKobo?: number };
       setOpenNew(false);
       setFormDay(todayStr());
-      setFormDepartment(DEPARTMENTS[2]);
-      setFormCategory(CATEGORIES[6]);
+      setFormDepartment("Maintenance");
+      setFormCategory("Fuel Expense");
       setFormDescription("");
       setFormApproved("");
       setItems([emptyItem()]);
@@ -224,6 +247,27 @@ export default function Accounting() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  // v1's expenditure form carried a Print button: the entry laid out as a
+  // document, letterhead up top, before or instead of saving.
+  const printDraftExp = () => {
+    setPrintExp({
+      day: formDay,
+      department: formDepartment,
+      category: formCategory,
+      description: formDescription,
+      approvedBy: formApproved,
+      items: items
+        .filter((it) => it.description.trim())
+        .map((it) => ({
+          description: it.description.trim(),
+          unit: it.unit,
+          qty: Math.max(0, parseInt(it.qty || "0", 10) || 0),
+          unitCostKobo: toKobo(it.unitCost || "0"),
+          subtotalKobo: Math.max(0, parseInt(it.qty || "0", 10) || 0) * toKobo(it.unitCost || "0")
+        }))
+    });
   };
 
   // The sales document's CSV export: the guest rows exactly as the day's
@@ -274,6 +318,34 @@ export default function Accounting() {
     URL.revokeObjectURL(url);
   };
 
+  // The expenditure ledger's CSV export: the filtered rows exactly as the
+  // screen shows them, v1's Export button carried over.
+  const exportExpendituresCsv = () => {
+    if (!exp) return;
+    const esc = (v: string) => `"${v.replaceAll('"', '""')}"`;
+    const money = (k: number) => (k / 100).toFixed(2);
+    const lines = [
+      `Monthly Expenditure,${monthLabel(exp.month)}`,
+      `Hotel,${esc(rprofile?.hotelName || "")}`,
+      `Department filter,${esc(expDept)}`,
+      ...(searchQ.trim() ? [`Search,${esc(searchQ.trim())}`] : []),
+      "",
+      "Items,Category,Unit,Qty,Cost,Subtotal,Date posted,Department,Description,Posted by,Approved by",
+      ...expRows.map(({ e, it }) =>
+        [esc(it.description), esc(e.category), esc(it.unit), it.qty, money(it.unitCostKobo), money(it.subtotalKobo),
+         dayLabel(e.day), esc(e.department), esc(e.description || ""), esc(e.postedBy), esc(e.approvedBy || "")].join(",")),
+      "",
+      `Total (${expRows.length} line items),${money(expRowsTotalKobo)}`
+    ];
+    const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `monthly-expenditure-${exp.month}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const rev = pnl?.revenue;
   const dep = pnl?.deposits;
 
@@ -306,51 +378,65 @@ export default function Accounting() {
           <div className="grid gap-3 sm:grid-cols-3">
             <Tile label="Total expenditure" value={naira(exp.totalKobo)} sub={monthLabel(exp.month)} />
             <Tile label="Entries" value={String(exp.entries.length)} sub="posted this month" />
-            <Tile label="Top department" value={exp.byDepartment[0]?.department ?? "—"} sub={exp.byDepartment[0] ? naira(exp.byDepartment[0].kobo) : "none posted"} />
+            <Tile label="Top department" value={exp.byDepartment[0]?.department ?? "\u2014"} sub={exp.byDepartment[0] ? naira(exp.byDepartment[0].kobo) : "none posted"} />
           </div>
 
+          {/* v1's Monthly Expenditure toolbar: the department filter, the
+              search box with its Search button, and the export. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={expDept} onChange={(ev) => setExpDept(ev.target.value)} className="w-44">
+              <option value="All">All departments</option>
+              {DEPARTMENTS.map((d) => <option key={d}>{d}</option>)}
+            </Select>
+            <div className="flex min-w-64 flex-1 items-center gap-2">
+              <Input value={searchDraft} onChange={(ev) => setSearchDraft(ev.target.value)}
+                onKeyDown={(ev) => { if (ev.key === "Enter") setSearchQ(searchDraft); }}
+                placeholder="Search item, category, department, description\u2026" />
+              <Button variant="ghost" onClick={() => setSearchQ(searchDraft)}>Search</Button>
+            </div>
+            <Button variant="ghost" onClick={exportExpendituresCsv}>Export</Button>
+          </div>
+
+          {/* One row per line item, the way v1's ledger read: Items,
+              Category, Unit, Qty, Cost, Subtotal, then the posting record. */}
           <DataTable>
             <thead>
               <tr>
+                <Th>Items</Th>
+                <Th>Category</Th>
+                <Th>Unit</Th>
+                <Th>Qty</Th>
+                <Th className="text-right">Cost</Th>
+                <Th className="text-right">Subtotal</Th>
                 <Th>Date posted</Th>
                 <Th>Department</Th>
-                <Th>Category</Th>
                 <Th>Description</Th>
-                <Th className="text-right">Total</Th>
                 <Th>Posted by</Th>
                 <Th>Approved by</Th>
-                <Th></Th>
               </tr>
             </thead>
             <tbody>
-              {exp.entries.map(e => (
-                <tr key={e.id} className="align-top">
+              {expRows.map(({ e, it }, i) => (
+                <tr key={`${e.id}:${i}`} className="align-top">
+                  <Td>{it.description}</Td>
+                  <Td><Badge tone="dirty">{e.category}</Badge></Td>
+                  <Td>{it.unit}</Td>
+                  <Td>{it.qty}</Td>
+                  <Td className="text-right">{naira(it.unitCostKobo)}</Td>
+                  <Td className="text-right font-medium">{naira(it.subtotalKobo)}</Td>
                   <Td>{dayLabel(e.day)}</Td>
                   <Td>{e.department}</Td>
-                  <Td><Badge tone="dirty">{e.category}</Badge></Td>
-                  <Td className="max-w-64">{e.description || "—"}</Td>
-                  <Td className="text-right font-medium">{naira(e.totalKobo)}</Td>
+                  <Td className="max-w-56">{e.description || "\u2014"}</Td>
                   <Td>{e.postedBy}</Td>
-                  <Td>{e.approvedBy || "—"}</Td>
-                  <Td>
-                    <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => setExpanded(expanded === e.id ? null : e.id)}>
-                      {expanded === e.id ? "Hide items" : `${e.items.length} item${e.items.length === 1 ? "" : "s"}`}
-                    </button>
-                    {expanded === e.id ? (
-                      <div className="mt-2 border-t border-border/60 pt-2">
-                        {e.items.map((it, i) => (
-                          <div key={i} className="flex items-center justify-between gap-3 py-0.5 text-xs text-muted">
-                            <span className="text-text/90">{it.description}</span>
-                            <span>{it.qty} {it.unit} × {naira(it.unitCostKobo)} = {naira(it.subtotalKobo)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </Td>
+                  <Td>{e.approvedBy || "\u2014"}</Td>
                 </tr>
               ))}
-              {exp.entries.length === 0 ? (
-                <tr><Td className="py-8 text-center text-muted" colSpan={8}>No expenditure posted for {monthLabel(exp.month)}</Td></tr>
+              {expRows.length === 0 ? (
+                <tr>
+                  <Td className="py-8 text-center text-muted" colSpan={11}>
+                    {exp.entries.length === 0 ? `No expenditure posted for ${monthLabel(exp.month)}` : "No line item matches the filter"}
+                  </Td>
+                </tr>
               ) : null}
             </tbody>
           </DataTable>
@@ -767,8 +853,77 @@ export default function Accounting() {
         </div>
       ) : null}
 
+      {printExp ? (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+          <div className="no-print mx-auto flex max-w-[820px] items-center justify-end gap-2 py-3">
+            <Button onClick={() => window.print()}>Print</Button>
+            <Button variant="ghost" onClick={() => setPrintExp(null)}>Close</Button>
+          </div>
+          <div className="print-sheet mx-auto mb-10 max-w-[820px] bg-white p-10 text-[#111111] shadow-lg">
+            <Letterhead
+              profile={rprofile ?? { hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null, paletteBrand: "#1E5B3F", paletteAccent: "#B8892B", bankName: "", bankAccountName: "", bankAccountNumber: "", features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: false }, lockVendor: "", version: "", checkoutTime: "12:00", setupComplete: 1 }}
+              documentTitle="Expenditure"
+              meta={[
+                { label: "Date posted", value: dayLabel(printExp.day) },
+                { label: "Department", value: printExp.department },
+                { label: "Category", value: printExp.category },
+                { label: "Generated on", value: new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos" }) + " WAT" }
+              ]}
+            />
+            {printExp.description ? <p className="mt-4 text-sm">{printExp.description}</p> : null}
+            <table className="mt-4 w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+                  <th className="py-2 font-semibold">Description</th>
+                  <th className="font-semibold">Unit</th>
+                  <th className="font-semibold">Qty</th>
+                  <th className="text-right font-semibold">Unit cost</th>
+                  <th className="text-right font-semibold">Subtotal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {printExp.items.map((it, i) => (
+                  <tr key={i} className="border-b border-[#EEEEEE]">
+                    <td className="py-1.5">{it.description}</td>
+                    <td className="py-1.5">{it.unit}</td>
+                    <td className="py-1.5">{it.qty}</td>
+                    <td className="py-1.5 text-right">{naira(it.unitCostKobo)}</td>
+                    <td className="py-1.5 text-right">{naira(it.subtotalKobo)}</td>
+                  </tr>
+                ))}
+                {printExp.items.length === 0 ? (
+                  <tr><td colSpan={5} className="py-4 text-center text-[#888888]">No line item entered yet</td></tr>
+                ) : null}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-[#CCCCCC] font-semibold">
+                  <td colSpan={4} className="py-2 text-right">Total</td>
+                  <td className="py-2 text-right">{naira(printExp.items.reduce((sum, it) => sum + it.subtotalKobo, 0))}</td>
+                </tr>
+              </tfoot>
+            </table>
+            <div className="mt-5 grid grid-cols-2 gap-8 text-sm">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#666666]">Posted by</div>
+                <div className="mt-1 border-b border-[#CCCCCC] pb-1">{sessionUser() || "\u2014"}</div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#666666]">Approved by</div>
+                <div className="mt-1 border-b border-[#CCCCCC] pb-1">{printExp.approvedBy || "\u2014"}</div>
+              </div>
+            </div>
+            <footer className="mt-6 border-t border-[#DDDDDD] pt-3 text-[10px] text-[#666666]">
+              Generated by MacSuite. Amounts carry integer kobo and subtotals are server arithmetic.
+            </footer>
+          </div>
+        </div>
+      ) : null}
+
       <Drawer open={openNew} onOpenChange={setOpenNew} title="New expenditure" subtitle={`Posted by ${sessionUser() || "the desk"}`}>
         <div className="space-y-3">
+          <div className="flex justify-end">
+            <Button variant="ghost" size="sm" onClick={printDraftExp}>Print</Button>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Date posted"><Input type="date" value={formDay} onChange={e => setFormDay(e.target.value)} /></Field>
             <Field label="Department">
