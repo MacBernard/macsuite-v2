@@ -1,5 +1,5 @@
 use crate::billing;
-use crate::db::{audit, node_id, now_utc, outbox, profile_smart_cards, require_session, terminal_code, uuid_v7, Db};
+use crate::db::{audit, node_id, now_utc, profile_smart_cards, require_session, terminal_code, uuid_v7, Db};
 use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -221,7 +221,6 @@ pub fn checkout_in_tx(
             .map_err(|e| e.to_string())?;
         }
     }
-    outbox(tx, "bookings", id, "check_out", &json!({ "status": "checked_out", "checkOut": new_check_out, "releasedNights": released }))?;
     audit(
         tx,
         actor,
@@ -316,7 +315,6 @@ pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
             nid
         }
     };
-    outbox(&tx, "guests", &id, if was_matched { "update" } else { "create" }, &payload)?;
     audit(
         &tx,
         &actor,
@@ -549,7 +547,6 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
             params![kid, booking_id, room_id, cred.code, cred.vendor, cred.expires_at, now_utc(), node_id(tx)],
         )
         .map_err(|e| e.to_string())?;
-        outbox(tx, "keycards", &kid, "create", &cred.payload)?;
     }
     Ok(())
 }
@@ -738,7 +735,7 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     // terminals on one LAN server can never mint the same code.
     let seq: i64 = tx.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get::<_, i64>(0)).unwrap_or(1);
     let code = format!("MS-{}-{:05}", terminal_code(&tx), seq + 10000);
-    tx.execute("UPDATE bookings SET code = ?1 WHERE id = ?2", params![code, bid]).map_err(|e| e.to_string())?;
+    tx.execute("UPDATE bookings SET code = ?1, updated_at = ?3, rev = rev + 1 WHERE id = ?2", params![code, bid, now_utc()]).map_err(|e| e.to_string())?;
     let room_numbers: Vec<String> = room_rows.iter().map(|x| x.1.clone()).collect();
     audit(
         &tx,
@@ -752,7 +749,6 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
                       "rooms": room_numbers, "discountPerNight": discount_kobo,
                       "status": if check_in_now { "checked_in" } else { "reserved" } })),
     )?;
-    outbox(&tx, "bookings", &bid, "create", &payload)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": bid, "code": code }))
 }
@@ -835,7 +831,6 @@ pub fn booking_cancel_impl(conn: &mut Connection, id: String, token: String) -> 
     // nights themselves, which is what reopens the dates.
     audit(&tx, &actor, "booking.cancel", "booking", &id, &code,
         Some(&json!({ "status": status })), Some(&json!({ "status": "cancelled" })))?;
-    outbox(&tx, "bookings", &id, "cancel", &json!({ "status": "cancelled" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -862,7 +857,6 @@ pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -
     }
     audit(&tx, &actor, "booking.check_in", "booking", &id, &code,
         Some(&json!({ "status": "reserved" })), Some(&json!({ "status": "checked_in", "checkedInOn": today })))?;
-    outbox(&tx, "bookings", &id, "check_in", &json!({ "status": "checked_in" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1025,7 +1019,6 @@ pub fn booking_extend_impl(conn: &mut Connection, id: String, new_check_out: Str
         params![id, format!("{} {}", new_check_out, checkout_time), now],
     )
     .map_err(|e| e.to_string())?;
-    outbox(&tx, "bookings", &id, "extend", &json!({ "newCheckOut": new_check_out, "addedNights": added }))?;
     audit(&tx, &actor, "booking.extend", "booking", &id, &format!("{} extended to {}", code, new_check_out), None, Some(&json!({ "newCheckOut": new_check_out })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "nights": nights }))
@@ -1174,7 +1167,6 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
         Some((_, number)) => format!("{} moved to room {} ({} - {})", code, number, new_check_in, new_check_out),
         None => format!("{} moved to {} - {}", code, new_check_in, new_check_out),
     };
-    outbox(&tx, "bookings", &id, "move", &json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "shiftedNights": delta, "newRoomId": target_room.as_ref().map(|(d, _)| d.clone()) }))?;
     audit(&tx, &actor, "booking.move", "booking", &id, &moved_note, None, Some(&json!({ "newCheckIn": new_check_in, "newCheckOut": new_check_out, "newRoomId": target_room.as_ref().map(|(d, _)| d.clone()) })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "checkIn": new_check_in, "checkOut": new_check_out }))
@@ -1288,7 +1280,6 @@ pub fn booking_change_room_impl(conn: &mut Connection, id: String, booking_room_
         Some(&json!({ "room": old_number })),
         Some(&json!({ "room": new_number, "rateKobo": new_rate })),
     )?;
-    outbox(&tx, "bookings", &id, "room_change", &json!({ "fromRoom": old_number, "toRoom": new_number }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "room": new_number, "rateKobo": new_rate }))
 }
@@ -1331,7 +1322,6 @@ fn issue_cards_for_room(tx: &rusqlite::Transaction, booking_id: &str, room_id: &
         params![kid, booking_id, room_id, cred.code, cred.vendor, cred.expires_at, now_utc(), node_id(tx)],
     )
     .map_err(|e| e.to_string())?;
-    outbox(tx, "keycards", &kid, "create", &cred.payload)?;
     Ok(())
 }
 
@@ -1356,7 +1346,6 @@ pub fn room_set_state_impl(conn: &mut Connection, room_id: String, state: String
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "room.state", "room", &room_id, "",
         Some(&json!({ "state": before })), Some(&json!({ "state": state })))?;
-    outbox(&tx, "rooms", &room_id, "update", &json!({ "state": state }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1526,7 +1515,6 @@ pub fn keycard_deactivate_impl(conn: &mut Connection, id: String, token: String)
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "keycard.revoke", "keycard", &id, "",
         None, Some(&json!({ "status": "inactive" })))?;
-    outbox(&tx, "keycards", &id, "revoke", &json!({ "status": "inactive" }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1870,7 +1858,6 @@ pub fn housekeeping_create_impl(conn: &mut Connection, payload: Value, token: St
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "housekeeping.create", "housekeeping_task", &tid, "",
         None, Some(&json!({ "room": room_id, "task": task })))?;
-    outbox(&tx, "housekeeping_tasks", &tid, "insert", &json!({ "task": task }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": tid }))
 }
@@ -1926,7 +1913,6 @@ pub fn housekeeping_set_status_impl(conn: &mut Connection, id: String, status: S
             .map_err(|e| e.to_string())?;
         }
     }
-    outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "status": status }))?;
     audit(
         &tx,
         &actor,
@@ -1959,7 +1945,6 @@ pub fn housekeeping_assign_impl(conn: &mut Connection, id: String, staff_id: Str
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "housekeeping.assign", "housekeeping_task", &id, "",
         None, Some(&json!({ "assignedTo": staff_id })))?;
-    outbox(&tx, "housekeeping_tasks", &id, "update", &json!({ "assignedTo": staff_id }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -2130,7 +2115,6 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
         stmt.execute(refs.as_slice()).map_err(|e| e.to_string())?;
     }
     audit(&tx, &actor, "guest.update", "guest", &id, "", None, Some(&payload))?;
-    outbox(&tx, "guests", &id, "update", &json!({ "crm": true }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "8";
+pub const SCHEMA_VERSION: &str = "9";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -451,6 +451,9 @@ impl Db {
         // out_of_order); occupancy and reservations now come from the booking
         // calendar, so legacy stored states are normalized once here.
         let _ = conn.execute("UPDATE rooms SET state = 'ready' WHERE state NOT IN ('ready','dirty','out_of_order')", []);
+        // The replication engine (stage 3a): review tables, sync columns on
+        // older vintages, and the generated outbox triggers.
+        crate::sync::prepare(conn)?;
         conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", params![SCHEMA_VERSION]).map_err(|e| e.to_string())?;
         let node: Option<String> = conn
             .query_row("SELECT value FROM meta WHERE key = 'node_id'", [], |r| r.get(0))
@@ -481,6 +484,8 @@ impl Db {
 }
 
 /// Append one row to the replication outbox, inside the caller's transaction.
+/// Kept for ad-hoc entries; the generated sync triggers now carry every
+/// business-table change automatically.
 pub fn outbox(tx: &rusqlite::Transaction, entity: &str, entity_id: &str, op: &str, payload: &Value) -> Result<(), String> {
     tx.execute(
         "INSERT INTO sync_outbox (id, entity, entity_id, op, payload, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1045,7 +1050,6 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
     };
     audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
         None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
-    outbox(&tx, "menu_items", &id, if existed { "update" } else { "insert" }, &json!({ "name": name }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
 }
@@ -1090,7 +1094,6 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
     )
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
-    outbox(&tx, "menu_items", &id, "update", &json!({ "name": name }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
 }
@@ -1164,7 +1167,6 @@ pub fn laundry_service_add_impl(conn: &mut Connection, payload: Value, token: St
     };
     audit(&tx, &actor, "laundry_item.upsert", "laundry_item", &id, "",
         None, Some(&json!({ "name": name, "service": service, "priceKobo": price_kobo })))?;
-    outbox(&tx, "laundry_items", &id, if existed { "update" } else { "insert" }, &json!({ "name": name }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "service": service, "priceKobo": price_kobo }))
 }
@@ -1207,7 +1209,6 @@ pub fn laundry_service_update_impl(conn: &mut Connection, payload: Value, token:
     )
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "laundry_item.update", "laundry_item", &id, "", None, Some(&json!({ "name": name, "service": service, "priceKobo": price_kobo })))?;
-    outbox(&tx, "laundry_items", &id, "update", &json!({ "name": name }))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "service": service, "priceKobo": price_kobo }))
 }
@@ -1408,7 +1409,6 @@ pub fn license_accept_impl(conn: &mut Connection, payload: Value, token: String)
         }
     };
     audit(&tx, &actor, "license.accept", "license", &id, "", None, Some(&json!({ "modules": modules_str, "expiresAt": expires_at })))?;
-    outbox(&tx, "licenses", &id, if existed { "update" } else { "insert" }, &json!({}))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "id": id, "modules": modules, "expiresAt": expires_at }))
 }
@@ -1446,7 +1446,6 @@ pub fn laundry_service_delete_impl(conn: &mut Connection, id: String, token: Str
         return Err("Laundry service not found".into());
     }
     audit(&tx, &actor, "laundry_item.delete", "laundry_item", &id, "", None, None)?;
-    outbox(&tx, "laundry_items", &id, "delete", &json!({}))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1460,7 +1459,6 @@ pub fn menu_item_delete_impl(conn: &mut Connection, id: String, token: String) -
         return Err("Menu item not found".into());
     }
     audit(&tx, &actor, "menu_item.delete", "menu_item", &id, "", None, None)?;
-    outbox(&tx, "menu_items", &id, "delete", &json!({}))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

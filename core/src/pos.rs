@@ -11,7 +11,7 @@
 //! docs/pos-stage1-plan.md).
 
 pub use crate::db::CmdResult;
-use crate::db::{audit, node_id, now_utc, outbox, require_session, uuid_v7};
+use crate::db::{audit, node_id, now_utc, require_session, uuid_v7};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -386,7 +386,6 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
         ],
     )
     .map_err(|e| e.to_string())?;
-    outbox(&tx, "pos_dockets", &did, "insert", &json!({ "docketNo": docket_no, "division": division, "status": "open" }))?;
     audit(&tx, &actor, "pos.docket.create", "pos_docket", &did, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &did)?)
@@ -445,12 +444,10 @@ pub fn pos_docket_item_add_impl(conn: &mut Connection, payload: Value, token: St
             params![iid, docket_id, menu_item_id, name, unit, qty, now_utc(), node_id(&tx)],
         )
         .map_err(|e| e.to_string())?;
-        outbox(&tx, "pos_docket_items", &iid, "insert", &json!({}))?;
         iid
     };
     recompute(&tx, &docket_id)?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.docket.item", "pos_docket", &docket_id, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
@@ -482,7 +479,6 @@ pub fn pos_docket_item_set_qty_impl(conn: &mut Connection, payload: Value, token
     }
     recompute(&tx, &docket_id)?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.docket.item", "pos_docket", &docket_id, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
@@ -502,7 +498,6 @@ pub fn pos_docket_item_remove_impl(conn: &mut Connection, payload: Value, token:
     .map_err(|e| e.to_string())?;
     recompute(&tx, &docket_id)?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.docket.item", "pos_docket", &docket_id, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
@@ -527,7 +522,6 @@ pub fn pos_docket_set_discount_impl(conn: &mut Connection, payload: Value, token
     .map_err(|e| e.to_string())?;
     recompute(&tx, &docket_id)?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.docket.discount", "pos_docket", &docket_id, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
@@ -552,7 +546,6 @@ pub fn pos_docket_save_impl(conn: &mut Connection, id: String, token: String) ->
     recompute(&tx, &id)?;
     refresh_status(&tx, &id)?;
     post_charge(&tx, &id, &actor)?;
-    outbox(&tx, "pos_dockets", &id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.docket.save", "pos_docket", &id, "", None, None)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &id)?)
@@ -586,7 +579,6 @@ pub fn pos_docket_void_impl(conn: &mut Connection, id: String, reason: String, t
         params![id, now_utc(), actor, reason],
     )
     .map_err(|e| e.to_string())?;
-    outbox(&tx, "pos_dockets", &id, "update", &json!({ "status": "void" }))?;
     let after = json!({ "status": "void", "reason": reason });
     audit(&tx, &actor, "pos.docket.void", "pos_docket", &id, &reason, None, Some(&after))?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -629,9 +621,7 @@ pub fn pos_payment_add_impl(conn: &mut Connection, payload: Value, token: String
         params![pid, docket_id, method, amount, details, actor, now_utc(), node_id(&tx)],
     )
     .map_err(|e| e.to_string())?;
-    outbox(&tx, "pos_payments", &pid, "insert", &json!({ "docketId": docket_id, "amountKobo": amount }))?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.payment.add", "pos_docket", &docket_id, "", None, Some(&payload))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
@@ -658,8 +648,6 @@ pub fn pos_payment_delete_impl(conn: &mut Connection, id: String, token: String)
     )
     .map_err(|e| e.to_string())?;
     refresh_status(&tx, &docket_id)?;
-    outbox(&tx, "pos_payments", &id, "delete", &json!({}))?;
-    outbox(&tx, "pos_dockets", &docket_id, "update", &json!({}))?;
     audit(&tx, &actor, "pos.payment.reverse", "pos_payment", &id, "", None, None)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(docket_json(conn, &docket_id)?)
