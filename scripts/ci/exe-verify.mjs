@@ -1333,6 +1333,105 @@ await step("subscription grace notice", async () => {
     throw new Error("the last-day grace notice did not appear on the Accounting section");
 }, 60000);
 
+
+// ---- POS (stage 1, Benedict's go-ahead Dec 16 2026): the real exe opens a
+// walk-in docket, merges items, discounts, saves, takes payment, prints the
+// receipt, posts a room-service order to the checked-in guest's bill, and
+// lists everything on Records. ----
+await step("POS: opens with the new-order form", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "POS", exact: true }).first().click();
+  await page.getByText("New order").first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(600);
+  await shot("pos-screen");
+});
+
+await step("POS: walk-in docket opens with an automatic number", async () => {
+  await page.getByRole("button", { name: "Open docket" }).first().click();
+  await page.waitForTimeout(900);
+  const body = await page.locator("body").innerText();
+  if (!/POS-\d{4}-\d{3}/.test(body)) throw new Error("the automatic docket number POS-YYMM-NNN did not appear");
+  await shot("pos-walkin-docket");
+});
+
+await step("POS: items merge, the discount derives, the save confirms", async () => {
+  const chip = page.getByRole("button", { name: /Jollof rice/ }).first();
+  if (!(await chip.count())) throw new Error("the POS menu does not show the Jollof rice item added earlier");
+  await chip.click();
+  await page.waitForTimeout(500);
+  await chip.click();
+  await page.waitForTimeout(500);
+  // Two taps of the same item merge into one line of qty 2: 2 x 4,000 = 8,000.
+  let body = await page.locator("body").innerText();
+  if (!/₦8,000\.00/.test(body)) throw new Error("two taps of the same item did not merge into ₦8,000");
+  await page.locator('input[type="number"]').first().fill("10");
+  await page.getByRole("button", { name: "Apply", exact: true }).first().click();
+  await page.waitForTimeout(500);
+  body = await page.locator("body").innerText();
+  if (!/₦7,200\.00/.test(body)) throw new Error("a 10% discount on ₦8,000 did not give ₦7,200");
+  await shot("pos-discount");
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  body = await page.locator("body").innerText();
+  if (!/Docket POS-\d{4}-\d{3} saved/.test(body)) throw new Error("the save confirmation did not appear");
+  await shot("pos-saved");
+});
+
+await step("POS: payment settles the docket", async () => {
+  await page.getByRole("button", { name: "Payment", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  const amt = await page.locator('input[type="number"]').first().inputValue();
+  if (amt !== "7200.00") throw new Error(`the payment drawer should prefill the ₦7,200.00 due; it shows "${amt}"`);
+  await shot("pos-payment-drawer");
+  await page.getByRole("button", { name: "Record payment" }).first().click();
+  await page.waitForTimeout(1000);
+  const body = await page.locator("body").innerText();
+  if (!/fully paid/.test(body)) throw new Error("the docket did not report fully paid after the payment");
+  await shot("pos-paid");
+});
+
+await step("POS: the receipt sheet carries the receipt number", async () => {
+  await page.getByRole("button", { name: "Receipt", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  const body = await page.locator("body").innerText();
+  if (!/Sales Receipt/.test(body)) throw new Error("the receipt sheet did not open");
+  if (!/RCP-\d{4}-\d{3}/.test(body)) throw new Error("the receipt number RCP-YYMM-NNN is not on the sheet");
+  if (!/₦7,200\.00/.test(body)) throw new Error("the receipt total is not ₦7,200");
+  await shot("pos-receipt");
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await page.waitForTimeout(500);
+});
+
+await step("POS: a room-service docket posts to the guest's bill", async () => {
+  await page.getByRole("button", { name: "In-house guest" }).first().click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Room service" }).first().click();
+  await page.waitForTimeout(300);
+  await page.locator("select").first().selectOption({ index: 1 });
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Open docket" }).first().click();
+  await page.waitForTimeout(900);
+  let body = await page.locator("body").innerText();
+  if (!/CI Guest/.test(body)) throw new Error("the in-house docket does not name the checked-in guest");
+  await page.getByRole("button", { name: /Jollof rice/ }).first().click();
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  body = await page.locator("body").innerText();
+  if (!/posts to CI Guest's bill/.test(body)) throw new Error("saving the room-service docket did not confirm the folio posting");
+  await shot("pos-inhouse-posted");
+});
+
+await step("POS: records list the dockets and the payments", async () => {
+  await page.getByRole("button", { name: /records/i }).first().click();
+  await page.waitForTimeout(1000);
+  const body = await page.locator("body").innerText();
+  if (!/POS-\d{4}-\d{3}/.test(body)) throw new Error("the records tab lists no dockets");
+  if (!/Point of Sale/.test(body)) throw new Error("the payments table does not show the recorded payment");
+  await shot("pos-records");
+});
+
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);

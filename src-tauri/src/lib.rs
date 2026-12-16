@@ -2,6 +2,7 @@
 mod accounting;
 mod db;
 pub mod desk;
+mod pos;
 mod winstate;
 
 pub use db::*;
@@ -91,6 +92,19 @@ pub fn run() {
             accounting::credit_collection_add,
             desk::charge_add,
             desk::charge_delete,
+            pos::pos_docket_create,
+            pos::pos_docket_get,
+            pos::pos_dockets_list,
+            pos::pos_docket_item_add,
+            pos::pos_docket_item_set_qty,
+            pos::pos_docket_item_remove,
+            pos::pos_docket_set_discount,
+            pos::pos_docket_save,
+            pos::pos_docket_void,
+            pos::pos_payment_add,
+            pos::pos_payment_delete,
+            pos::pos_service_points,
+            pos::pos_payments_list,
             desk::housekeeping_list,
             desk::housekeeping_create,
             desk::housekeeping_set_status,

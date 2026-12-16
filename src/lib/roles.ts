@@ -27,6 +27,9 @@ export const NAV_ROLES: Record<string, string[]> = {
   restaurant: ["Administrator", "Manager", "Developer"],
   bar: ["Administrator", "Manager", "Developer"],
   laundry: ["Administrator", "Manager", "Developer"],
+  // The point of sale rides with the service dashboards: the people who run
+  // the hotel and the builder (Benedict, Dec 16 2026).
+  pos: ["Administrator", "Manager", "Developer"],
 };
 
 export function canOpen(role: string, key: string): boolean {

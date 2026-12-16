@@ -155,6 +155,22 @@ export const laundryServiceAdd = (payload: Record<string, unknown>) => call("lau
 export const laundryServiceUpdate = (payload: Record<string, unknown>) => call("laundry_service_update", { payload });
 export const laundryServiceDelete = (id: string) => call("laundry_service_delete", { id });
 export const chargesSummary = (category: string) => call("charges_summary", { payload: { category } });
+
+// POS (stage 1, Benedict's go-ahead Dec 16 2026): dockets, items, payments
+// and the service points a room-service order attaches to. Money integer kobo.
+export const posDocketCreate = (payload: Record<string, unknown>) => call("pos_docket_create", { payload });
+export const posDocketGet = (id: string) => call("pos_docket_get", { id });
+export const posDocketsList = (payload: Record<string, unknown> = {}) => call("pos_dockets_list", { payload });
+export const posDocketItemAdd = (payload: Record<string, unknown>) => call("pos_docket_item_add", { payload });
+export const posDocketItemSetQty = (payload: Record<string, unknown>) => call("pos_docket_item_set_qty", { payload });
+export const posDocketItemRemove = (payload: Record<string, unknown>) => call("pos_docket_item_remove", { payload });
+export const posDocketSetDiscount = (payload: Record<string, unknown>) => call("pos_docket_set_discount", { payload });
+export const posDocketSave = (id: string) => call("pos_docket_save", { id });
+export const posDocketVoid = (id: string, reason: string) => call("pos_docket_void", { id, reason });
+export const posPaymentAdd = (payload: Record<string, unknown>) => call("pos_payment_add", { payload });
+export const posPaymentDelete = (id: string) => call("pos_payment_delete", { id });
+export const posServicePoints = () => call("pos_service_points");
+export const posPaymentsList = (payload: Record<string, unknown> = {}) => call("pos_payments_list", { payload });
 export const licenseGenerate = (payload: Record<string, unknown>) => call("license_generate", { payload });
 export const licenseAccept = (payload: Record<string, unknown>) => call("license_accept", { payload });
 export const licensesList = () => call("licenses_list");

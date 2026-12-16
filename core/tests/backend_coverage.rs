@@ -76,12 +76,15 @@ fn every_older_build_database_migrates_and_keeps_its_data() {
         ("4", include_str!("fixtures/schema_v4.sql")),
         ("5", include_str!("fixtures/schema_v5.sql")),
         ("6", include_str!("fixtures/schema_v6.sql")),
+        // The build the POS tables joined after (schema 7): lifted verbatim
+        // from git history at the last commit that shipped version 7.
+        ("7", include_str!("fixtures/schema_v7.sql")),
     ] {
         let path = make_vintage("mig", version, sql);
         let db = Db::open(&path).expect("an older-build database migrates on open");
         let conn = db.0.lock().unwrap();
         let v: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, "7", "vintage {} must migrate to the current schema", version);
+        assert_eq!(v, "8", "vintage {} must migrate to the current schema", version);
         assert_migrated_columns(&conn);
         let (name, vip, country): (String, i64, String) = conn
             .query_row("SELECT full_name, vip, country FROM guests WHERE id = 'g-legacy'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -320,7 +323,7 @@ fn sweep(conn: &mut Connection) {
 
     // Diagnostics
     let info = db_info_impl(conn).unwrap();
-    assert_eq!(info["schema_version"], json!("7"));
+    assert_eq!(info["schema_version"], json!("8"));
     assert!(info["node_id"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
 }
 

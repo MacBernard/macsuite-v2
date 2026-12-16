@@ -24,6 +24,7 @@ import Payments from "./screens/Payments";
 import Accounting from "./screens/Accounting";
 import Administrator from "./screens/Administrator";
 import ServiceDashboard from "./screens/ServiceDashboard";
+import PosScreen from "./screens/PosScreen";
 import Organisation from "./screens/Organisation";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
@@ -48,7 +49,8 @@ const TITLES: Record<NavKey, [string, string]> = {
   diagnostics: ["Diagnostics", "Build, database and the last backend error"],
   restaurant: ["Restaurant", "Meals charged to stays, today and this month"],
   bar: ["Bar", "Drinks charged to stays, today and this month"],
-  laundry: ["Laundry", "Wash and press services charged to stays, today and this month"]
+  laundry: ["Laundry", "Wash and press services charged to stays, today and this month"],
+  pos: ["POS", "Restaurant and bar orders, payments and records"]
 };
 
 export default function App() {
@@ -196,6 +198,7 @@ export default function App() {
       { id: "n-administrator", label: "Administrator", hint: "Admin", run: go("administrator") },
       { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
       { id: "n-restaurant", label: "Restaurant", hint: "Services", run: go("restaurant") },
+      { id: "n-pos", label: "POS", hint: "Services", run: go("pos") },
       { id: "n-bar", label: "Bar", hint: "Services", run: go("bar") },
       { id: "n-laundry", label: "Laundry", hint: "Services", run: go("laundry") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
@@ -259,6 +262,7 @@ export default function App() {
           {nav === "restaurant" && <ServiceDashboard kind="restaurant" />}
           {nav === "bar" && <ServiceDashboard kind="bar" />}
           {nav === "laundry" && <ServiceDashboard kind="laundry" />}
+          {nav === "pos" && <PosScreen role={role} />}
         </main>
 
         <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">

@@ -8,5 +8,6 @@ pub mod billing;
 pub mod db;
 pub mod desk;
 pub mod locks;
+pub mod pos;
 
 pub use db::*;

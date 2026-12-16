@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "7";
+pub const SCHEMA_VERSION: &str = "8";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -222,6 +222,42 @@ CREATE TABLE IF NOT EXISTS charges (
 -- generates and the Administrator or the Manager accepts on the hotel's own
 -- machine, offline. Each code is HMAC-signed and re-verified at acceptance;
 -- the row records who accepted it, when, and what it activated.
+-- The Restaurant/Bar point of sale (stage 1, Benedict's go-ahead Dec 16
+-- 2026). A docket is one order: walk-in or in-house, dine-in or room
+-- service. An in-house docket posts its total to the booking's charges
+-- ledger when saved; the posting is a fresh line each time with the old one
+-- reversed, never edited. Money is integer kobo; totals are computed
+-- server-side in the pos module, never on the screen.
+CREATE TABLE IF NOT EXISTS pos_dockets (
+  id TEXT PRIMARY KEY, docket_no TEXT NOT NULL UNIQUE,
+  division TEXT NOT NULL, customer_type TEXT NOT NULL,
+  booking_id TEXT REFERENCES bookings(id), order_type TEXT NOT NULL,
+  room_id TEXT, room_number TEXT NOT NULL DEFAULT '',
+  guest_name TEXT NOT NULL DEFAULT '',
+  discount_pct INTEGER NOT NULL DEFAULT 0,
+  subtotal_kobo INTEGER NOT NULL DEFAULT 0,
+  discount_kobo INTEGER NOT NULL DEFAULT 0,
+  total_kobo INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',
+  charge_id TEXT,
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '',
+  paid_at TEXT, voided_at TEXT, voided_by TEXT, void_reason TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+CREATE TABLE IF NOT EXISTS pos_docket_items (
+  id TEXT PRIMARY KEY, docket_id TEXT NOT NULL REFERENCES pos_dockets(id),
+  menu_item_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+  unit_kobo INTEGER NOT NULL, qty INTEGER NOT NULL DEFAULT 1,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_pos_items_docket ON pos_docket_items(docket_id);
+CREATE TABLE IF NOT EXISTS pos_payments (
+  id TEXT PRIMARY KEY, docket_id TEXT NOT NULL REFERENCES pos_dockets(id),
+  method TEXT NOT NULL, amount_kobo INTEGER NOT NULL, details TEXT NOT NULL DEFAULT '',
+  received_by TEXT NOT NULL DEFAULT '', received_at TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_pos_payments_docket ON pos_payments(docket_id);
 CREATE TABLE IF NOT EXISTS licenses (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE,
   modules TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
