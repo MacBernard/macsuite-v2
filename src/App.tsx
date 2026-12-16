@@ -146,6 +146,12 @@ export default function App() {
 
   const features: Record<string, boolean> = profile?.features ?? {};
 
+  // A role change (a fresh sign-in) can strand the app on a screen the role
+  // may no longer open; fall back to the rack.
+  useEffect(() => {
+    if (phase === "app" && role && !canOpen(role, nav)) setNav("rack");
+  }, [phase, role, nav]);
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const go = (k: NavKey) => () => setNav(k);
     const items: PaletteItem[] = [
@@ -173,12 +179,6 @@ export default function App() {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
   }
   if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
-  // A role change (a fresh sign-in) can strand the app on a screen the role
-  // may no longer open; fall back to the rack.
-  useEffect(() => {
-    if (phase === "app" && role && !canOpen(role, nav)) setNav("rack");
-  }, [phase, role, nav]);
-
   if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];
