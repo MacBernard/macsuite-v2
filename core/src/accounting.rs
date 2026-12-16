@@ -90,6 +90,19 @@ pub fn expenditure_add_impl(conn: &mut Connection, payload: Value, token: String
             .map_err(|_| "Date posted must be YYYY-MM-DD".to_string())?;
         d
     };
+    // The incurred date (audit stage 5, Benedict's decision Dec 16 2026):
+    // the month the cost belongs to. Empty means incurred the day it was
+    // posted, which is v1's behaviour, so existing screens keep working.
+    let incurred_date = {
+        let d = payload["incurredDate"].as_str().unwrap_or("").trim().to_string();
+        if d.is_empty() {
+            day.clone()
+        } else {
+            chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d")
+                .map_err(|_| "Incurred date must be YYYY-MM-DD".to_string())?;
+            d
+        }
+    };
     let month = month_param(&json!({ "month": payload["month"].as_str().unwrap_or("") }));
     let _ = month; // the day is authoritative; months are derived from it
     let department = payload["department"].as_str().unwrap_or("").trim().to_string();
@@ -145,10 +158,10 @@ pub fn expenditure_add_impl(conn: &mut Connection, payload: Value, token: String
     let posted_by = actor;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO expenditures (id, day, department, category, description, items, total_kobo, posted_by, approved_by, created_at, updated_at, origin_node)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11)",
+        "INSERT INTO expenditures (id, day, incurred_date, department, category, description, items, total_kobo, posted_by, approved_by, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
         params![
-            id, day, department, category, description,
+            id, day, incurred_date, department, category, description,
             serde_json::to_string(&lines).unwrap_or_else(|_| "[]".into()),
             total_kobo, posted_by, approved_by, now_utc(), node_id(&tx)
         ],
@@ -181,7 +194,7 @@ pub fn expenditure_list_impl(conn: &Connection, payload: Value, token: String) -
     let like = format!("{}-%", month);
     let mut stmt = conn
         .prepare(
-            "SELECT id, day, department, category, description, items, total_kobo, posted_by, approved_by, created_at
+            "SELECT id, day, incurred_date, department, category, description, items, total_kobo, posted_by, approved_by, created_at
              FROM expenditures WHERE deleted_at IS NULL AND day LIKE ?1
              ORDER BY day DESC, created_at DESC, id DESC",
         )
@@ -191,8 +204,8 @@ pub fn expenditure_list_impl(conn: &Connection, payload: Value, token: String) -
             Ok((
                 r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
-                r.get::<_, String>(9)?,
+                r.get::<_, String>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?, r.get::<_, String>(10)?,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -201,14 +214,15 @@ pub fn expenditure_list_impl(conn: &Connection, payload: Value, token: String) -
     let mut by_category: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut by_department: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for row in mapped {
-        let (id, day, department, category, description, items_raw, kobo, posted_by, approved_by, created_at) =
+        let (id, day, incurred_date, department, category, description, items_raw, kobo, posted_by, approved_by, created_at) =
             row.map_err(|e| e.to_string())?;
         total_kobo += kobo;
         *by_category.entry(category.clone()).or_insert(0) += kobo;
         *by_department.entry(department.clone()).or_insert(0) += kobo;
         let items: Value = serde_json::from_str(&items_raw).unwrap_or_else(|_| json!([]));
         entries.push(json!({
-            "id": id, "day": day, "department": department, "category": category,
+            "id": id, "day": day, "incurredDate": incurred_date,
+            "department": department, "category": category,
             "description": description, "items": items, "totalKobo": kobo,
             "postedBy": posted_by, "approvedBy": approved_by, "createdAt": created_at
         }));
@@ -303,7 +317,7 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
     let mut estmt = conn
         .prepare(
             "SELECT department, total_kobo FROM expenditures
-             WHERE deleted_at IS NULL AND day LIKE ?1",
+             WHERE deleted_at IS NULL AND COALESCE(NULLIF(incurred_date, ''), day) LIKE ?1",
         )
         .map_err(|e| e.to_string())?;
     let emapped = estmt

@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS charges (
 -- the screen can never disagree.
 CREATE TABLE IF NOT EXISTS expenditures (
   id TEXT PRIMARY KEY, day TEXT NOT NULL,
+  incurred_date TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL, category TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   items TEXT NOT NULL DEFAULT '[]',
@@ -373,6 +374,10 @@ impl Db {
         // databases were created; bookings carry the account they were
         // booked under, so its discount and name show on the card.
         let _ = conn.execute("ALTER TABLE bookings ADD COLUMN organisation_id TEXT NOT NULL DEFAULT ''", []);
+        // Expenditures carry an incurred date beside v1's posted day (audit
+        // stage 5, Dec 16 2026): the P&L matches a cost to the month it was
+        // incurred; the ledger still lists it on the day it was posted.
+        let _ = conn.execute("ALTER TABLE expenditures ADD COLUMN incurred_date TEXT NOT NULL DEFAULT ''", []);
         // The room state narrowed to housekeeping only (ready, dirty,
         // out_of_order); occupancy and reservations now come from the booking
         // calendar, so legacy stored states are normalized once here.

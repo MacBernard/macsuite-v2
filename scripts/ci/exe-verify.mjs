@@ -613,6 +613,7 @@ await step("accounting expenditure", async () => {
   const body = await page.locator("body").innerText();
   if (!/Detergent/.test(body)) throw new Error("the posted expenditure must appear in the month's list");
   if (!/\u20a67,000\.00/.test(body)) throw new Error("the month total must show 2 buckets at \u20a63,500");
+  if (!/Incurred/i.test(body)) throw new Error("the expenditure ledger must show the incurred date column (audit stage 5)");
   await page.getByRole("button", { name: "Profit & loss" }).first().click();
   await page.waitForTimeout(1200);
   await shot("accounting-pnl-year");

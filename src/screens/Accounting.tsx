@@ -34,7 +34,7 @@ const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale
 
 type ExpenditureItem = { description: string; unit: string; qty: number; unitCostKobo: number; subtotalKobo: number };
 type ExpenditureEntry = {
-  id: string; day: string; department: string; category: string; description: string;
+  id: string; day: string; incurredDate: string; department: string; category: string; description: string;
   items: ExpenditureItem[]; totalKobo: number; postedBy: string; approvedBy: string;
 };
 type ExpenditureData = {
@@ -250,6 +250,7 @@ export default function Accounting() {
   const [openNew, setOpenNew] = useState(false);
   const [formDay, setFormDay] = useState(todayStr());
   const [formDepartment, setFormDepartment] = useState("Maintenance");
+  const [formIncurred, setFormIncurred] = useState("");
   const [formCategory, setFormCategory] = useState("Fuel Expense");
   const [formDescription, setFormDescription] = useState("");
   const [formApproved, setFormApproved] = useState("");
@@ -260,7 +261,7 @@ export default function Accounting() {
   const [expDept, setExpDept] = useState("All");
   const [searchDraft, setSearchDraft] = useState("");
   const [searchQ, setSearchQ] = useState("");
-  const [printExp, setPrintExp] = useState<{ day: string; department: string; category: string; description: string; approvedBy: string; items: ExpenditureItem[] } | null>(null);
+  const [printExp, setPrintExp] = useState<{ day: string; incurredDate: string; department: string; category: string; description: string; approvedBy: string; items: ExpenditureItem[] } | null>(null);
 
   const load = useCallback(async (m: string) => {
     setLoading(true);
@@ -401,6 +402,7 @@ export default function Accounting() {
     try {
       const payload = {
         day: formDay,
+        incurredDate: formIncurred,
         department: formDepartment,
         category: formCategory,
         description: formDescription,
@@ -412,6 +414,7 @@ export default function Accounting() {
       const res = (await expenditureAdd(payload)) as unknown as { totalKobo?: number };
       setOpenNew(false);
       setFormDay(todayStr());
+      setFormIncurred("");
       setFormDepartment("Maintenance");
       setFormCategory("Fuel Expense");
       setFormDescription("");
@@ -429,6 +432,7 @@ export default function Accounting() {
   const printDraftExp = () => {
     setPrintExp({
       day: formDay,
+      incurredDate: formIncurred,
       department: formDepartment,
       category: formCategory,
       description: formDescription,
@@ -506,10 +510,10 @@ export default function Accounting() {
       `Department filter,${esc(expDept)}`,
       ...(searchQ.trim() ? [`Search,${esc(searchQ.trim())}`] : []),
       "",
-      "Items,Category,Unit,Qty,Cost,Subtotal,Date posted,Department,Description,Posted by,Approved by",
+      "Items,Category,Unit,Qty,Cost,Subtotal,Date posted,Incurred,Department,Description,Posted by,Approved by",
       ...expRows.map(({ e, it }) =>
         [esc(it.description), esc(e.category), esc(it.unit), it.qty, money(it.unitCostKobo), money(it.subtotalKobo),
-         dayLabel(e.day), esc(e.department), esc(e.description || ""), esc(e.postedBy), esc(e.approvedBy || "")].join(",")),
+         dayLabel(e.day), dayLabel(e.incurredDate || e.day), esc(e.department), esc(e.description || ""), esc(e.postedBy), esc(e.approvedBy || "")].join(",")),
       "",
       `Total (${expRows.length} line items),${money(expRowsTotalKobo)}`
     ];
@@ -584,6 +588,7 @@ export default function Accounting() {
                 <Th className="text-right">Cost</Th>
                 <Th className="text-right">Subtotal</Th>
                 <Th>Date posted</Th>
+                <Th>Incurred</Th>
                 <Th>Department</Th>
                 <Th>Description</Th>
                 <Th>Posted by</Th>
@@ -600,6 +605,7 @@ export default function Accounting() {
                   <Td className="text-right">{naira(it.unitCostKobo)}</Td>
                   <Td className="text-right font-medium">{naira(it.subtotalKobo)}</Td>
                   <Td>{dayLabel(e.day)}</Td>
+                  <Td>{dayLabel(e.incurredDate || e.day)}</Td>
                   <Td>{e.department}</Td>
                   <Td className="max-w-56">{e.description || "\u2014"}</Td>
                   <Td>{e.postedBy}</Td>
@@ -608,7 +614,7 @@ export default function Accounting() {
               ))}
               {expRows.length === 0 ? (
                 <tr>
-                  <Td className="py-8 text-center text-muted" colSpan={11}>
+                  <Td className="py-8 text-center text-muted" colSpan={12}>
                     {exp.entries.length === 0 ? `No expenditure posted for ${monthLabel(exp.month)}` : "No line item matches the filter"}
                   </Td>
                 </tr>
@@ -1238,6 +1244,7 @@ export default function Accounting() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Date posted"><Input type="date" value={formDay} onChange={e => setFormDay(e.target.value)} /></Field>
+            <Field label="Incurred date (optional)"><Input type="date" value={formIncurred} onChange={e => setFormIncurred(e.target.value)} /></Field>
             <Field label="Department">
               <Select value={formDepartment} onChange={e => setFormDepartment(e.target.value)}>
                 {DEPARTMENTS.map(d => <option key={d}>{d}</option>)}

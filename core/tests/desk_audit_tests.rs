@@ -738,6 +738,28 @@ fn accounting_expenditures_and_profit_and_loss() {
     let payouts = pnl["payoutsKobo"].as_i64().unwrap_or(0);
     assert_eq!(card["totalReceivedKobo"].as_i64(), Some(dep_total - payouts), "total received is deposits less refunds");
 
+    // An expenditure posted today for a cost incurred earlier: the P&L
+    // matches it to the month the cost was incurred; the ledger still
+    // lists it on the day it was posted (audit stage 5).
+    let posted_day = macsuite_core::db::lagos_today();
+    expenditure_add_impl(&mut conn, json!({
+        "day": posted_day, "incurredDate": "2020-01-15",
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "items": [{ "description": "Register", "unit": "Bucket", "qty": 1, "unitCostKobo": 2_000i64 }]
+    }), token.clone()).expect("an expenditure with an incurred date posts");
+    let later = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone())
+        .expect("the P&L reads after the back-incurred post");
+    assert_eq!(later["expenses"]["totalKobo"].as_i64(), Some(7_000), "a cost incurred earlier does not land in the posting month's P&L");
+    let jan = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({ "month": "2020-01" }), token.clone())
+        .expect("the P&L reads January 2020");
+    assert_eq!(jan["expenses"]["totalKobo"].as_i64(), Some(2_000), "the cost lands in the month it was incurred");
+    let ledger2 = macsuite_core::accounting::expenditure_list_impl(&conn, json!({}), token.clone())
+        .expect("the ledger reads again");
+    let back = ledger2["entries"].as_array().unwrap().iter()
+        .find(|e| e["incurredDate"].as_str() == Some("2020-01-15"))
+        .expect("the ledger carries the incurred date");
+    assert_eq!(back["day"].as_str(), Some(posted_day.as_str()), "the ledger still lists the day the spend was posted");
+
     // The KPIs read the same books: the house tonight, the month's bookings
     // by source, the transactions the desk handled, the orders posted, and
     // the ADR line across the year.
