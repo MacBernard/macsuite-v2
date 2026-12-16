@@ -680,6 +680,12 @@ await step("accounting expenditure", async () => {
   await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
   await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.waitForTimeout(1000);
+  // Correction list #2 item 1: the Accounting tab must land on Reports, not
+  // Expenditures; the Daily report tile being visible proves the landing.
+  await page.getByRole("button", { name: "Daily report" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("accounting-landing");
+  await page.getByRole("button", { name: "Expenditures" }).first().click();
+  await page.waitForTimeout(1000);
   await page.getByRole("button", { name: "New expenditure" }).first().click();
   await page.getByText("Line items").first().waitFor({ state: "visible", timeout: 8000 });
   await fillField("Item", "Detergent");
