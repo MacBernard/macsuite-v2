@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { dashboardStats, expenditureAdd, expenditureList, profitAndLoss, sessionUser } from "../api";
+import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profileGet, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { naira, toKobo, todayStr } from "../lib/utils";
+import Letterhead from "../components/Letterhead";
+import type { Profile } from "../lib/types";
 
 // Accounting (proposal 3.4): the money the hotel spends and the monthly
 // profit-and-loss statement, as v1's Accounting screens worked. Every
@@ -44,6 +46,11 @@ type PnlData = {
   payoutsKobo: number;
 };
 type DashData = { total: number; occupied: number; available: number; ooo: number; checkingOut: number; arrival: number };
+// v1's Daily, Monthly and Yearly reports: one card per Lagos day, month or
+// year, each with its own Deposit, Payout and Balance totals.
+type ReportRow = { paidAt: string; day: string; guest: string; code: string; category: string; method: string; details: string; amountKobo: number; receivedBy: string };
+type ReportGroup = { key: string; rows: ReportRow[]; depositKobo: number; payoutKobo: number; balanceKobo: number };
+type ReportsData = { period: string; anchor: string; groups: ReportGroup[]; totalDepositKobo: number; totalPayoutKobo: number; totalBalanceKobo: number };
 
 const monthOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const thisMonth = () => monthOf(new Date());
@@ -81,7 +88,11 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
 export default function Accounting() {
-  const [view, setView] = useState<"expenditures" | "pnl" | "kpis">("expenditures");
+  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis">("expenditures");
+  const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
+  const [reports, setReports] = useState<ReportsData | null>(null);
+  const [rprofile, setRprofile] = useState<Profile | null>(null);
+  const [printReport, setPrintReport] = useState<{ title: string; meta: { label: string; value: string }[]; group: ReportGroup } | null>(null);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
   const [pnl, setPnl] = useState<PnlData | null>(null);
@@ -120,6 +131,30 @@ export default function Accounting() {
   }, []);
 
   useEffect(() => { load(month); }, [load, month]);
+
+  // The reports read on their own: opening the Reports tab, switching
+  // between Daily/Monthly/Yearly or moving the month refetches the ledger.
+  useEffect(() => {
+    if (view !== "reports") return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = (await accountingReports({ period: reportTab, month })) as unknown as ReportsData;
+        if (alive) setReports(r);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, reportTab, month]);
+
+  // The letterhead every report card and print sheet carries, straight from
+  // the hotel profile.
+  useEffect(() => {
+    (async () => {
+      try { setRprofile((await profileGet()) as unknown as Profile); } catch { setRprofile(null); }
+    })();
+  }, []);
 
   const draftsTotalKobo = items.reduce((sum, it) => sum + Math.max(0, parseInt(it.qty || "0", 10) || 0) * toKobo(it.unitCost || "0"), 0);
 
@@ -162,7 +197,7 @@ export default function Accounting() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {([["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"]] as const).map(([k, label]) => (
+          {([["reports", "Reports"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
@@ -232,6 +267,96 @@ export default function Accounting() {
               ) : null}
             </tbody>
           </DataTable>
+        </>
+      ) : null}
+
+
+      {view === "reports" ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
+              {([["daily", "Daily report"], ["monthly", "Monthly report"], ["yearly", "Yearly report"]] as const).map(([k, label]) => (
+                <button key={k} onClick={() => setReportTab(k)}
+                  className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${reportTab === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {reports ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Tile label="Total deposits" value={naira(reports.totalDepositKobo)} sub={reports.period === "daily" ? monthLabel(reports.anchor) : reports.period === "monthly" ? monthLabel(reports.anchor) : reports.anchor} />
+                <Tile label="Total payouts" value={naira(reports.totalPayoutKobo)} sub="paid back this period" />
+                <Tile label="Balance" value={naira(reports.totalBalanceKobo)} sub="deposits minus payouts" />
+              </div>
+
+              {reports.groups.map((g) => {
+                const title = reports.period === "daily" ? "Daily Report" : reports.period === "monthly" ? "Monthly Report" : "Yearly Report";
+                const when = reports.period === "daily" ? dayLabel(g.key) : reports.period === "monthly" ? monthLabel(g.key) : g.key;
+                const meta = [{ label: "Period", value: when }];
+                const p = rprofile;
+                const contacts = p ? [p.address, p.phone, p.email].filter(Boolean).join("  \u00b7  ") : "";
+                return (
+                  <div key={g.key} className="border border-border bg-surface">
+                    <div className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
+                      <div>
+                        <div className="font-serif text-lg font-semibold text-text">{p?.hotelName || "Hotel"}</div>
+                        {contacts ? <div className="text-xs text-muted">{contacts}</div> : null}
+                        <div className="mt-1 text-sm font-medium text-text/90">{title} · {when}</div>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => setPrintReport({ title, meta, group: g })}>Print</Button>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted">
+                            <Th>Guest</Th>
+                            <Th>Booking</Th>
+                            <Th>Category</Th>
+                            <Th>Payment method</Th>
+                            <Th>Other details</Th>
+                            <Th className="text-right">Amount</Th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {g.rows.map((r, i) => (
+                            <tr key={i} className="border-b border-border/60">
+                              <Td>{r.guest}</Td>
+                              <Td className="text-xs text-muted">{r.code}</Td>
+                              <Td><Badge tone={r.category === "deposit" ? "ok" : "warn"}>{r.category === "deposit" ? "Deposit" : "Payout"}</Badge></Td>
+                              <Td>{METHOD_LABEL[r.method] || r.method}</Td>
+                              <Td className="max-w-56">{r.details || "\u2014"}</Td>
+                              <Td className="text-right font-medium">{naira(r.amountKobo)}</Td>
+                            </tr>
+                          ))}
+                          {g.rows.length === 0 ? (
+                            <tr><Td className="py-6 text-center text-muted" colSpan={6}>No money recorded this period</Td></tr>
+                          ) : null}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 border-border text-sm font-semibold">
+                            <Td colSpan={4}></Td>
+                            <Td className="text-right">Deposit {naira(g.depositKobo)} · Payout {naira(g.payoutKobo)} · Balance {naira(g.balanceKobo)}</Td>
+                            <Td></Td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {reports.groups.length === 0 ? (
+                <div className="border border-border bg-surface px-4 py-10 text-center text-sm text-muted">
+                  No deposits recorded for {reports.period === "daily" || reports.period === "monthly" ? monthLabel(reports.anchor) : reports.anchor}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="text-sm text-muted">Loading the reports…</div>
+          )}
         </>
       ) : null}
 
@@ -328,6 +453,57 @@ export default function Accounting() {
               ))}
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+
+      {printReport ? (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+          <div className="no-print mx-auto flex max-w-[820px] items-center justify-end gap-2 py-3">
+            <Button onClick={() => window.print()}>Print</Button>
+            <Button variant="ghost" onClick={() => setPrintReport(null)}>Close</Button>
+          </div>
+          <div className="print-sheet mx-auto mb-10 max-w-[820px] bg-white p-10 text-[#111111] shadow-lg">
+            <Letterhead
+              profile={rprofile ?? { hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null, paletteBrand: "#1E5B3F", paletteAccent: "#B8892B", bankName: "", bankAccountName: "", bankAccountNumber: "", features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: false }, lockVendor: "", version: "", checkoutTime: "12:00", setupComplete: 1 }}
+              documentTitle={printReport.title}
+              meta={[...printReport.meta, { label: "Generated on", value: new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos" }) + " WAT" }]}
+            />
+            <table className="mt-5 w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#CCCCCC] text-left text-[11px] uppercase tracking-wider text-[#666666]">
+                  <th className="py-2 font-semibold">Guest</th>
+                  <th className="font-semibold">Category</th>
+                  <th className="font-semibold">Payment method</th>
+                  <th className="font-semibold">Other details</th>
+                  <th className="text-right font-semibold">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {printReport.group.rows.map((r, i) => (
+                  <tr key={i} className="border-b border-[#EEEEEE]">
+                    <td className="py-1.5">{r.guest}</td>
+                    <td className="py-1.5">{r.category === "deposit" ? "Deposit" : "Payout"}</td>
+                    <td className="py-1.5">{METHOD_LABEL[r.method] || r.method}</td>
+                    <td className="py-1.5">{r.details || "-"}</td>
+                    <td className="py-1.5 text-right">{naira(r.amountKobo)}</td>
+                  </tr>
+                ))}
+                {printReport.group.rows.length === 0 ? (
+                  <tr><td colSpan={5} className="py-4 text-center text-[#888888]">No money recorded this period</td></tr>
+                ) : null}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-[#CCCCCC] font-semibold">
+                  <td colSpan={4} className="py-2 text-right">Deposit {naira(printReport.group.depositKobo)} · Payout {naira(printReport.group.payoutKobo)} · Balance {naira(printReport.group.balanceKobo)}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+            <footer className="mt-6 border-t border-[#DDDDDD] pt-3 text-[10px] text-[#666666]">
+              Generated by MacSuite. Balance is deposits less payouts, as the books carry them.
+            </footer>
+          </div>
         </div>
       ) : null}
 

@@ -580,6 +580,31 @@ await step("accounting expenditure", async () => {
   if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
 });
 
+// ---- Accounting reports: v1's Daily, Monthly and Yearly deposit cards
+// read back the payments the earlier steps recorded, with their totals. ----
+await step("accounting reports", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Reports", exact: true }).first().click();
+  await page.getByRole("button", { name: "Daily report" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1200);
+  await shot("accounting-reports-daily");
+  const daily = await page.locator("body").innerText();
+  if (!/CI Guest/.test(daily)) throw new Error("the daily report must list the day's deposit guest");
+  if (!/\u20a610,000\.00/.test(daily)) throw new Error("the daily report must carry the recorded deposit amount");
+  if (!/Total deposits/.test(daily)) throw new Error("the daily report must show the Deposit/Payout/Balance totals");
+  await page.getByRole("button", { name: "Monthly report" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("accounting-reports-monthly");
+  const monthly = await page.locator("body").innerText();
+  if (!/CI Guest/.test(monthly) || !/\u20a610,000\.00/.test(monthly)) throw new Error("the monthly report must carry the month's deposits");
+  await page.getByRole("button", { name: "Yearly report" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("accounting-reports-yearly");
+  const yearly = await page.locator("body").innerText();
+  if (!/CI Guest/.test(yearly) || !/\u20a610,000\.00/.test(yearly)) throw new Error("the yearly report must carry the year's deposits");
+});
+
 // ---- Administrator: the manager creates a staff account on the real exe
 // and reads it back in the list. ----
 await step("administrator staff account", async () => {

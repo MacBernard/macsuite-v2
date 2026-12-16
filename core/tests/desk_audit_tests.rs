@@ -9,7 +9,7 @@ use macsuite_core::desk::{
     booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
     profile_update_impl, rooms_board_impl,
 };
-use macsuite_core::accounting::expenditure_add_impl;
+use macsuite_core::accounting::{expenditure_add_impl, reports_impl};
 use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
@@ -754,4 +754,71 @@ fn corporate_accounts_price_bookings() {
     payload2["organisationId"] = json!(org_id);
     let err = booking_create_impl(&mut conn, payload2, manager_token).unwrap_err();
     assert!(err.contains("no longer exists"), "a deactivated account is refused: {err}");
+}
+
+// ---- Accounting: v1's Daily, Monthly and Yearly deposit reports. Each
+// group carries its own Deposit, Payout and Balance totals in integer kobo,
+// and the grouping runs in Lagos time, so a payment recorded just before
+// Lagos midnight belongs to the Lagos day it was received. ----
+
+#[test]
+fn accounting_deposit_reports_group_by_lagos_time() {
+    let mut conn = db();
+    seed(&conn);
+    let today = lagos_today();
+    let id = make_booking(&mut conn, "r102", &today, &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 20_000i64, "details": "first deposit", "paidAt": format!("{}T12:00:00Z", today)
+    }), token.clone()).expect("deposit records");
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "payout", "method": "cash",
+        "amountKobo": 5_000i64, "details": "", "paidAt": format!("{}T13:00:00Z", today)
+    }), token.clone()).expect("payout records");
+
+    // Recorded at 23:30 UTC, which is 00:30 the next Lagos day: the report
+    // must put it in tomorrow's group, never today's.
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "transfer",
+        "amountKobo": 5_000i64, "details": "late transfer", "paidAt": format!("{}T23:30:00Z", today)
+    }), token.clone()).expect("late deposit records");
+
+    let daily = reports_impl(&conn, json!({ "period": "daily" }), token.clone()).expect("daily report reads");
+    let groups = daily["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "today and tomorrow each carry a report card");
+    assert_eq!(groups[0]["key"].as_str(), Some(day(1).as_str()), "the late transfer lands on the next Lagos day");
+    assert_eq!(groups[0]["depositKobo"].as_i64(), Some(5_000));
+    assert_eq!(groups[1]["key"].as_str(), Some(today.as_str()));
+    assert_eq!(groups[1]["depositKobo"].as_i64(), Some(20_000), "today's deposits total in kobo");
+    assert_eq!(groups[1]["payoutKobo"].as_i64(), Some(5_000));
+    assert_eq!(groups[1]["balanceKobo"].as_i64(), Some(15_000), "Balance is Deposit minus Payout, as v1's reports carried it");
+    assert_eq!(daily["totalDepositKobo"].as_i64(), Some(25_000));
+    assert_eq!(daily["totalPayoutKobo"].as_i64(), Some(5_000));
+    assert_eq!(daily["totalBalanceKobo"].as_i64(), Some(20_000));
+
+    let monthly = reports_impl(&conn, json!({ "period": "monthly" }), token.clone()).expect("monthly report reads");
+    let mgroups = monthly["groups"].as_array().unwrap();
+    assert_eq!(mgroups.len(), 1, "the anchor month is one report card");
+    assert_eq!(mgroups[0]["rows"].as_array().unwrap().len(), 3, "every payment that month lists");
+    assert_eq!(monthly["totalDepositKobo"].as_i64(), Some(25_000));
+    assert_eq!(monthly["totalBalanceKobo"].as_i64(), Some(20_000));
+
+    let yearly = reports_impl(&conn, json!({ "period": "yearly" }), token.clone()).expect("yearly report reads");
+    assert_eq!(yearly["groups"].as_array().unwrap().len(), 1, "the anchor year is one report card");
+    assert_eq!(yearly["totalBalanceKobo"].as_i64(), Some(20_000));
+
+    // The desk can read the books; the reports are a read.
+    let reception = session(&conn, "reception");
+    assert!(reports_impl(&conn, json!({ "period": "daily" }), reception).is_ok(), "reception reads the reports");
+
+    assert!(reports_impl(&conn, json!({ "period": "weekly" }), token.clone()).is_err(), "an unknown period is refused");
+
+    // A quiet month reads as an empty ledger, never a fabricated figure.
+    let quiet = reports_impl(&conn, json!({ "period": "daily", "month": "2030-01" }), token)
+        .expect("quiet month reads");
+    assert_eq!(quiet["groups"].as_array().unwrap().len(), 0);
+    assert_eq!(quiet["totalBalanceKobo"].as_i64(), Some(0));
 }

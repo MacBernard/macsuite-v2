@@ -348,3 +348,98 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
         "payoutsKobo": payouts_kobo
     }))
 }
+
+/// v1's Daily, Monthly and Yearly reports: every deposit the desk received
+/// and every payout it paid back, grouped the way v1's report cards were.
+/// Daily groups the anchor month's Lagos days (newest first), Monthly is the
+/// anchor month itself, Yearly the anchor year. Each group carries its own
+/// Deposit, Payout and Balance totals (Balance = Deposit - Payout, as v1's
+/// reports carried them), and every subtotal is integer kobo computed here,
+/// never in the client. The grouping runs in Lagos time, matching how the
+/// desk lives.
+
+pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let _actor = require_session(&conn, &token, &VIEW_ROLES)?;
+    let period = payload["period"].as_str().unwrap_or("daily").trim().to_string();
+    if !matches!(period.as_str(), "daily" | "monthly" | "yearly") {
+        return Err("Period must be daily, monthly or yearly".into());
+    }
+    let anchor = month_param(&payload);
+
+    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos_day = |paid_at: &str| -> String {
+        chrono::DateTime::parse_from_rfc3339(paid_at)
+            .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|_| paid_at.chars().take(10).collect())
+    };
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.category, p.method, p.amount_kobo, p.details, p.paid_at, p.recorded_by,
+                    g.full_name, b.code
+             FROM payments p
+             JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
+             JOIN guests g ON g.id = b.guest_id
+             ORDER BY p.paid_at, p.id",
+        )
+        .map_err(|e| e.to_string())?;
+    let mapped = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?, r.get::<_, String>(7)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    // One group per Lagos day, month or year, keys sorted ascending; the
+    // frontend renders them newest first, as v1's report lists did.
+    let mut groups: std::collections::BTreeMap<String, (Vec<Value>, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for row in mapped {
+        let (category, method, amount, details, paid_at, recorded_by, guest, code) =
+            row.map_err(|e| e.to_string())?;
+        let day = lagos_day(&paid_at);
+        let (key, in_scope): (String, bool) = match period.as_str() {
+            "daily" => (day.clone(), day[..7] == anchor),
+            "monthly" => (lagos_month_of(&paid_at), lagos_month_of(&paid_at) == anchor),
+            _ => {
+                let year = day.chars().take(4).collect::<String>();
+                let anchor_year = anchor.chars().take(4).collect::<String>();
+                (year.clone(), year == anchor_year)
+            }
+        };
+        if !in_scope {
+            continue;
+        }
+        let entry = groups.entry(key).or_insert_with(|| (Vec::new(), 0, 0));
+        match category.as_str() {
+            "deposit" => entry.1 += amount,
+            "payout" => entry.2 += amount,
+            _ => {}
+        }
+        entry.0.push(json!({
+            "paidAt": paid_at, "day": day, "guest": guest, "code": code,
+            "category": category, "method": method, "details": details,
+            "amountKobo": amount, "receivedBy": recorded_by
+        }));
+    }
+
+    let mut out = Vec::new();
+    let mut total_deposit: i64 = 0;
+    let mut total_payout: i64 = 0;
+    for (key, (rows, deposit, payout)) in groups.into_iter().rev() {
+        total_deposit += deposit;
+        total_payout += payout;
+        out.push(json!({
+            "key": key, "rows": rows,
+            "depositKobo": deposit, "payoutKobo": payout, "balanceKobo": deposit - payout
+        }));
+    }
+    Ok(json!({
+        "period": period, "anchor": anchor, "groups": out,
+        "totalDepositKobo": total_deposit, "totalPayoutKobo": total_payout,
+        "totalBalanceKobo": total_deposit - total_payout
+    }))
+}
