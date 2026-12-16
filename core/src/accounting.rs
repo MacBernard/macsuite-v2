@@ -289,7 +289,14 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
     // yet: the statement shows them as an honest zero, never a guess.
     let other_income: i64 = 0;
     let credit_sales: i64 = 0;
-    let net_revenue = room_kobo + restaurant + bar + laundry + other_charges + other_income - credit_sales;
+    // VAT-out (audit stage 4, Benedict's decision Dec 16 2026): room rates
+    // are VAT-inclusive, so the tax inside the room revenue is not
+    // earnings. The taxable total follows the billing module's rule (room
+    // charges only, pending owner question 8.3(1)), and VAT is extracted
+    // by the same integer division the folio uses, never a fresh guess.
+    let taxable = crate::billing::taxable_total_kobo(room_kobo, restaurant, laundry, other_charges);
+    let (vat_kobo, room_net) = crate::billing::vat_extract_kobo(taxable.max(0));
+    let net_revenue = room_net + restaurant + bar + laundry + other_charges + other_income - credit_sales;
 
     // Departmental expenses from the expenditure ledger.
     let mut by_department: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -351,6 +358,7 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
             "roomKobo": room_kobo, "restaurantKobo": restaurant, "barKobo": bar,
             "laundryKobo": laundry, "otherChargesKobo": other_charges,
             "otherIncomeKobo": other_income, "creditSalesKobo": credit_sales,
+            "vatKobo": vat_kobo,
             "netKobo": net_revenue
         },
         "nightsSold": nights_sold,
@@ -399,7 +407,8 @@ pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: Strin
         months.push(json!({
             "month": month,
             "nightsSold": statement["nightsSold"].as_i64().unwrap_or(0),
-            "grossKobo": statement["revenue"]["netKobo"].as_i64().unwrap_or(0),
+            "revenueKobo": statement["revenue"]["netKobo"].as_i64().unwrap_or(0),
+            "vatKobo": statement["revenue"]["vatKobo"].as_i64().unwrap_or(0),
             "expenditureKobo": statement["expenses"]["totalKobo"].as_i64().unwrap_or(0),
             "profitKobo": statement["profitKobo"].as_i64().unwrap_or(0),
             "depositsKobo": deposits_total,
@@ -990,6 +999,11 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let laundry = *day_charges.get("laundry").unwrap_or(&0);
     let other = *day_charges.get("other").unwrap_or(&0);
     let hall: i64 = 0; // no hall module in v2 yet: an honest zero
+    // VAT-out (audit stage 4): the tax inside the room revenue is not
+    // earnings; the day's net income is computed after VAT is extracted,
+    // by the billing module's division.
+    let taxable = crate::billing::taxable_total_kobo(room_revenue, restaurant, laundry, other);
+    let (vat_kobo, room_net) = crate::billing::vat_extract_kobo(taxable.max(0));
     let total_revenue = room_revenue + restaurant + bar + laundry + hall;
     let expenses: i64 = conn
         .query_row(
@@ -999,7 +1013,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
         )
         .map_err(|e| e.to_string())?;
     let credit_sales: i64 = 0; // not tracked in v2 yet: an honest zero
-    let net_income = total_revenue - expenses - credit_sales;
+    let net_income = room_net + restaurant + bar + laundry + hall - expenses - credit_sales;
 
     // ---- Payments reconciliation: the day's money by method, received
     // against refunded. ----
@@ -1101,6 +1115,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
         "revenue": {
             "roomKobo": room_revenue, "restaurantKobo": restaurant, "barKobo": bar,
             "laundryKobo": laundry, "hallKobo": hall, "totalKobo": total_revenue,
+            "vatKobo": vat_kobo,
             "expensesKobo": expenses, "creditSalesKobo": credit_sales, "netKobo": net_income
         },
         "payments": {

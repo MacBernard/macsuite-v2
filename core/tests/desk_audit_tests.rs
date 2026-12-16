@@ -711,13 +711,15 @@ fn accounting_expenditures_and_profit_and_loss() {
 
     let pnl = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone())
         .expect("the P&L reads");
+    let (vat, _room_net) = macsuite_core::billing::vat_extract_kobo(rate);
     assert_eq!(pnl["revenue"]["roomKobo"].as_i64(), Some(rate), "one night sold this month, at the stay's own rate");
+    assert_eq!(pnl["revenue"]["vatKobo"].as_i64(), Some(vat), "the VAT inside the room revenue is extracted, 7.5% by the folio's division");
     assert_eq!(pnl["revenue"]["restaurantKobo"].as_i64(), Some(3_000), "charges feed their division");
     assert_eq!(pnl["nightsSold"].as_i64(), Some(1));
     assert_eq!(pnl["adrKobo"].as_i64(), Some(rate), "ADR is room revenue over nights sold");
     assert_eq!(pnl["deposits"]["cashKobo"].as_i64(), Some(20_000), "deposits group by method for the Lagos month");
     assert_eq!(pnl["expenses"]["totalKobo"].as_i64(), Some(7_000));
-    assert_eq!(pnl["profitKobo"].as_i64(), Some(rate + 3_000 - 7_000), "profit is net revenue less expenditure, exact in kobo");
+    assert_eq!(pnl["profitKobo"].as_i64(), Some(rate - vat + 3_000 - 7_000), "profit is net revenue after VAT, less expenditure, exact in kobo");
 
     // The year reads as v1's twelve month cards, and the card for this
     // month agrees with the statement it opens, with the money the desk
@@ -726,10 +728,11 @@ fn accounting_expenditures_and_profit_and_loss() {
         .expect("the P&L year reads");
     let cards = pnl_year["months"].as_array().expect("the year carries month cards");
     assert_eq!(cards.len(), 12, "the year reads as twelve month cards");
-    let card = cards.iter().find(|c| c["profitKobo"].as_i64() == Some(rate + 3_000 - 7_000))
+    let card = cards.iter().find(|c| c["profitKobo"].as_i64() == Some(rate - vat + 3_000 - 7_000))
         .expect("this month's card carries the month's profit");
     assert_eq!(card["nightsSold"].as_i64(), Some(1), "the card's nights agree with the statement");
-    assert_eq!(card["grossKobo"].as_i64(), Some(rate + 3_000), "the card's gross is the statement's net revenue");
+    assert_eq!(card["revenueKobo"].as_i64(), Some(rate - vat + 3_000), "the card's revenue is the statement's net revenue, after VAT");
+    assert_eq!(card["vatKobo"].as_i64(), Some(vat), "the card carries the VAT taken out");
     assert_eq!(card["expenditureKobo"].as_i64(), Some(7_000), "the card's expenditure agrees with the statement");
     let dep_total = pnl["deposits"]["totalKobo"].as_i64().unwrap_or(0);
     let payouts = pnl["payoutsKobo"].as_i64().unwrap_or(0);
@@ -1007,7 +1010,9 @@ fn accounting_sales_analysis_reads_one_lagos_day() {
     assert_eq!(rev["restaurantKobo"].as_i64(), Some(3_000));
     assert_eq!(rev["hallKobo"].as_i64(), Some(0), "no hall module yet: an honest zero, never a guess");
     assert_eq!(rev["expensesKobo"].as_i64(), Some(7_000), "the day's expenditure nets against takings");
-    assert_eq!(rev["netKobo"].as_i64(), Some(rate + 3_000 - 7_000));
+    let (vat, _) = macsuite_core::billing::vat_extract_kobo(rate);
+    assert_eq!(rev["vatKobo"].as_i64(), Some(vat), "the VAT inside the day's room revenue is extracted");
+    assert_eq!(rev["netKobo"].as_i64(), Some(rate - vat + 3_000 - 7_000), "net income is after VAT is taken out");
 
     let pay = &sa["payments"];
     let rows = pay["rows"].as_array().unwrap();
@@ -1073,7 +1078,8 @@ fn accounting_reconciliation_cross_checks_the_ledgers() {
 
     // The bridge: what the books earned against what the desk received,
     // different by design and both exact.
-    assert_eq!(recon["bridge"]["revenueKobo"].as_i64(), Some(rate + 1_500));
+    let (vat, _) = macsuite_core::billing::vat_extract_kobo(rate);
+    assert_eq!(recon["bridge"]["revenueKobo"].as_i64(), Some(rate - vat + 1_500), "earned revenue is net of the VAT inside the room rate");
     assert_eq!(recon["bridge"]["cashReceivedKobo"].as_i64(), Some(20_000));
-    assert_eq!(recon["bridge"]["differenceKobo"].as_i64(), Some(20_000 - (rate + 1_500)));
+    assert_eq!(recon["bridge"]["differenceKobo"].as_i64(), Some(20_000 - (rate - vat + 1_500)));
 }

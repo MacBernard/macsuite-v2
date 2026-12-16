@@ -627,6 +627,7 @@ await step("accounting expenditure", async () => {
   await shot("accounting-pnl");
   const pnlBody = await page.locator("body").innerText();
   if (!/Net revenue/i.test(pnlBody) || !/Profit/i.test(pnlBody)) throw new Error("the P&L statement must show net revenue and profit");
+  if (!/of which VAT/i.test(pnlBody)) throw new Error("the P&L statement must show the VAT taken out of the room revenue (audit stage 4)");
   if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
   await page.getByRole("button", { name: "Close" }).first().click();
   await page.waitForTimeout(500);
@@ -657,6 +658,7 @@ await step("sales analysis", async () => {
   if (!/Occupancy/i.test(doc)) throw new Error("the document must show the occupancy block");
   if (!/Payments reconciliation/i.test(doc)) throw new Error("the document must show the payments reconciliation");
   if (!/Net income/i.test(doc)) throw new Error("the document must net the day's takings against its expenditure");
+  if (!/of which VAT/i.test(doc)) throw new Error("the day document must show the VAT taken out of the room revenue (audit stage 4)");
   await page.getByRole("button", { name: "Close" }).first().click();
   await page.waitForTimeout(500);
 });

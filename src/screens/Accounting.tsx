@@ -44,7 +44,7 @@ type ExpenditureData = {
 };
 type PnlData = {
   month: string;
-  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; otherChargesKobo: number; otherIncomeKobo: number; creditSalesKobo: number; netKobo: number };
+  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; otherChargesKobo: number; otherIncomeKobo: number; creditSalesKobo: number; vatKobo: number; netKobo: number };
   nightsSold: number; adrKobo: number;
   expenses: { byDepartment: { department: string; kobo: number }[]; totalKobo: number };
   profitKobo: number;
@@ -54,7 +54,7 @@ type PnlData = {
 // v1's P&L screen: the year as month cards, each carrying the nights spent,
 // the month's revenue (gross), expenditure, profit and the money the desk
 // received net of refunds.
-type PnlCard = { month: string; nightsSold: number; grossKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; refundsKobo: number; totalReceivedKobo: number };
+type PnlCard = { month: string; nightsSold: number; revenueKobo: number; vatKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; refundsKobo: number; totalReceivedKobo: number };
 type PnlYearData = { year: string; months: PnlCard[] };
 // v1's KPIs screen in one read: the house tonight, the month's bookings by
 // source with the average per day, the month's transactions and orders, and
@@ -96,7 +96,7 @@ type SalesData = {
   days: { date: string; guests: number; revenueKobo: number; depositsKobo: number; expensesKobo: number }[];
   guests: SalesGuest[];
   occupancy: { totalRooms: number; occupied: number; vacant: number; occupancyRateBp: number; checkInsToday: number; checkOutsToday: number; stayOver: number };
-  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; hallKobo: number; totalKobo: number; expensesKobo: number; creditSalesKobo: number; netKobo: number };
+  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; hallKobo: number; totalKobo: number; vatKobo: number; expensesKobo: number; creditSalesKobo: number; netKobo: number };
   payments: { rows: { method: string; methodLabel: string; receivedKobo: number; refundedKobo: number }[]; totalReceivedKobo: number; totalRefundedKobo: number; totalKobo: number };
 };
 
@@ -478,6 +478,7 @@ export default function Accounting() {
       `Revenue: Total revenue,${money(sales.revenue.totalKobo)}`,
       `Revenue: Less expenses,${money(sales.revenue.expensesKobo)}`,
       `Revenue: Less credit sales,${money(sales.revenue.creditSalesKobo)}`,
+      `Revenue: of which VAT 7.5%,${money(sales.revenue.vatKobo)}`,
       `Revenue: Net income,${money(sales.revenue.netKobo)}`,
       "",
       "Payments reconciliation: Method,Received,Refunded",
@@ -753,7 +754,7 @@ export default function Accounting() {
             </div>
             <div className="mb-2 text-xs text-muted">Cash received can carry deposits taken for future stays; it is not profit. Profit earned is the month's net revenue less expenditure.</div>
             {/* v1's P&L screen: the year as month cards, each carrying the
-                nights spent, the month's revenue (gross), expenditure, profit
+                nights spent, the month's revenue net of VAT, expenditure, profit
                 and the money the desk received net of refunds. A card opens
                 that month's statement. */}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -764,7 +765,8 @@ export default function Accounting() {
                   <div className="text-sm font-semibold text-text">{monthLabel(c.month)}</div>
                   <div className="mt-1 flex items-baseline gap-3 text-xs text-muted">
                     <span>{c.nightsSold} {c.nightsSold === 1 ? "night" : "nights"} spent</span>
-                    <span>Gross {naira(c.grossKobo)}</span>
+                    <span>Revenue {naira(c.revenueKobo)}</span>
+                    <span>of which VAT 7.5% {naira(c.vatKobo)}</span>
                   </div>
                   <div className="mt-0.5 text-xs text-muted">Expenditure {naira(c.expenditureKobo)}</div>
                   <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-2">
@@ -803,6 +805,7 @@ export default function Accounting() {
             {pnlStatement.revenue.otherChargesKobo > 0 ? <Row label="Other charges" kobo={pnlStatement.revenue.otherChargesKobo} /> : null}
             <Row label="Income from other sources" kobo={pnlStatement.revenue.otherIncomeKobo} />
             <Row label="Less credit sales" kobo={-pnlStatement.revenue.creditSalesKobo} />
+            <Row label="of which VAT 7.5%" kobo={-pnlStatement.revenue.vatKobo} />
             <div className="mt-2 border-t-2 border-border pt-2">
               <Row label="Net revenue" kobo={pnlStatement.revenue.netKobo} strong />
             </div>
@@ -1069,6 +1072,7 @@ export default function Accounting() {
                     ["Total revenue", naira(sales.revenue.totalKobo)],
                     ["Less expenses", naira(sales.revenue.expensesKobo)],
                     ["Less credit sales", naira(sales.revenue.creditSalesKobo)],
+                    ["of which VAT 7.5%", naira(sales.revenue.vatKobo)],
                     ["Net income", naira(sales.revenue.netKobo)]] as const).map(([label, value], i, all) => (
                     <div key={label} className={`flex items-center justify-between border-b border-[#EEEEEE] py-1 ${i === all.length - 1 ? "border-b-2 border-[#CCCCCC] font-semibold" : ""}`}>
                       <span>{label}</span><span className="font-medium">{value}</span>
