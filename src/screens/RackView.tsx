@@ -371,7 +371,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem] xl:grid-rows-[minmax(0,1fr)]">
         <section className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-2 shrink-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -392,7 +392,8 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
           </div>
 
-          <div className="min-h-0 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
+          <div className="min-h-0 overflow-x-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
+            <div data-rack-grid className="max-h-full min-h-0 overflow-y-auto">
             {grid && (
               <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
@@ -524,6 +525,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                 </tbody>
               </table>
             )}
+            </div>
           </div>
         </section>
 

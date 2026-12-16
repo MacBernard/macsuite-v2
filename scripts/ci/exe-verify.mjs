@@ -305,6 +305,8 @@ await step("new booking", async () => {
 // room Available with the next guest still named on the card, while a room
 // whose guest arrives today reads Reserved. ----
 await step("rooms: future booking does not reserve the room", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
   const lagosTomorrow = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
   const lagosPlus3 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 3 * 86400000).toISOString().slice(0, 10);
   await page.getByText("Bookings", { exact: true }).first().click();
@@ -848,6 +850,8 @@ await step("vat exempt booking pays the net", async () => {
 await step("accounting reports", async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.waitForTimeout(800);
   await page.getByRole("button", { name: "Reports", exact: true }).first().click();
   await page.getByRole("button", { name: "Daily report" }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.waitForTimeout(1200);
@@ -911,7 +915,7 @@ await step("subscription gating", async () => {
   await page.getByRole("button", { name: "Profit & loss" }).first().click();
   await page.waitForTimeout(1200);
   const lastYear = String(new Date().getFullYear() - 1);
-  await page.getByRole("button", { name: `${lastYear} ‹` }).first().click();
+  await page.getByRole("button", { name: "Previous year" }).first().click();
   await page.waitForTimeout(1200);
   const pnlMonth = new Date().toLocaleString("en-GB", { month: "long" });
   await page.locator("button", { hasText: pnlMonth }).first().click();
@@ -1140,7 +1144,7 @@ await step("rack: the grid hugs the room rows", async () => {
   await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
   await page.waitForTimeout(800);
   const read = await page.evaluate(() => {
-    const box = document.querySelector("section div.overflow-auto");
+    const box = document.querySelector("section [data-rack-grid]");
     const rows = [...document.querySelectorAll("tr[data-room-number]")];
     if (!box || rows.length === 0) return null;
     const b = box.getBoundingClientRect();
@@ -1164,8 +1168,8 @@ await step("rack: the out-of-order chip is red, in front, and the row keeps its 
     for (let i = 0; i < 8 && el; i++) {
       el = el.parentElement;
       if (el && String(el.className).includes("radius-card")) {
-        const m = el.textContent.match(/\b(1\d{2})\b/);
-        return m ? m[1] : "";
+        const m = el.textContent.match(/(^|[^0-9])(1\d{2})([^0-9]|$)/);
+        return m ? m[2] : "";
       }
     }
     return "";
@@ -1205,7 +1209,7 @@ await step("rack: the out-of-order chip is red, in front, and the row keeps its 
   // Bring the room back in service: the chip must go and no row may move.
   await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
   await page.waitForTimeout(700);
-  const backBtn = page.locator('[class*="radius-card"]', { hasText: new RegExp("^\\s*" + roomNum + "\\b") }).getByRole("button", { name: "Back in service" }).first();
+  const backBtn = page.locator('[class*="radius-card"]', { hasText: new RegExp("^\\s*" + roomNum) }).getByRole("button", { name: "Back in service" }).first();
   if (!(await backBtn.count())) throw new Error(`room ${roomNum} does not offer Back in service after being marked out of order`);
   await backBtn.click();
   await page.waitForTimeout(700);
