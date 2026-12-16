@@ -8,9 +8,11 @@ use crate::db::{audit, lagos_today, node_id, now_utc, require_session, uuid_v7};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
-/// The desk can read the books; only a manager posts to them.
-const VIEW_ROLES: [&str; 2] = ["Manager", "Reception"];
-const POST_ROLES: [&str; 1] = ["Manager"];
+/// Benedict's privilege map (Dec 16 2026): the desk stops at the payment
+/// records; the accountant reads the books and posts to them, beside the
+/// manager. A receptionist reads no ledger.
+const VIEW_ROLES: [&str; 2] = ["Manager", "Accountant"];
+const POST_ROLES: [&str; 2] = ["Manager", "Accountant"];
 
 /// v1's departments, carried over verbatim so the books read the same way.
 pub const DEPARTMENTS: [&str; 8] = [

@@ -15,7 +15,7 @@ use macsuite_core::desk::{
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::{accounting_kpis_impl, accounting_reconciliation_impl, expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
-use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
+use macsuite_core::db::{ensure_a_manager, org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
@@ -319,4 +319,73 @@ fn menu_item_prices_are_manager_only() {
     let tok = issue_session(&conn, "reception", 1).expect("session");
     let err = menu_item_add_impl(&mut conn, json!({"name": "Shawarma", "category": "restaurant", "priceKobo": 300000}), tok).unwrap_err();
     assert!(err.contains("not allowed"), "got: {err}");
+}
+
+// ---- Benedict's privilege map (Dec 16 2026) ----
+// The receptionist rides the rack through the payment records and reads no
+// ledger; the accountant reads and posts the books and keeps the
+// organisation; only a manager touches staff accounts or hotel config.
+
+fn seed_roles(conn: &Connection) {
+    seed(conn);
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('sa1','Accountant One','acct','Accountant','x','2026-12-16T00:00:00Z')", []).unwrap();
+}
+
+#[test]
+fn accountant_reads_and_posts_the_books_but_never_administers() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed_roles(&conn);
+    let tok = issue_session(&conn, "acct", 1).expect("accountant session");
+    expenditure_list_impl(&conn, json!({}), tok.clone()).expect("the accountant reads the expenditure ledger");
+    expenditure_add_impl(&mut conn, json!({
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "description": "accountant post", "approvedBy": "acct",
+        "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3500 }]
+    }), tok.clone()).expect("the accountant posts expenditure");
+    org_add_impl(&mut conn, json!({ "name": "Acct Corp", "discountRate": 5 }), tok.clone())
+        .expect("the accountant keeps the organisations");
+    assert!(staff_add_impl(&mut conn, json!({
+        "fullName": "Nope", "username": "nope1", "role": "Reception", "password": "secret1"
+    }), tok.clone()).is_err(), "only a manager creates staff accounts");
+    assert!(menu_item_add_impl(&mut conn, json!({ "name": "Nope", "priceKobo": 100 }), tok)
+        .is_err(), "hotel configuration stays with the manager");
+}
+
+#[test]
+fn receptionist_rides_the_rack_and_reads_no_ledger() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed_roles(&conn);
+    let tok = issue_session(&conn, "reception", 1).expect("reception session");
+    assert!(expenditure_list_impl(&conn, json!({}), tok.clone()).is_err(), "a receptionist reads no ledger");
+    assert!(expenditure_add_impl(&mut conn, json!({
+        "department": "Front Desk", "category": "Stationery",
+        "description": "nope", "approvedBy": "reception",
+        "items": []
+    }), tok.clone()).is_err(), "a receptionist posts no expenditure");
+    assert!(org_add_impl(&mut conn, json!({ "name": "Nope Corp", "discountRate": 5 }), tok.clone()).is_err(), "a receptionist keeps no organisations");
+    assert!(staff_add_impl(&mut conn, json!({
+        "fullName": "Nope", "username": "nope2", "role": "Reception", "password": "secret1"
+    }), tok.clone()).is_err(), "a receptionist creates no staff accounts");
+    // The desk is still theirs: the rack and the payment records.
+    rooms_board_impl(&conn).expect("the receptionist still opens the rack");
+    payments_list_impl(&conn, json!({}), tok).expect("the receptionist sees the payment records");
+}
+
+#[test]
+fn a_database_without_a_manager_gets_its_oldest_account_promoted() {
+    let conn = open_in_memory().expect("test database opens");
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('d1','Desk One','desk1','Reception','x','2026-12-01T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('d2','Desk Two','desk2','Reception','x','2026-12-05T00:00:00Z')", []).unwrap();
+    ensure_a_manager(&conn).expect("the promotion runs");
+    let promoted: String = conn.query_row("SELECT role FROM staff WHERE username = 'desk1'", [], |r| r.get(0)).unwrap();
+    assert_eq!(promoted, "Manager", "the oldest account is promoted when no active manager exists");
+    let other: String = conn.query_row("SELECT role FROM staff WHERE username = 'desk2'", [], |r| r.get(0)).unwrap();
+    assert_eq!(other, "Reception", "only the oldest account is promoted");
+    // A database that already has a manager is left alone.
+    let conn2 = open_in_memory().expect("test database opens");
+    conn2.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('m1','The Manager','mgr1','Manager','x','2026-12-10T00:00:00Z')", []).unwrap();
+    conn2.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('r1','The Desk','rec1','Reception','x','2026-12-01T00:00:00Z')", []).unwrap();
+    ensure_a_manager(&conn2).expect("the check runs");
+    let kept: String = conn2.query_row("SELECT role FROM staff WHERE username = 'rec1'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, "Reception", "a database with a manager needs no promotion");
 }

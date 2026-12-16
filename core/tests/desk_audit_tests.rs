@@ -27,6 +27,7 @@ fn seed(conn: &Connection) {
     }
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s2','Reception One','reception','Reception','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s3','Accountant One','accountant','Accountant','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1','Test Hotel','','','','','','','','','','','','','','','12:00','{}','manual',1,'2026-12-14T00:00:00Z','2026-12-14T00:00:00Z','node1')", []).unwrap();
 }
 
@@ -839,7 +840,10 @@ fn accounting_deposit_reports_group_by_lagos_time() {
 
     // The desk can read the books; the reports are a read.
     let reception = session(&conn, "reception");
-    assert!(reports_impl(&conn, json!({ "period": "daily" }), reception).is_ok(), "reception reads the reports");
+    // The books are the accountant's and the manager's; the desk stops at the
+    // payment records (Benedict's privilege map, Dec 16 2026).
+    assert!(reports_impl(&conn, json!({ "period": "daily" }), session(&conn, "accountant")).is_ok(), "the accountant reads the reports");
+    assert!(reports_impl(&conn, json!({ "period": "daily" }), reception).is_err(), "a receptionist reads no ledger");
 
     assert!(reports_impl(&conn, json!({ "period": "weekly" }), token.clone()).is_err(), "an unknown period is refused");
 
@@ -937,9 +941,10 @@ fn accounting_sales_analysis_reads_one_lagos_day() {
     assert!(days.iter().any(|d| d["date"] == json!(today) && d["guests"] == json!(1)), "the day list carries today's business");
     assert!(days.iter().any(|d| d["date"] == json!(day(1))), "the late Lagos-midnight payment puts tomorrow on the day list");
 
-    // The desk reads; the analysis is a read.
-    let reception = session(&conn, "reception");
-    assert!(sales_analysis_impl(&conn, json!({}), reception).is_ok(), "reception reads the sales analysis");
+    // The books are the accountant's and the manager's; the desk stops at the
+    // payment records (Benedict's privilege map, Dec 16 2026).
+    assert!(sales_analysis_impl(&conn, json!({}), session(&conn, "accountant")).is_ok(), "the accountant reads the sales analysis");
+    assert!(sales_analysis_impl(&conn, json!({}), session(&conn, "reception")).is_err(), "a receptionist reads no ledger");
 
     assert!(sales_analysis_impl(&conn, json!({ "day": "16/12/2026" }), token).is_err(), "a malformed day is refused");
 }

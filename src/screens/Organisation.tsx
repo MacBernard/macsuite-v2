@@ -19,7 +19,7 @@ const emptyForm = (): Omit<Org, "id"> => ({
 });
 
 export default function Organisation({ role }: { role?: string }) {
-  const canManage = role === "Manager";
+  const canManage = role === "Manager" || role === "Accountant" || role === "Developer";
   const [rows, setRows] = useState<Org[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");

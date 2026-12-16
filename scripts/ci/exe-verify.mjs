@@ -730,6 +730,7 @@ await step("administrator staff account", async () => {
   await fillField("Full name", "Test Receptionist");
   await fillField("Username", "auditor1");
   await fillField("Password", "testpass1");
+  await page.locator("select").last().selectOption("Reception");
   await shot("administrator-form");
   await page.getByRole("button", { name: "Save account" }).first().click();
   await page.waitForTimeout(1200);
@@ -829,6 +830,45 @@ await step("rack: due-out amber, auto-close, then red", async () => {
     await shot("due-out-held-amber");
   }
 }, 120000);
+
+
+// ---- Benedict's privilege map, verified on the real exe: the
+// receptionist sees the desk through Payments and nothing above it; the
+// manager signs back in and sees everything. ----
+await step("reception privileges", async () => {
+  await page.keyboard.press("Escape");
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("auditor1");
+  await page.locator('input[type="password"]').first().fill("testpass1");
+  await shot("reception-login");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1200);
+  await shot("reception-nav");
+  const nav = await page.locator("aside").first().innerText();
+  for (const hidden of ["Accounting", "Administrator", "Organisation", "Diagnostics"]) {
+    if (new RegExp(`^\\s*${hidden}\\s*$`, "m").test(nav))
+      throw new Error(`a receptionist must not see the ${hidden} tab`);
+  }
+  for (const shown of ["Room rack", "Payments"]) {
+    if (!nav.includes(shown)) throw new Error(`a receptionist must still see the ${shown} tab`);
+  }
+}, 90000);
+
+await step("manager returns", async () => {
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1000);
+  const nav = await page.locator("aside").first().innerText();
+  if (!/^\s*Administrator\s*$/m.test(nav)) throw new Error("the manager must see the Administrator tab again");
+  if (!/^\s*Accounting\s*$/m.test(nav)) throw new Error("the manager must see the Accounting tab");
+  await shot("manager-returns");
+}, 90000);
 
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");

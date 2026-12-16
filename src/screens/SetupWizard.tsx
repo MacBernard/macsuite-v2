@@ -45,7 +45,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const [laundryItems, setLaundryItems] = useState<LaundryRow[]>(LAUNDRY_SEED.map(x => ({ ...x })));
 
-  const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Developer" }]);
+  const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Manager" }]);
 
   const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
   const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
@@ -361,7 +361,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
           {step === 5 && (
             <section>
               <h2 className="text-2xl font-semibold text-text">Staff accounts</h2>
-              <p className="mt-1 mb-6 text-sm text-muted">The first account is the developer/administrator login. Passwords are stored salted and hashed.</p>
+              <p className="mt-1 mb-6 text-sm text-muted">The first account is the hotel's manager login. Passwords are stored salted and hashed.</p>
               <div className="space-y-2">
                 {staff.map((s, i) => (
                   <div className="flex flex-wrap gap-2" key={i}>
@@ -369,7 +369,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                     <Input value={s.username} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, username: e.target.value } : x))} placeholder="Username" className="max-w-36" />
                     <Input type="password" value={s.password} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, password: e.target.value } : x))} placeholder="Password" className="max-w-36" />
                     <Select value={s.role} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, role: e.target.value } : x))} className="max-w-36">
-                      {["Developer", "Manager", "Reception", "Accounting", "Restaurant", "Laundry"].map(r => <option key={r}>{r}</option>)}
+                      {["Manager", "Accountant", "Reception", "Developer"].map(r => <option key={r}>{r}</option>)}
                     </Select>
                     {i > 0 && <Button variant="ghost" onClick={() => setStaff(staff.filter((_, j) => j !== i))}>Remove</Button>}
                   </div>

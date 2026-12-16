@@ -1,6 +1,7 @@
 import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Building2, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
+import { canOpen, canManageHotel } from "../lib/roles";
 
 export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics";
 
@@ -30,8 +31,9 @@ export function Sidebar({
   features: Record<string, boolean>;
   mode: "light" | "dark" | "system"; onMode: (m: "light" | "dark" | "system") => void;
 }) {
-  // Administration is the manager's screen; the desk does not see it.
-  const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors).filter(x => x.key !== "administrator" || role === "Manager");
+  // The sidebar opens only what the role opens (Benedict's privilege map;
+  // the backend enforces the same map on every command).
+  const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors).filter(x => canOpen(role ?? "", x.key));
   return (
     <aside className="flex h-screen w-60 shrink-0 flex-col bg-brand-hover text-brand-ink">
       <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
@@ -82,9 +84,9 @@ export function Sidebar({
             <div className="truncate text-sm font-medium">{user}</div>
             <div className="text-[10px] text-brand-ink/50">{VERSION_LABEL}</div>
           </div>
-          <button onClick={onHotelDetails} title="Hotel details (letterhead and bank details)" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
+          {canManageHotel(role ?? "") && <button onClick={onHotelDetails} title="Hotel details (letterhead and bank details)" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
             <Settings size={14} />
-          </button>
+          </button>}
           <button onClick={onExit} title="Exit" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
             <LogOut size={14} />
           </button>

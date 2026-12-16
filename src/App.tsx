@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
+import { canOpen } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
 
 type DevShot = { nav?: NavKey; openFirst?: boolean; quickBook?: boolean; doc?: string; dark?: boolean };
@@ -163,13 +164,21 @@ export default function App() {
     ];
     if (features.smartDoors) items.push({ id: "n-keycards", label: "Keycards", hint: "Front desk", run: go("keycards") });
     // Administration is the manager's screen; the desk does not see it.
-    return role === "Manager" ? items : items.filter(i => i.id !== "n-administrator");
+    // Benedict's privilege map: the palette opens only what the role opens.
+    // Actions ("a-...") are the signed-in user's own desk work.
+    return items.filter(i => !i.id.startsWith("n-") || canOpen(role, i.id.slice(2)));
   }, [features.smartDoors, role]);
 
   if (phase === "loading") {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
   }
   if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
+  // A role change (a fresh sign-in) can strand the app on a screen the role
+  // may no longer open; fall back to the rack.
+  useEffect(() => {
+    if (phase === "app" && role && !canOpen(role, nav)) setNav("rack");
+  }, [phase, role, nav]);
+
   if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];

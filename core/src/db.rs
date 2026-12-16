@@ -316,6 +316,7 @@ fn open_fresh_or_migrate(path: &std::path::Path) -> Result<Connection, String> {
 pub fn open_in_memory() -> Result<Connection, String> {
     let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     Db::prepare(&mut conn)?;
+    ensure_a_manager(&conn)?;
     crate::desk::ensure_schema(&conn)?;
     Ok(conn)
 }
@@ -324,6 +325,7 @@ impl Db {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
         let mut conn = open_fresh_or_migrate(path)?;
         Db::prepare(&mut conn)?;
+        ensure_a_manager(&conn)?;
         Ok(Db(Mutex::new(conn)))
     }
 
@@ -987,7 +989,7 @@ pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
 /// The staff accounts the app recognises. v1 carried a longer list
 /// (Administrator, Accountant, Cashier, Store Keeper); expanding it needs the
 /// role-permission map decided first, so v2 runs Manager and Reception.
-pub const STAFF_ROLES: [&str; 2] = ["Manager", "Reception"];
+pub const STAFF_ROLES: [&str; 4] = ["Manager", "Accountant", "Reception", "Developer"];
 
 /// Create a staff account. Manager-only: who can sign in is the hotel's own
 /// keys to the building, and the password is hashed with the same Argon2id
@@ -1142,7 +1144,7 @@ fn org_fields_from(payload: &Value) -> Result<(String, String, String, String, S
 }
 
 pub fn org_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(&conn, &token, &["Manager"])?;
+    let actor = require_session(&conn, &token, &["Manager", "Accountant"])?;
     let (name, phone, email, address, state, country, bps) = org_fields_from(&payload)?;
     let id = uuid_v7();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -1159,7 +1161,7 @@ pub fn org_add_impl(conn: &mut Connection, payload: Value, token: String) -> Cmd
 }
 
 pub fn org_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(&conn, &token, &["Manager"])?;
+    let actor = require_session(&conn, &token, &["Manager", "Accountant"])?;
     let id = payload["id"].as_str().unwrap_or("").to_string();
     let existing: Option<String> = conn
         .query_row("SELECT name FROM orgs WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
@@ -1227,6 +1229,52 @@ pub fn profile_smart_cards(conn: &Connection) -> bool {
 
 /// Write one audit entry (addendum SEC-2). Best-effort on the write path:
 /// callers decide whether failure is fatal.
+/// The hotel always keeps at least one active manager. Older v2 builds
+/// seeded the wizard's first account with the internal Developer role, which
+/// passes every backend check but hides the Administrator tab, and a
+/// Reception-only database has no way back in: the screen that changes roles
+/// is exactly the one it hides. Every open therefore promotes the oldest
+/// active account when no active manager exists, so the keys to the building
+/// can never be lost behind a hidden tab.
+pub fn ensure_a_manager(conn: &Connection) -> Result<(), String> {
+    let managers: i64 = conn
+        .query_row("SELECT COUNT(*) FROM staff WHERE role = 'Manager' AND deleted_at IS NULL", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if managers > 0 {
+        return Ok(());
+    }
+    let oldest: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT id, full_name, username FROM staff WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let (id, full_name, username) = match oldest {
+        Some(row) => row,
+        // A fresh database has no staff yet; the wizard creates the first account.
+        None => return Ok(()),
+    };
+    conn.execute(
+        "UPDATE staff SET role = 'Manager', updated_at = ?2 WHERE id = ?1",
+        params![id, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        conn,
+        "system",
+        "staff.promote_manager",
+        "staff",
+        &id,
+        &format!("no active manager existed on this database, so the oldest account ({username} - {full_name}) was promoted"),
+        None,
+        Some(&json!({ "role": "Manager" })),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn audit(
     conn: &Connection,
     actor: &str,

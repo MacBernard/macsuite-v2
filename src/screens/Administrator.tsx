@@ -10,7 +10,7 @@ import { Field, Input, Select } from "../components/ui/input";
 // roles. Only a manager creates or edits accounts, and the password is
 // hashed server-side, so this screen never holds one. v2 runs two roles:
 // Manager (the keys to the building) and Reception (the desk).
-const ROLES = ["Manager", "Reception"];
+const ROLES = ["Manager", "Accountant", "Reception", "Developer"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
 
