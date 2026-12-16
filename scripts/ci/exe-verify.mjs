@@ -584,7 +584,7 @@ await step("accounting expenditure", async () => {
   await page.waitForTimeout(1200);
   await shot("accounting-pnl-year");
   const pnlYearBody = await page.locator("body").innerText();
-  if (!/Total received/i.test(pnlYearBody)) throw new Error("the P&L year must show a card per month with the money the desk received");
+  if (!/Cash received/i.test(pnlYearBody)) throw new Error("the P&L year must show a card per month with the money the desk received");
   if (!/\u20a67,000\.00/.test(pnlYearBody)) throw new Error("the P&L cards must carry the month's expenditure");
   // v1's month card opens that month's statement; the current month's card
   // carries the expenditure just posted.
@@ -669,7 +669,9 @@ await step("profit and loss", async () => {
   await shot("pnl-year");
   const pnlCardsBody = await page.locator("body").innerText();
   if (!/Cash received/i.test(pnlCardsBody)) throw new Error("the year must read as month cards with the money the desk received");
-  if (!/\u20a610,000\.00/.test(pnlCardsBody)) throw new Error("the cards must carry the recorded deposits");
+  // The walk records two December deposits (the booking's \u20a610,000 and the
+  // guest card's \u20a65,000); the month card shows the aggregate, not each payment.
+  if (!/\u20a615,000\.00/.test(pnlCardsBody)) throw new Error("the cards must carry the recorded deposits");
   const pnlMonth = new Date().toLocaleString("en-GB", { month: "long" });
   await page.locator("button", { hasText: pnlMonth }).first().click();
   await page.waitForTimeout(1200);
@@ -705,6 +707,8 @@ await step("kpis", async () => {
 // ---- Reconciliation: the ledgers re-counted beside the reports, so a
 // wrong posting cannot sail through the books. ----
 await step("reconciliation", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
   await page.getByRole("button", { name: "Reconciliation" }).first().click();
   await page.waitForTimeout(1200);
   await shot("reconciliation");

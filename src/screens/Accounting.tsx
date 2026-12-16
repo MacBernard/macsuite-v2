@@ -530,7 +530,7 @@ export default function Accounting() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"]] as const).map(([k, label]) => (
+          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
