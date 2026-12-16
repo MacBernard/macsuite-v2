@@ -148,6 +148,9 @@ export const laundryServiceAdd = (payload: Record<string, unknown>) => call("lau
 export const laundryServiceUpdate = (payload: Record<string, unknown>) => call("laundry_service_update", { payload });
 export const laundryServiceDelete = (id: string) => call("laundry_service_delete", { id });
 export const chargesSummary = (category: string) => call("charges_summary", { category });
+export const licenseGenerate = (payload: Record<string, unknown>) => call("license_generate", { payload });
+export const licenseAccept = (payload: Record<string, unknown>) => call("license_accept", { payload });
+export const licensesList = () => call("licenses_list");
 export const chargeDelete = (id: string) => call("charge_delete", { id });
 
 export const housekeepingList = () => call("housekeeping_list");

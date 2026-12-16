@@ -108,6 +108,10 @@ async function fillField(label, value) {
 
 await waitCdp();
 const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+// A real license code, generated with the same HMAC scheme the backend
+// verifies (key macsuite-v2-license-key-2026, payload
+// MS2:restaurant,bar,laundry:2027-12-31). Valid until end of 2027.
+const LICENSE_CODE = "MS2:restaurant,bar,laundry:2027-12-31:e0abbe13bee9e43f0f4f3865548968a8";
 const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
 
 const browser = await chromium.connectOverCDP(CDP);
@@ -645,6 +649,27 @@ await step("service dashboards", async () => {
   body = await page.locator("body").innerText();
   if (!/Shirt CI/.test(body))
     throw new Error("the Laundry dashboard does not list the services added on the Administrator screen");
+});
+
+// ---- Benedict's correction item 7: per-module licensing. Only the
+// Developer generates a license code (that gate is covered by the Rust
+// tests); the CI login is a Manager, so this step proves acceptance on the
+// real exe: the code is typed in, the license activates, and the licenses
+// table shows the modules it activated. ----
+await step("license acceptance", async () => {
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await page.waitForTimeout(400);
+  await fillField("License code", LICENSE_CODE);
+  await shot("license-form");
+  await page.getByRole("button", { name: "Activate license" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("license-activated");
+  const body = await page.locator("body").innerText();
+  if (!/License activated/i.test(body))
+    throw new Error("accepting the license code did not activate the licensed modules");
+  if (!/Restaurant, Bar, Laundry/.test(body))
+    throw new Error("the licenses table does not show the activated modules");
 });
 
 // ---- Accounting: post an expenditure on the real exe and read it back in

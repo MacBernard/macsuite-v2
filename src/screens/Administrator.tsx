@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -16,6 +16,16 @@ const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
 type MenuItemRow = { id: string; name: string; category: string; priceKobo: number };
+type LicenseRow = { id: string; code: string; modules: string; expiresAt: string; acceptedBy: string; acceptedAt: string; active: boolean };
+
+// Benedict's correction item 7 (Dec 16 2026): features are licensed per
+// module. Only the Developer generates a license code (the backend refuses
+// everyone else); the Administrator or the Manager accepts a code by typing
+// it in, and each licensed module activates from the accepted code.
+const KNOWN_MODULES = ["restaurant", "bar", "laundry", "smartDoors"];
+const MODULE_LABELS: Record<string, string> = {
+  restaurant: "Restaurant", bar: "Bar", laundry: "Laundry", smartDoors: "Smart doors"
+};
 type LaundryRow = { id: string; name: string; service: string; priceKobo: number };
 
 const emptyForm = (): { fullName: string; username: string; role: string; password: string } => ({
@@ -249,6 +259,45 @@ export default function Administrator({ role, onOpenHotelDetails }: {
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   };
 
+  // ---- Licensing (Benedict's correction item 7): the Developer generates
+  // a code here and sends it to the hotel; the Administrator or the Manager
+  // types it in to activate the licensed modules. ----
+  const isDeveloper = role === "Developer";
+  const [licenses, setLicenses] = useState<LicenseRow[]>([]);
+  const [acceptCode, setAcceptCode] = useState("");
+  const [genModules, setGenModules] = useState<string[]>(["restaurant", "bar", "laundry"]);
+  const [genExpiry, setGenExpiry] = useState("");
+  const [generatedCode, setGeneratedCode] = useState("");
+
+  const loadLicenses = useCallback(async () => {
+    try { setLicenses((await licensesList()) as LicenseRow[]); } catch { /* the screen still opens */ }
+  }, []);
+  useEffect(() => { loadLicenses(); }, [loadLicenses]);
+
+  const toggleGenModule = (m: string) =>
+    setGenModules((prev) => (prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]));
+
+  const generateLicense = async () => {
+    setError(""); setNotice(""); setGeneratedCode("");
+    if (genModules.length === 0) { setError("Pick at least one module to license"); return; }
+    try {
+      const res = (await licenseGenerate({ modules: genModules, expiresAt: genExpiry.trim() })) as { code: string };
+      setGeneratedCode(res.code ?? "");
+      setNotice("License code generated. Copy it and send it to the hotel.");
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
+  const acceptLicense = async () => {
+    setError(""); setNotice("");
+    if (!acceptCode.trim()) { setError("Type the license code exactly as issued"); return; }
+    try {
+      const res = (await licenseAccept({ code: acceptCode.trim() })) as { modules?: string[] };
+      setNotice(`License activated: ${(res.modules ?? []).join(", ")}`);
+      setAcceptCode("");
+      await loadLicenses();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
   return (
     <div className="space-y-4">
       {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
@@ -438,6 +487,67 @@ export default function Administrator({ role, onOpenHotelDetails }: {
             <Button variant="primary" onClick={saveLaundry}>Add service</Button>
           )}
         </div>
+      </section>
+
+      <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-text">Licensing</h2>
+          <p className="text-xs text-muted">Features are licensed per module. {isDeveloper ? "Generate a code for a hotel, then they accept it here." : "Type the code the Developer issued to activate the licensed modules."}</p>
+        </div>
+
+        {isDeveloper ? (
+          <div className="space-y-2 rounded-[var(--radius-control)] border border-border p-3">
+            <div className="text-xs font-medium text-muted">Generate a license code (Developer only)</div>
+            <div className="flex flex-wrap gap-3">
+              {KNOWN_MODULES.map((m) => (
+                <label key={m} className="flex items-center gap-1.5 text-sm text-text">
+                  <input type="checkbox" checked={genModules.includes(m)} onChange={() => toggleGenModule(m)} />
+                  {MODULE_LABELS[m]}
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Expires (optional)"><Input type="date" value={genExpiry} onChange={(e) => setGenExpiry(e.target.value)} className="w-40" /></Field>
+              <Button variant="primary" onClick={generateLicense}>Generate license code</Button>
+            </div>
+            {generatedCode ? (
+              <div className="space-y-1">
+                <div className="text-xs font-medium text-muted">The code (click to select, then copy)</div>
+                <input
+                  readOnly
+                  value={generatedCode}
+                  onClick={(e) => (e.target as HTMLInputElement).select()}
+                  className="w-full rounded-[var(--radius-control)] border border-border bg-surface-2 px-2 py-1.5 font-mono text-xs text-text"
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="License code"><Input value={acceptCode} onChange={(e) => setAcceptCode(e.target.value)} placeholder="MS2:..." className="w-full max-w-md font-mono text-xs" /></Field>
+          <Button variant="primary" onClick={acceptLicense}>Activate license</Button>
+        </div>
+
+        <DataTable>
+          <thead>
+            <tr><Th>Modules</Th><Th>Expires</Th><Th>Status</Th><Th>Accepted by</Th><Th>When</Th></tr>
+          </thead>
+          <tbody>
+            {licenses.map((l) => (
+              <tr key={l.id}>
+                <Td>{l.modules.split(",").map((m) => MODULE_LABELS[m] ?? m).join(", ")}</Td>
+                <Td>{l.expiresAt || "Perpetual"}</Td>
+                <Td><Badge tone={l.active ? "occupied" : "reserved"}>{l.active ? "Active" : "Inactive"}</Badge></Td>
+                <Td>{l.acceptedBy}</Td>
+                <Td>{l.acceptedAt ? new Date(l.acceptedAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}</Td>
+              </tr>
+            ))}
+            {licenses.length === 0 ? (
+              <tr><Td className="py-6 text-center text-muted" colSpan={5}>No licenses accepted yet</Td></tr>
+            ) : null}
+          </tbody>
+        </DataTable>
       </section>
 
       <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">

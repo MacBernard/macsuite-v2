@@ -18,6 +18,7 @@ type Charge = {
 // The pick-list behind the Add-charge pane (restaurant / bar items).
 type MenuItem = { id: string; name: string; category: string; priceKobo: number };
 type LaundryItem = { id: string; name: string; service: string; priceKobo: number };
+type LicenseRow = { id: string; code: string; modules: string; expiresAt: string; acceptedBy: string; acceptedAt: string; active: boolean };
 
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
@@ -26,7 +27,7 @@ type State = {
   profile: Profile; uiMode: string;
   roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
   bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
-  housekeeping: HousekeepingTask[]; charges: Charge[]; menuItems: MenuItem[]; laundryItems: LaundryItem[];
+  housekeeping: HousekeepingTask[]; charges: Charge[]; menuItems: MenuItem[]; laundryItems: LaundryItem[]; licenses: LicenseRow[];
 };
 
 const state: State = {
@@ -50,7 +51,7 @@ const state: State = {
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ],
   rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: [],
-  housekeeping: [], charges: [], menuItems: [], laundryItems: []
+  housekeeping: [], charges: [], menuItems: [], laundryItems: [], licenses: []
 };
 
 function seed() {
@@ -850,6 +851,32 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       state.laundryItems.splice(idx, 1);
       return ok() as T;
     }
+
+    case "license_generate": {
+      const pl = p as unknown as { modules?: string[]; expiresAt?: string };
+      const mods = (pl.modules ?? []).filter(Boolean);
+      if (!mods.length) throw "Pick at least one module to license.";
+      return { code: `MS2:${mods.join(",")}:${pl.expiresAt ?? ""}:devmock`, modules: mods, expiresAt: pl.expiresAt ?? "" } as unknown as T;
+    }
+
+    case "license_accept": {
+      const code = String((p as unknown as { code?: string }).code ?? "").trim();
+      if (!code) throw "Type the license code exactly as the Developer issued it.";
+      const parts = code.split(":");
+      if (parts.length !== 4 || parts[0] !== "MS2" || !parts[1]) throw "That is not a MacSuite license code; check it against the one the Developer sent.";
+      if (parts[3] !== "devmock" && parts[3].length < 16) throw "That license code is not genuine; ask the Developer to reissue it.";
+      const mods = parts[1].split(",").map((s) => s.trim()).filter(Boolean);
+      const expiresAt = parts[2];
+      if (expiresAt && new Date(`${expiresAt}T12:00:00Z`).getTime() < Date.now()) throw "That license has expired; ask the Developer for a new one.";
+      const actor = typeof args.actor === "string" ? args.actor : "Manager";
+      const existing = state.licenses.find((l) => l.code === code);
+      if (existing) { existing.modules = mods.join(","); existing.acceptedBy = actor; existing.acceptedAt = new Date().toISOString(); existing.active = true; }
+      else state.licenses.push({ id: uuid(), code, modules: mods.join(","), expiresAt, acceptedBy: actor, acceptedAt: new Date().toISOString(), active: true });
+      return { ok: true, modules: mods, expiresAt } as unknown as T;
+    }
+
+    case "licenses_list":
+      return state.licenses.map((l) => ({ id: l.id, code: l.code, modules: l.modules, expiresAt: l.expiresAt, acceptedBy: l.acceptedBy, acceptedAt: l.acceptedAt, active: l.active })) as unknown as T;
 
     case "charges_summary": {
       const cat = p.category ?? "";

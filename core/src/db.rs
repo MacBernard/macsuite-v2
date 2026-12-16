@@ -218,6 +218,17 @@ CREATE TABLE IF NOT EXISTS charges (
   created_at TEXT NOT NULL DEFAULT '',
   __SYNC
 );
+-- Per-module licenses (Benedict, Dec 16 2026, item 7): codes the Developer
+-- generates and the Administrator or the Manager accepts on the hotel's own
+-- machine, offline. Each code is HMAC-signed and re-verified at acceptance;
+-- the row records who accepted it, when, and what it activated.
+CREATE TABLE IF NOT EXISTS licenses (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+  modules TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
+  issued_at TEXT, accepted_by TEXT NOT NULL DEFAULT '', accepted_at TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  __SYNC
+);
 -- Expenditures: money the hotel spends, posted by the desk or accounts.
 -- Every line carries its unit and quantity, and the subtotals are computed
 -- server-side in integer kobo (addendum 4.1's money rule), so the books and
@@ -1221,6 +1232,172 @@ pub fn charges_summary_impl(conn: &Connection, payload: Value, token: String) ->
         "month": { "count": month_count, "kobo": month_kobo },
         "recent": recent,
     }))
+}
+
+
+// ---- Per-module licensing (Benedict, Dec 16 2026, correction item 7):
+// the Developer alone generates license codes; the Administrator or the
+// Manager accepts one by typing it in, and each licensed module activates
+// from the accepted code. The code is HMAC-signed so a typo or a forged
+// code is refused offline, with no server round-trip. ----
+
+const LICENSE_SIGNING_KEY: &[u8] = b"macsuite-v2-license-key-2026";
+const LICENSE_MODULES: [&str; 4] = ["restaurant", "bar", "laundry", "smartDoors"];
+
+/// HMAC-SHA256 over the code's readable payload, first 16 bytes hexed. The
+/// key lives in the binary; this stops typos and casual forgeries, which is
+/// the threat model a hotel install actually faces.
+fn license_signature(payload: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut key_block = [0u8; 64];
+    key_block[..LICENSE_SIGNING_KEY.len()].copy_from_slice(LICENSE_SIGNING_KEY);
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(payload.as_bytes());
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner.finalize());
+    hex::encode(&outer.finalize()[..16])
+}
+
+/// The signed code itself: MS2:<modules>:<expiry or empty>:<signature>. The
+/// Developer generates it on their own machine; the hotel types it in.
+fn license_code(modules: &[String], expires_at: &str) -> String {
+    let payload = format!("MS2:{}:{}", modules.join(","), expires_at);
+    format!("{}:{}", payload, license_signature(&payload))
+}
+
+
+pub fn license_generate_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let username = require_session(conn, &token, &[])?;
+    // Only the Developer generates: the Administrator's every-gate pass
+    // stops here on purpose (Benedict, Dec 16 2026, item 7).
+    if staff_role(conn, &username).unwrap_or_default() != "Developer" {
+        return Err("Only the Developer generates license codes.".into());
+    }
+    let modules: Vec<String> = payload["modules"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if modules.is_empty() {
+        return Err("Pick at least one module to license.".into());
+    }
+    if modules.iter().any(|m| !LICENSE_MODULES.contains(&m.as_str())) {
+        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors).".into());
+    }
+    // Deduplicate while keeping the picked order.
+    let mut seen = std::collections::HashSet::new();
+    let modules: Vec<String> = modules.into_iter().filter(|m| seen.insert(m.clone())).collect();
+    let expires_at = payload["expiresAt"].as_str().unwrap_or("").trim().to_string();
+    if !expires_at.is_empty() {
+        chrono::NaiveDate::parse_from_str(&expires_at, "%Y-%m-%d")
+            .map_err(|_| "The expiry date must be a real date (YYYY-MM-DD), or empty for a perpetual license.".to_string())?;
+    }
+    let code = license_code(&modules, &expires_at);
+    Ok(json!({ "code": code, "modules": modules, "expiresAt": expires_at }))
+}
+
+
+/// Accept a license code: verify the signature offline, refuse an expired
+/// one, then record it with who accepted it and when. Re-accepting the same
+/// code re-records the acceptance instead of duplicating the row.
+pub fn license_accept_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(conn, &token, &["Manager"])?;
+    let code = payload["code"].as_str().unwrap_or("").trim().to_string();
+    if code.is_empty() {
+        return Err("Type the license code exactly as the Developer issued it.".into());
+    }
+    let parts: Vec<&str> = code.split(':').collect();
+    if parts.len() != 4 || parts[0] != "MS2" || parts[1].is_empty() {
+        return Err("That is not a MacSuite license code; check it against the one the Developer sent.".into());
+    }
+    let payload_str = format!("{}:{}:{}", parts[0], parts[1], parts[2]);
+    if license_signature(&payload_str) != parts[3].to_lowercase() {
+        return Err("That license code is not genuine; ask the Developer to reissue it.".into());
+    }
+    let modules: Vec<String> = parts[1]
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if modules.is_empty() || modules.iter().any(|m| !LICENSE_MODULES.contains(&m.as_str())) {
+        return Err("That license code names a module this build does not know.".into());
+    }
+    let expires_at = parts[2].to_string();
+    if !expires_at.is_empty() {
+        let expiry = chrono::NaiveDate::parse_from_str(&expires_at, "%Y-%m-%d")
+            .map_err(|_| "That license code carries a broken expiry date.".to_string())?;
+        let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d")
+            .map_err(|e| e.to_string())?;
+        if expiry < today {
+            return Err("That license has expired; ask the Developer for a new one.".into());
+        }
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row("SELECT id FROM licenses WHERE code = ?1", params![code], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let existed = existing.is_some();
+    let (id, modules_str) = match existing {
+        Some(id) => {
+            tx.execute(
+                "UPDATE licenses SET modules = ?2, expires_at = ?3, accepted_by = ?4, accepted_at = ?5, active = 1, updated_at = ?6, rev = rev + 1 WHERE id = ?1",
+                params![id, modules.join(","), expires_at, actor, now, now],
+            )
+            .map_err(|e| e.to_string())?;
+            (id, modules.join(","))
+        }
+        None => {
+            let id = uuid_v7();
+            tx.execute(
+                "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9)",
+                params![id, code, modules.join(","), expires_at, now, actor, now, now, node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+            (id, modules.join(","))
+        }
+    };
+    audit(&tx, &actor, "license.accept", "license", &id, "", None, Some(&json!({ "modules": modules_str, "expiresAt": expires_at })))?;
+    outbox(&tx, "licenses", &id, if existed { "update" } else { "insert" }, &json!({}))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id, "modules": modules, "expiresAt": expires_at }))
+}
+
+
+pub fn licenses_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    require_session(conn, &token, &MENU_SERVICE_ROLES)?;
+    let mut stmt = conn
+        .prepare("SELECT id, code, modules, expires_at, accepted_by, accepted_at, active FROM licenses ORDER BY accepted_at DESC, id DESC")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Value> = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "code": r.get::<_, String>(1)?,
+                "modules": r.get::<_, String>(2)?,
+                "expiresAt": r.get::<_, String>(3)?,
+                "acceptedBy": r.get::<_, String>(4)?,
+                "acceptedAt": r.get::<_, String>(5)?,
+                "active": r.get::<_, i64>(6)? != 0,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Array(rows))
 }
 
 

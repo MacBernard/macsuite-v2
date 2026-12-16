@@ -105,6 +105,21 @@ pub fn charges_summary(db: tauri::State<Db>, payload: Value, token: String) -> C
     charges_summary_impl(&conn, payload, token)
 }
 #[tauri::command]
+pub fn license_generate(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    license_generate_impl(&conn, payload, token)
+}
+#[tauri::command]
+pub fn license_accept(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    license_accept_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn licenses_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    licenses_list_impl(&conn, token)
+}
+#[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     room_add_impl(&mut conn, number, type_name, token)
