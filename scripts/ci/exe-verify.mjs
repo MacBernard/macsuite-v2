@@ -1394,6 +1394,60 @@ await step("housekeeping role: task list and room marks, everything else view-on
   await shot("housekeeping-manager-back");
 }, 120000);
 
+// ---- Correction list #4 item 2, on the real exe: the service roles.
+// The manager mints a waiter and a bartender, the bartender signs in and
+// lands straight on the POS with only the POS tab, scoped to the Bar. ----
+await step("service roles: bartender signs in on the POS, bar outlet only", async () => {
+  await page.getByRole("button", { name: "Add staff" }).first().click();
+  await fillField("Full name", "Test Waiter");
+  await fillField("Username", "waiter1");
+  await fillField("Password", "waiter-pass-1");
+  await page.locator("select").last().selectOption("Waiter");
+  await page.getByRole("button", { name: "Save account" }).first().click();
+  await page.getByRole("heading", { name: "Add staff" }).first().waitFor({ state: "hidden", timeout: 8000 });
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Add staff" }).first().click();
+  await fillField("Full name", "Test Bartender");
+  await fillField("Username", "bartender1");
+  await fillField("Password", "bar-pass-1");
+  await page.locator("select").last().selectOption("Bartender");
+  await page.getByRole("button", { name: "Save account" }).first().click();
+  await page.getByRole("heading", { name: "Add staff" }).first().waitFor({ state: "hidden", timeout: 8000 });
+  await page.waitForTimeout(300);
+  const listed = await page.locator("body").innerText();
+  if (!/bartender1/.test(listed)) throw new Error("the minted bartender account must appear in the staff list");
+  // Sign in as the bartender: the POS is the only tab and the opening
+  // screen.
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("bartender1");
+  await page.locator('input[type="password"]').first().fill("bar-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("POS").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1000);
+  await shot("service-roles-landing");
+  const nav = await page.locator("aside").first().innerText();
+  for (const hidden of ["Room rack", "Housekeeping", "Payments", "Accounting", "Administrator"]) {
+    if (nav.includes(hidden)) throw new Error(`a bartender must not see the ${hidden} tab`);
+  }
+  if (!nav.includes("POS")) throw new Error("a bartender must see the POS tab");
+  const body = await page.locator("body").innerText();
+  // The Bar outlet is the fixed scope: the bar label stands alone, no
+  // restaurant switch exists to press.
+  if (!/\bbar\b/i.test(body)) throw new Error("the bartender's POS must show the Bar outlet label");
+  const restaurantSwitch = await page.getByRole("button", { name: "restaurant" }).count();
+  if (restaurantSwitch !== 0) throw new Error("a bartender must have no restaurant switch on the POS");
+  // Sign the manager back in; the following steps read from the desk.
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await shot("service-roles-manager-back");
+}, 90000);
+
 // ---- The last-day grace notice (correction item 2; v1's
 // ShowGracePeriodNotice): a license expiring today pops the renewal
 // warning on the Accounting section. ----

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer } from "lucide-react";
 import {
+  laundryServicesList,
   menuItemsList,
   posDocketCreate,
   posDocketGet,
@@ -33,7 +34,7 @@ import { cn, fmtDateTime, naira, toKobo, todayStr } from "../lib/utils";
 // saved total posts to the guest's bill, which the docket header says.
 // Stock control lands in its own later stage (docs/pos-stage1-plan.md).
 
-type Division = "restaurant" | "bar";
+type Division = "restaurant" | "bar" | "laundry";
 type DocketItem = { id: string; name: string; unitKobo: number; qty: number; lineKobo: number };
 type DocketPayment = { id: string; method: string; amountKobo: number; details: string; receivedBy: string; receivedAt: string };
 type Docket = {
@@ -49,6 +50,18 @@ type ListRow = Omit<Docket, "items" | "payments"> & { itemCount: number };
 type PaymentRow = { id: string; docketId: string; docketNo: string; division: string; method: string; amountKobo: number; details: string; receivedBy: string; receivedAt: string };
 type ServicePoint = { bookingId: string; code: string; guestName: string; roomId: string; roomNumber: string };
 type MenuItem = { id: string; name: string; category?: string; priceKobo: number };
+
+// The service roles' outlets inside the POS (correction list #4 item 2): a
+// waiter works the restaurant, the bartender the bar, the laundry attendant
+// laundry, and the cashier covers both restaurant and bar and can switch
+// between the two. The backend refuses anything outside these on every
+// POS command.
+const SERVICE_OUTLETS: Record<string, Division[]> = {
+  Waiter: ["restaurant"],
+  Cashier: ["restaurant", "bar"],
+  Bartender: ["bar"],
+  "Laundry attendant": ["laundry"],
+};
 
 const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale", transfer: "Transfer" };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -68,7 +81,13 @@ const statusChip = (s: string) => {
 };
 
 export default function PosScreen({ role }: { role: string }) {
-  const [division, setDivision] = useState<Division>("restaurant");
+  // The bartender auto-opens on the Bar and the laundry attendant on
+  // laundry (correction list #4 item 2); everyone else opens on the
+  // restaurant.
+  const [division, setDivision] = useState<Division>(
+    role === "Bartender" ? "bar" : role === "Laundry attendant" ? "laundry" : "restaurant"
+  );
+  const outlets: Division[] = SERVICE_OUTLETS[role] ?? ["restaurant", "bar", "laundry"];
   const [tab, setTab] = useState<"order" | "records">("order");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -122,15 +141,24 @@ export default function PosScreen({ role }: { role: string }) {
     (async () => {
       setLoading(true);
       try {
-        const [p, m, pts, rows] = await Promise.all([
+        const [p, m, pts, rows, laundry] = await Promise.all([
           profileGet() as unknown as Promise<Profile>,
           menuItemsList() as unknown as Promise<MenuItem[]>,
           posServicePoints() as unknown as Promise<ServicePoint[]>,
           posDocketsList({}) as unknown as Promise<ListRow[]>,
+          // Laundry orders take their lines from the laundry price list
+          // (correction list #4 item 2), not from the menu items.
+          laundryServicesList() as unknown as Promise<Record<string, unknown>[]>,
         ]);
         if (!alive) return;
         setProfile(p);
-        setMenu(m);
+        const laundryMenu: MenuItem[] = (laundry ?? []).map((r) => ({
+          id: String(r.id ?? ""),
+          name: String(r.name ?? ""),
+          category: "laundry",
+          priceKobo: Number(r.priceKobo ?? r.price_kobo ?? 0),
+        }));
+        setMenu([...(m as MenuItem[]), ...laundryMenu]);
         setPoints(pts);
         setDockets(rows);
         setError("");
@@ -359,7 +387,7 @@ export default function PosScreen({ role }: { role: string }) {
                 newOrderType === o ? "border-brand bg-brand-soft text-brand-text" : "border-border text-muted hover:bg-surface-2",
               )}
             >
-              {o === "dine_in" ? "Dine-in" : "Room service"}
+              {division === "laundry" ? (o === "dine_in" ? "Drop-off" : "Room pickup") : o === "dine_in" ? "Dine-in" : "Room service"}
             </button>
           ))}
         </div>
@@ -395,7 +423,7 @@ export default function PosScreen({ role }: { role: string }) {
     <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
       <div className="flex items-center justify-between">
         <div className="text-sm font-semibold text-text">Dockets</div>
-        <div className="text-[11px] text-muted">{orderedDockets.length} in {division === "restaurant" ? "restaurant" : "bar"}</div>
+        <div className="text-[11px] text-muted">{orderedDockets.length} in {division}</div>
       </div>
       <div className="mt-2 max-h-[420px] space-y-1 overflow-y-auto">
         {orderedDockets.length === 0 ? (
@@ -437,7 +465,7 @@ export default function PosScreen({ role }: { role: string }) {
           </div>
           <div className="mt-0.5 text-xs text-muted">
             {current.customerType === "in_house"
-              ? `${current.guestName}${current.roomNumber ? ` · room ${current.roomNumber}` : ""}${current.orderType === "room_service" ? " · room service" : " · dine-in"}`
+              ? `${current.guestName}${current.roomNumber ? ` · room ${current.roomNumber}` : ""}${current.orderType === "room_service" ? (division === "laundry" ? " · room pickup" : " · room service") : division === "laundry" ? " · drop-off" : " · dine-in"}`
               : `${current.guestName || "Walk-in"} · dine-in`}
             {" · opened by "}
             {current.createdBy}
@@ -740,20 +768,28 @@ export default function PosScreen({ role }: { role: string }) {
             </button>
           ))}
         </div>
-        <div className="flex gap-1 rounded-[var(--radius-control)] border border-border p-0.5">
-          {(["restaurant", "bar"] as const).map((dv) => (
-            <button
-              key={dv}
-              onClick={() => setDivision(dv)}
-              className={cn(
-                "rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium capitalize",
-                division === dv ? "bg-brand text-brand-ink" : "text-muted hover:bg-surface-2",
-              )}
-            >
-              {dv}
-            </button>
-          ))}
-        </div>
+        {outlets.length > 1 ? (
+          <div className="flex gap-1 rounded-[var(--radius-control)] border border-border p-0.5">
+            {outlets.map((dv) => (
+              <button
+                key={dv}
+                onClick={() => setDivision(dv)}
+                className={cn(
+                  "rounded-[var(--radius-control)] px-3 py-1.5 text-xs font-medium capitalize",
+                  division === dv ? "bg-brand text-brand-ink" : "text-muted hover:bg-surface-2",
+                )}
+              >
+                {dv}
+              </button>
+            ))}
+          </div>
+        ) : (
+          // A single-outlet role (waiter, bartender, laundry attendant) has
+          // nothing to switch: their outlet shows as a fixed label.
+          <div className="rounded-[var(--radius-control)] border border-border px-3 py-1.5 text-xs font-medium capitalize text-muted">
+            {outlets[0]}
+          </div>
+        )}
       </div>
 
       {error ? (

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO, accountingGate } from "./api";
 import { applyTheme, type Mode } from "./theme";
-import { canOpen } from "./lib/roles";
+import { canOpen, isServiceRole } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
 
 type DevShot = { nav?: NavKey; openFirst?: boolean; quickBook?: boolean; doc?: string; dark?: boolean };
@@ -160,7 +160,9 @@ export default function App() {
   // A role change (a fresh sign-in) can strand the app on a screen the role
   // may no longer open; fall back to the rack.
   useEffect(() => {
-    if (phase === "app" && role && !canOpen(role, nav)) setNav("rack");
+    // A service role (correction list #4 item 2) opens the point of sale, its
+    // only screen; every other role falls back to the rack.
+    if (phase === "app" && role && !canOpen(role, nav)) setNav(isServiceRole(role) ? "pos" : "rack");
   }, [phase, role, nav]);
 
   // Benedict's correction item 2 (Dec 16 2026): the Accounting section is

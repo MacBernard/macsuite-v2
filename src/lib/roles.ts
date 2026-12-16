@@ -31,10 +31,26 @@ export const NAV_ROLES: Record<string, string[]> = {
   restaurant: ["Administrator", "Manager", "Developer"],
   bar: ["Administrator", "Manager", "Developer"],
   laundry: ["Administrator", "Manager", "Developer"],
-  // The point of sale rides with the service dashboards: the people who run
-  // the hotel and the builder (Benedict, Dec 16 2026).
-  pos: ["Administrator", "Manager", "Developer"],
+  // The point of sale: the people who run the hotel, the builder, and the
+  // four service roles (correction list #4 item 2), who work nothing but it.
+  pos: ["Administrator", "Manager", "Developer", "Waiter", "Cashier", "Bartender", "Laundry attendant"],
 };
+
+// The service roles' outlets inside the POS (correction list #4 item 2): a
+// waiter works the restaurant, the bartender the bar and auto-opens on it,
+// the laundry attendant stays on laundry, and the cashier covers both
+// restaurant and bar and can switch between the two. The backend enforces
+// the same rule on every POS command.
+export const SERVICE_OUTLETS: Record<string, string[]> = {
+  Waiter: ["restaurant"],
+  Cashier: ["restaurant", "bar"],
+  Bartender: ["bar"],
+  "Laundry attendant": ["laundry"],
+};
+
+export function isServiceRole(role: string): boolean {
+  return Object.prototype.hasOwnProperty.call(SERVICE_OUTLETS, role);
+}
 
 export function canOpen(role: string, key: string): boolean {
   return (NAV_ROLES[key] ?? ALL).includes(role);
@@ -51,6 +67,10 @@ export function canManageHotel(role: string): boolean {
 // command; the dropdowns use the same ranks so they never even offer it.
 export const ROLE_RANK: Record<string, number> = {
   Housekeeping: 0,
+  Waiter: 0,
+  Cashier: 0,
+  Bartender: 0,
+  "Laundry attendant": 0,
   Reception: 1,
   Accountant: 2,
   Manager: 3,

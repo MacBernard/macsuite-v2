@@ -11,15 +11,67 @@
 //! docs/pos-stage1-plan.md).
 
 pub use crate::db::CmdResult;
-use crate::db::{audit, node_id, now_utc, require_session, uuid_v7};
+use crate::db::{audit, node_id, now_utc, require_session, staff_role, uuid_v7};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const DESK_ROLES: [&str; 4] = ["Administrator", "Manager", "Accountant", "Reception"];
+// Every POS command (correction list #4 item 2): the desk plus the four
+// service roles. A service role stays inside its own outlets through the
+// outlet rule below; voiding stays desk-only.
+const POS_ROLES: [&str; 9] = [
+    "Administrator", "Manager", "Accountant", "Reception", "Developer",
+    "Waiter", "Cashier", "Bartender", "Laundry attendant",
+];
 const ADMIN_ROLES: [&str; 2] = ["Administrator", "Manager"];
 
 fn valid_division(v: &str) -> bool {
-    v == "restaurant" || v == "bar"
+    v == "restaurant" || v == "bar" || v == "laundry"
+}
+
+/// The service-role outlet rule (correction list #4 item 2): a waiter works
+/// the restaurant, the bartender the bar, the laundry attendant laundry, and
+/// the cashier covers both restaurant and bar. The desk roles and the
+/// Developer work every outlet.
+fn outlet_ok(role: &str, division: &str) -> bool {
+    match role {
+        "Administrator" | "Manager" | "Accountant" | "Reception" | "Developer" => true,
+        "Waiter" => division == "restaurant",
+        "Cashier" => division == "restaurant" || division == "bar",
+        "Bartender" => division == "bar",
+        "Laundry attendant" => division == "laundry",
+        _ => false,
+    }
+}
+
+fn require_outlet(role: &str, division: &str) -> Result<(), String> {
+    if outlet_ok(role, division) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Your role does not cover the {} outlet",
+            match division {
+                "restaurant" => "Restaurant",
+                "bar" => "Bar",
+                _ => "Laundry",
+            }
+        ))
+    }
+}
+
+/// The signed-in role behind a POS command, for the outlet rule.
+fn actor_role(conn: &Connection, actor: &str) -> Result<String, String> {
+    staff_role(conn, actor)
+        .ok_or_else(|| "Sign in again: this account is no longer active".to_string())
+}
+
+fn docket_division(conn: &Connection, docket_id: &str) -> Result<String, String> {
+    conn.query_row(
+        "SELECT division FROM pos_dockets WHERE id = ?1",
+        params![docket_id],
+        |r| r.get(0),
+    )
+    .map_err(|_| "Docket not found".to_string())
 }
 
 /// Naira for error messages only; the ledger itself is always kobo.
@@ -278,11 +330,13 @@ pub fn docket_json(conn: &Connection, id: &str) -> Result<Value, String> {
 /// POS-<YYMM>-<seq> in hotel-local (Lagos) months, the receipt number rides
 /// on it (RCP-…).
 pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let division = payload["division"].as_str().unwrap_or("").to_string();
     if !valid_division(&division) {
-        return Err("Division must be Restaurant or Bar".into());
+        return Err("Division must be Restaurant, Bar or Laundry".into());
     }
+    require_outlet(&role, &division)?;
     let customer = payload["customerType"].as_str().unwrap_or("").to_string();
     if customer != "walk_in" && customer != "in_house" {
         return Err("Customer type must be Walk-in or In-house".into());
@@ -395,8 +449,10 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
 /// line rather than doubling rows. The item may be a menu item or an ad-hoc
 /// line the desk types in (both v1 allowed).
 pub fn pos_docket_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
+    require_outlet(&role, &docket_division(conn, &docket_id)?)?;
     let name = payload["name"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() {
         return Err("The item needs a name".into());
@@ -455,8 +511,10 @@ pub fn pos_docket_item_add_impl(conn: &mut Connection, payload: Value, token: St
 
 /// Set a line's quantity; zero removes the line.
 pub fn pos_docket_item_set_qty_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
+    require_outlet(&role, &docket_division(conn, &docket_id)?)?;
     let item_id = payload["itemId"].as_str().ok_or("Item is required")?.to_string();
     let qty = payload["qty"].as_i64().unwrap_or(-1);
     if qty < 0 {
@@ -486,8 +544,10 @@ pub fn pos_docket_item_set_qty_impl(conn: &mut Connection, payload: Value, token
 
 /// Remove a line entirely (soft delete; the docket stays).
 pub fn pos_docket_item_remove_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
+    require_outlet(&role, &docket_division(conn, &docket_id)?)?;
     let item_id = payload["itemId"].as_str().ok_or("Item is required")?.to_string();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     ensure_open(&tx, &docket_id)?;
@@ -506,8 +566,10 @@ pub fn pos_docket_item_remove_impl(conn: &mut Connection, payload: Value, token:
 /// Set the docket's percentage discount (whole percents, as v1's Discount
 /// button did). The naira amount is derived server-side, never typed.
 pub fn pos_docket_set_discount_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
+    require_outlet(&role, &docket_division(conn, &docket_id)?)?;
     let pct_f = payload["pct"].as_f64().unwrap_or(-1.0);
     if !(0.0..=100.0).contains(&pct_f) {
         return Err("Discount must be between 0 and 100 percent".into());
@@ -530,7 +592,9 @@ pub fn pos_docket_set_discount_impl(conn: &mut Connection, payload: Value, token
 /// Save the docket: totals recompute and, for in-house, the folio charge is
 /// posted or re-posted. At least one item is required.
 pub fn pos_docket_save_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
+    require_outlet(&role, &docket_division(conn, &id)?)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     ensure_open(&tx, &id)?;
     let items: i64 = tx
@@ -589,8 +653,10 @@ pub fn pos_docket_void_impl(conn: &mut Connection, id: String, reason: String, t
 /// payment cannot exceed the balance due; the docket becomes paid when the
 /// payments cover the total.
 pub fn pos_payment_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
+    require_outlet(&role, &docket_division(conn, &docket_id)?)?;
     let method = payload["method"].as_str().unwrap_or("").to_string();
     if method != "cash" && method != "pos" && method != "transfer" {
         return Err("Method must be Cash, Point of Sale or Transfer".into());

@@ -1509,7 +1509,7 @@ pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
 /// 2026, correction list #4 item 1) sits below Reception: interactive rights
 /// only on the housekeeping tab and the room status marks, view-only
 /// everywhere else.
-pub const STAFF_ROLES: [&str; 6] = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping"];
+pub const STAFF_ROLES: [&str; 10] = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
 
 /// The strict privilege order (Benedict, Dec 16 2026): nobody assigns a
 /// privilege higher than their own, and nobody edits an account at or above
@@ -1517,9 +1517,11 @@ pub const STAFF_ROLES: [&str; 6] = ["Administrator", "Manager", "Accountant", "R
 /// Administrator; an Administrator can never mint or manage a Developer.
 fn role_rank(role: &str) -> u8 {
     match role {
-        // Housekeeping is the least-privileged account (correction list #4
-        // item 1): it sits below Reception, so any desk role can mint one.
-        "Housekeeping" => 0,
+        // Housekeeping and the four service roles (correction list #4 items
+        // 1 and 2) are the least-privileged accounts: they sit below
+        // Reception, so any desk role can mint them, and they can never
+        // mint anything themselves.
+        "Housekeeping" | "Waiter" | "Cashier" | "Bartender" | "Laundry attendant" => 0,
         "Reception" => 1,
         "Accountant" => 2,
         "Manager" => 3,

@@ -369,7 +369,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                     <Input value={s.username} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, username: e.target.value } : x))} placeholder="Username" className="max-w-36" />
                     <Input type="password" value={s.password} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, password: e.target.value } : x))} placeholder="Password" className="max-w-36" />
                     <Select value={s.role} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, role: e.target.value } : x))} className="max-w-36">
-                      {["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping"].map(r => <option key={r}>{r}</option>)}
+                      {["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"].map(r => <option key={r}>{r}</option>)}
                     </Select>
                     {i > 0 && <Button variant="ghost" onClick={() => setStaff(staff.filter((_, j) => j !== i))}>Remove</Button>}
                   </div>
