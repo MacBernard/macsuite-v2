@@ -202,7 +202,7 @@ export default function App() {
         </header>
 
         <main className="min-w-0 flex-1 overflow-y-auto p-6">
-          {nav === "rack" && <RackView hotelName={hotelName} refreshKey={refreshKey} onQuickBook={p => {
+          {nav === "rack" && <RackView refreshKey={refreshKey} onQuickBook={p => {
             // A reservation's card lives in Reservations; a stay's card in Bookings.
             if ("openBookingId" in p) { setNav(p.nav === "reservations" ? "reservations" : "bookings"); setBookingPrefill(p); }
             else { setNav("bookings"); setBookingPrefill(p); }

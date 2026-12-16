@@ -3,7 +3,7 @@ import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../ap
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { bookingExtend, bookingMove } from "../api";
-import { addDays, dateLabel, fmtLongDate, fmtDateTime, naira, todayStr } from "../lib/utils";
+import { DAY_LABELS, addDays, dateLabel, fmtDateTime, naira, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 
@@ -45,10 +45,17 @@ type BarDrag = {
   previewRoomId: string | null;
 };
 
-export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotelName: string; onQuickBook: (p: NewBookingPrefill) => void; refreshKey: number }) {
+export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p: NewBookingPrefill) => void; refreshKey: number }) {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [grid, setGrid] = useState<RackGrid | null>(null);
   const [days, setDays] = useState(14);
+  // Rack date control: the month calendar card replaces the old hotel-name
+  // card. `focus` is the date the rack starts from (today until a calendar
+  // pick moves it); calY/calM is the month the card displays, so browsing
+  // months never moves the rack until a date is picked.
+  const [focus, setFocus] = useState(todayStr());
+  const [calY, setCalY] = useState(() => Number(todayStr().slice(0, 4)));
+  const [calM, setCalM] = useState(() => Number(todayStr().slice(5, 7)) - 1);
   // Dragging across free nights books the whole range: the press point is
   // the check-in, the drop point the last night of the stay.
   const [dragFrom, setDragFrom] = useState<{ roomId: string; idx: number } | null>(null);
@@ -73,11 +80,34 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
   const [memoDraft, setMemoDraft] = useState("");
   const today = todayStr();
 
+  // Calendar card cells: blanks for the first week's leading days, then one
+  // ISO date per day of the displayed month (noon-UTC arithmetic, same rule
+  // as addDays, so no zone shift).
+  const calCells = useMemo(() => {
+    const first = new Date(Date.UTC(calY, calM, 1));
+    const len = new Date(Date.UTC(calY, calM + 1, 0)).getUTCDate();
+    const cells: (string | null)[] = [];
+    for (let i = 0; i < first.getUTCDay(); i++) cells.push(null);
+    for (let d = 1; d <= len; d++) {
+      cells.push(calY + "-" + String(calM + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0"));
+    }
+    return cells;
+  }, [calY, calM]);
+  const calLabel = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(Date.UTC(calY, calM, 1)));
+  const fmtFocus = (iso: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(iso + "T12:00:00Z"));
+  const calStep = (n: number) => {
+    const m = calM + n;
+    setCalM(((m % 12) + 12) % 12);
+    if (m < 0) setCalY(calY - 1);
+    if (m > 11) setCalY(calY + 1);
+  };
+
   const load = async () => {
     setStats((await dashboardStats()) as DashboardStats);
-    setGrid((await rackGrid(today, days)) as RackGrid);
+    setGrid((await rackGrid(focus, days)) as RackGrid);
   };
-  useEffect(() => { load(); }, [days, refreshKey]);
+  useEffect(() => { load(); }, [days, focus, refreshKey]);
   useEffect(() => { (async () => setMemos((await memoList()) as Memo[]))(); }, []);
 
   const tiles = [
@@ -343,14 +373,18 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <section className="min-w-0">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
-            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
+          <div className="mb-2 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Due out</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-ooo" /> Checked out</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-ooo/40" /> Needs cleaning</span>
+            </div>
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
               <span className="hidden min-w-0 max-w-full xl:inline text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
@@ -495,8 +529,23 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
         <aside className="space-y-4">
           <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
-            <div className="text-sm font-semibold text-text">{hotelName}</div>
-            <div className="text-xs text-muted">{fmtLongDate()} · WAT</div>
+            <div className="mb-2 flex items-center justify-between">
+              <button aria-label="Previous month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(-1)}>‹</button>
+              <div className="text-sm font-semibold text-text">{calLabel}</div>
+              <button aria-label="Next month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(1)}>›</button>
+            </div>
+            <div className="mb-1 grid grid-cols-7 text-center text-[10px] uppercase tracking-wide text-muted">
+              {DAY_LABELS.map(l => <div key={l}>{l.slice(0, 2)}</div>)}
+            </div>
+            <div className="grid grid-cols-7 gap-y-0.5 text-center text-xs">
+              {calCells.map((iso, i) => iso === null ? <div key={"b" + i} /> : (
+                <button key={iso} onClick={() => setFocus(iso)}
+                  className={`tnum mx-auto w-7 rounded-full py-1 ${iso === focus ? "bg-brand font-semibold text-brand-ink" : iso === today ? "border border-brand font-semibold text-brand" : "text-text hover:bg-brand-soft"}`}>
+                  {Number(iso.slice(8))}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 text-[11px] text-muted">Rack from {fmtFocus(focus)} · pick a date to move it</div>
           </div>
           <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
