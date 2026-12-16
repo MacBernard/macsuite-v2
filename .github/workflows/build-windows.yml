@@ -33,11 +33,10 @@ jobs:
           shared-key: "macsuite-v2-core"
 
       - name: Run core tests (database, billing, booking, migration)
-        run: cargo test --manifest-path core/Cargo.toml
+        run: cargo test --no-fail-fast --manifest-path core/Cargo.toml
 
   build-windows:
     name: Windows x64 Tauri 2 Build
-    needs: test-linux
     runs-on: windows-latest
     timeout-minutes: 60
 
