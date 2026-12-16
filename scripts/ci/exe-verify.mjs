@@ -592,6 +592,37 @@ async function bookDueOutGuest(room) {
   await page.waitForTimeout(900);
 }
 
+// ---- Benedict's correction items 4 and 5: the Administrator, the Manager
+// and the Developer manage the restaurant and bar menu and the laundry
+// services on the Administrator screen. The CI desk login is a Manager, so
+// these steps prove the widened gate on the real exe: before Dec 16 only an
+// Administrator could add a menu item. ----
+await step("menu prices control", async () => {
+  await page.getByText("Administrator", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await fillField("Item", "Jollof rice CI");
+  await fillField("Price (naira)", "3500");
+  await shot("menu-prices");
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("menu-prices-added");
+  const body = await page.locator("body").innerText();
+  if (!/Jollof rice CI/.test(body))
+    throw new Error("the added menu item does not appear in the Restaurant and bar menu list");
+});
+
+await step("laundry services control", async () => {
+  await fillField("Laundry item", "Shirt CI");
+  await fillField("Price per service", "500");
+  await shot("laundry-prices");
+  await page.getByRole("button", { name: "Add service" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("laundry-prices-added");
+  const body = await page.locator("body").innerText();
+  if (!/Shirt CI/.test(body))
+    throw new Error("the added laundry service does not appear in the Laundry services list");
+});
+
 // ---- Accounting: post an expenditure on the real exe and read it back in
 // the month's list and the profit-and-loss statement. ----
 await step("accounting expenditure", async () => {

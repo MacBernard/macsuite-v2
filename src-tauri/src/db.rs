@@ -75,6 +75,31 @@ pub fn menu_item_delete(db: tauri::State<Db>, id: String, token: String) -> CmdR
     menu_item_delete_impl(&mut conn, id, token)
 }
 #[tauri::command]
+pub fn menu_item_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    menu_item_update_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn laundry_services_list(db: tauri::State<Db>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    laundry_services_list_impl(&conn)
+}
+#[tauri::command]
+pub fn laundry_service_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    laundry_service_add_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn laundry_service_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    laundry_service_update_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn laundry_service_delete(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    laundry_service_delete_impl(&mut conn, id, token)
+}
+#[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     room_add_impl(&mut conn, number, type_name, token)

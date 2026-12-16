@@ -465,10 +465,16 @@ pub fn terminal_code(conn: &Connection) -> String {
 
 pub type CmdResult<T> = Result<T, String>;
 
-/// Who may add rooms and change rates or menu prices: the Administrator
-/// only. The manager runs the hotel but does not add rooms or set rates
-/// (Benedict, Dec 16 2026); the Developer passes every gate regardless.
+/// Who may add rooms and change rates: the Administrator only. The manager
+/// runs the hotel but does not add rooms or set rates (Benedict,
+/// Dec 16 2026); the Developer passes every gate regardless.
 const ADMIN_ROLES: [&str; 1] = ["Administrator"];
+
+/// Who may manage the restaurant and bar menu and the laundry services with
+/// their prices: the Administrator, the Manager and the Developer
+/// (Benedict, Dec 16 2026, correction items 4 and 5). Rooms and rates stay
+/// Administrator-only; the hotel's selling prices are the manager's to run.
+const MENU_SERVICE_ROLES: [&str; 3] = ["Administrator", "Manager", "Developer"];
 
 /// What the Diagnostics screen shows: which build is running and exactly
 /// which schema vintage this database is on, so a support question ("is the
@@ -946,9 +952,10 @@ pub fn menu_items_list_impl(conn: &Connection) -> CmdResult<Value> {
 
 
 pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    // Prices are rate-bearing configuration: the manager sets them,
-    // reception picks from them (the same gate room types use).
-    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    // Prices are rate-bearing configuration: the Administrator, the Manager
+    // and the Developer keep them current; the desk picks from them
+    // (Benedict, Dec 16 2026, correction item 4).
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let name = payload["name"].as_str().unwrap_or("").trim().to_string();
     let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
     let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
@@ -996,8 +1003,184 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
 }
 
 
+/// Edit one menu item by id: rename it, move it between restaurant and bar,
+/// or reprice it. Re-adding the same name+category only reprices; this is
+/// the command for a real edit.
+pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
+    let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
+    if id.is_empty() { return Err("Menu item not found".into()); }
+    if name.is_empty() {
+        return Err("The item name is required.".into());
+    }
+    if price_kobo <= 0 {
+        return Err("The item price must be greater than zero.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let exists: i64 = tx
+        .query_row("SELECT COUNT(*) FROM menu_items WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists == 0 {
+        return Err("Menu item not found".into());
+    }
+    let dup: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM menu_items WHERE name = ?1 AND category = ?2 AND id != ?3",
+            params![name, category, id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if dup > 0 {
+        return Err("Another item already carries this name in this category.".into());
+    }
+    tx.execute(
+        "UPDATE menu_items SET name = ?2, category = ?3, price_kobo = ?4, updated_at = ?5, rev = rev + 1 WHERE id = ?1",
+        params![id, name, category, price_kobo, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
+    outbox(&tx, "menu_items", &id, "update", &json!({ "name": name }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
+}
+
+
+// ---- Laundry services: the hotel's wash-and-press price list; the same
+// three roles manage it as the menu (Benedict, Dec 16 2026, item 5) ----
+
+pub fn laundry_services_list_impl(conn: &Connection) -> CmdResult<Value> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, service, price_kobo FROM laundry_items ORDER BY service, name")
+        .map_err(|e| e.to_string())?;
+    let items: Vec<Value> = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "service": r.get::<_, String>(2)?,
+                "priceKobo": r.get::<_, i64>(3)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::Array(items))
+}
+
+
+/// Re-adding the same item name for the same service reprices it instead of
+/// duplicating, exactly like the menu's add command.
+pub fn laundry_service_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let service = payload["service"].as_str().unwrap_or("Wash").trim().to_string();
+    let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
+    if name.is_empty() {
+        return Err("The laundry item name is required.".into());
+    }
+    if price_kobo <= 0 {
+        return Err("The service price must be greater than zero.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT id FROM laundry_items WHERE name = ?1 AND service = ?2",
+            params![name, service],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let existed = existing.is_some();
+    let id = match existing {
+        Some(id) => {
+            tx.execute(
+                "UPDATE laundry_items SET price_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+                params![id, price_kobo, now],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+        None => {
+            let id = uuid_v7();
+            tx.execute(
+                "INSERT INTO laundry_items (id, name, service, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, name, service, price_kobo, now, node_id(&tx)],
+            )
+            .map_err(|e| e.to_string())?;
+            id
+        }
+    };
+    audit(&tx, &actor, "laundry_item.upsert", "laundry_item", &id, "",
+        None, Some(&json!({ "name": name, "service": service, "priceKobo": price_kobo })))?;
+    outbox(&tx, "laundry_items", &id, if existed { "update" } else { "insert" }, &json!({ "name": name }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "id": id, "name": name, "service": service, "priceKobo": price_kobo }))
+}
+
+
+/// Edit one laundry item by id: rename it, change its service, or reprice it.
+pub fn laundry_service_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let service = payload["service"].as_str().unwrap_or("Wash").trim().to_string();
+    let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
+    if id.is_empty() { return Err("Laundry service not found".into()); }
+    if name.is_empty() {
+        return Err("The laundry item name is required.".into());
+    }
+    if price_kobo <= 0 {
+        return Err("The service price must be greater than zero.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let exists: i64 = tx
+        .query_row("SELECT COUNT(*) FROM laundry_items WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists == 0 {
+        return Err("Laundry service not found".into());
+    }
+    let dup: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM laundry_items WHERE name = ?1 AND service = ?2 AND id != ?3",
+            params![name, service, id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if dup > 0 {
+        return Err("Another laundry item already carries this name for this service.".into());
+    }
+    tx.execute(
+        "UPDATE laundry_items SET name = ?2, service = ?3, price_kobo = ?4, updated_at = ?5, rev = rev + 1 WHERE id = ?1",
+        params![id, name, service, price_kobo, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "laundry_item.update", "laundry_item", &id, "", None, Some(&json!({ "name": name, "service": service, "priceKobo": price_kobo })))?;
+    outbox(&tx, "laundry_items", &id, "update", &json!({ "name": name }))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "id": id, "name": name, "service": service, "priceKobo": price_kobo }))
+}
+
+
+pub fn laundry_service_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let n = tx.execute("DELETE FROM laundry_items WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("Laundry service not found".into());
+    }
+    audit(&tx, &actor, "laundry_item.delete", "laundry_item", &id, "", None, None)?;
+    outbox(&tx, "laundry_items", &id, "delete", &json!({}))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
 pub fn menu_item_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
-    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let n = tx.execute("DELETE FROM menu_items WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
     if n == 0 {

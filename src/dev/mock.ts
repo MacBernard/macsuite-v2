@@ -17,6 +17,7 @@ type Charge = {
 
 // The pick-list behind the Add-charge pane (restaurant / bar items).
 type MenuItem = { id: string; name: string; category: string; priceKobo: number };
+type LaundryItem = { id: string; name: string; service: string; priceKobo: number };
 
 let uid = 0;
 const uuid = () => `dev-${(++uid).toString().padStart(4, "0")}`;
@@ -25,7 +26,7 @@ type State = {
   profile: Profile; uiMode: string;
   roomTypes: RoomType[]; rooms: Room[]; guests: Guest[]; bookings: Booking[];
   bookingRooms: BookingRoom[]; keycards: Keycard[]; payments: Payment[]; memos: Memo[];
-  housekeeping: HousekeepingTask[]; charges: Charge[]; menuItems: MenuItem[];
+  housekeeping: HousekeepingTask[]; charges: Charge[]; menuItems: MenuItem[]; laundryItems: LaundryItem[];
 };
 
 const state: State = {
@@ -49,7 +50,7 @@ const state: State = {
     { id: uuid(), name: "Diplomatic Suite", rateKobo: toKobo(41125) }
   ],
   rooms: [], guests: [], bookings: [], bookingRooms: [], keycards: [], payments: [], memos: [],
-  housekeeping: [], charges: [], menuItems: []
+  housekeeping: [], charges: [], menuItems: [], laundryItems: []
 };
 
 function seed() {
@@ -791,6 +792,62 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       const idx = state.menuItems.findIndex((i) => i.id === args.id);
       if (idx < 0) throw "Menu item not found";
       state.menuItems.splice(idx, 1);
+      return ok() as T;
+    }
+
+    case "menu_item_update": {
+      const pl = p as unknown as Record<string, unknown>;
+      const id = String(pl.id ?? "");
+      const name = String(pl.name ?? "").trim();
+      const category = String(pl.category ?? "restaurant");
+      const priceKobo = Number(pl.priceKobo ?? 0);
+      const item = state.menuItems.find((i) => i.id === id);
+      if (!item) throw "Menu item not found";
+      if (!name) throw "The item name is required.";
+      if (!(priceKobo > 0)) throw "The item price must be greater than zero.";
+      if (state.menuItems.some((i) => i.id !== id && i.name === name && i.category === category))
+        throw "Another item already carries this name in this category.";
+      item.name = name; item.category = category; item.priceKobo = priceKobo;
+      return { id, name, category, priceKobo } as unknown as T;
+    }
+
+    case "laundry_services_list":
+      return state.laundryItems.map((i) => ({ id: i.id, name: i.name, service: i.service, priceKobo: i.priceKobo })) as unknown as T;
+
+    case "laundry_service_add": {
+      const pl = p as unknown as Record<string, unknown>;
+      const name = String(pl.name ?? "").trim();
+      const service = String(pl.service ?? "Wash").trim();
+      const priceKobo = Number(pl.priceKobo ?? 0);
+      if (!name) throw "The laundry item name is required.";
+      if (!(priceKobo > 0)) throw "The service price must be greater than zero.";
+      const existing = state.laundryItems.find((i) => i.name === name && i.service === service);
+      if (existing) { existing.priceKobo = priceKobo; return { id: existing.id, name, service, priceKobo } as unknown as T; }
+      const item: LaundryItem = { id: uuid(), name, service, priceKobo };
+      state.laundryItems.push(item);
+      return item as unknown as T;
+    }
+
+    case "laundry_service_update": {
+      const pl = p as unknown as Record<string, unknown>;
+      const id = String(pl.id ?? "");
+      const name = String(pl.name ?? "").trim();
+      const service = String(pl.service ?? "Wash").trim();
+      const priceKobo = Number(pl.priceKobo ?? 0);
+      const item = state.laundryItems.find((i) => i.id === id);
+      if (!item) throw "Laundry service not found";
+      if (!name) throw "The laundry item name is required.";
+      if (!(priceKobo > 0)) throw "The service price must be greater than zero.";
+      if (state.laundryItems.some((i) => i.id !== id && i.name === name && i.service === service))
+        throw "Another laundry item already carries this name for this service.";
+      item.name = name; item.service = service; item.priceKobo = priceKobo;
+      return { id, name, service, priceKobo } as unknown as T;
+    }
+
+    case "laundry_service_delete": {
+      const idx = state.laundryItems.findIndex((i) => i.id === args.id);
+      if (idx < 0) throw "Laundry service not found";
+      state.laundryItems.splice(idx, 1);
       return ok() as T;
     }
 

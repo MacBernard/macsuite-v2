@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -15,6 +15,8 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
+type MenuItemRow = { id: string; name: string; category: string; priceKobo: number };
+type LaundryRow = { id: string; name: string; service: string; priceKobo: number };
 
 const emptyForm = (): { fullName: string; username: string; role: string; password: string } => ({
   fullName: "", username: "", role: "Reception", password: ""
@@ -160,6 +162,93 @@ export default function Administrator({ role, onOpenHotelDetails }: {
     }
   };
 
+  // ---- Benedict's correction items 4 and 5 (Dec 16 2026): the restaurant
+  // and bar menu and the laundry services with their prices. This screen
+  // already opens only to the Administrator, the Manager and the Developer;
+  // the backend enforces the same gate on every command. ----
+  const [menuItems, setMenuItems] = useState<MenuItemRow[]>([]);
+  const [menuName, setMenuName] = useState("");
+  const [menuCat, setMenuCat] = useState("restaurant");
+  const [menuPrice, setMenuPrice] = useState("");
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
+  const [laundry, setLaundry] = useState<LaundryRow[]>([]);
+  const [laundryName, setLaundryName] = useState("");
+  const [laundryService, setLaundryService] = useState("Wash");
+  const [laundryPrice, setLaundryPrice] = useState("");
+  const [editingLaundryId, setEditingLaundryId] = useState<string | null>(null);
+
+  const loadMenu = useCallback(async () => {
+    try { setMenuItems((await menuItemsList()) as MenuItemRow[]); } catch { /* the screen still opens */ }
+  }, []);
+  const loadLaundry = useCallback(async () => {
+    try { setLaundry((await laundryServicesList()) as LaundryRow[]); } catch { /* the screen still opens */ }
+  }, []);
+  useEffect(() => { loadMenu(); loadLaundry(); }, [loadMenu, loadLaundry]);
+
+  const saveMenuItem = async () => {
+    const amt = Number(menuPrice.replace(/[^0-9.]/g, ""));
+    if (!menuName.trim()) { setError("Give the item a name"); return; }
+    if (!(amt > 0)) { setError("Give the item's price in naira"); return; }
+    try {
+      if (editingMenuId) {
+        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100) });
+        setNotice("Menu item updated");
+      } else {
+        await menuItemAdd({ name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100) });
+        setNotice(`${menuName.trim()} added to the menu`);
+      }
+      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice("");
+      await loadMenu();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
+  const openMenuEdit = (r: MenuItemRow) => {
+    setEditingMenuId(r.id); setMenuName(r.name); setMenuCat(r.category); setMenuPrice(String(r.priceKobo / 100));
+    setNotice(""); setError("");
+  };
+
+  const removeMenuItem = async (r: MenuItemRow) => {
+    setError(""); setNotice("");
+    try {
+      await menuItemDelete(r.id);
+      setNotice(`${r.name} removed from the menu`);
+      if (editingMenuId === r.id) setEditingMenuId(null);
+      await loadMenu();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
+  const saveLaundry = async () => {
+    const amt = Number(laundryPrice.replace(/[^0-9.]/g, ""));
+    if (!laundryName.trim()) { setError("Give the laundry item a name"); return; }
+    if (!(amt > 0)) { setError("Give the service price in naira"); return; }
+    try {
+      if (editingLaundryId) {
+        await laundryServiceUpdate({ id: editingLaundryId, name: laundryName.trim(), service: laundryService, priceKobo: Math.round(amt * 100) });
+        setNotice("Laundry service updated");
+      } else {
+        await laundryServiceAdd({ name: laundryName.trim(), service: laundryService, priceKobo: Math.round(amt * 100) });
+        setNotice(`${laundryName.trim()} added to the laundry price list`);
+      }
+      setEditingLaundryId(null); setLaundryName(""); setLaundryService("Wash"); setLaundryPrice("");
+      await loadLaundry();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
+  const openLaundryEdit = (r: LaundryRow) => {
+    setEditingLaundryId(r.id); setLaundryName(r.name); setLaundryService(r.service || "Wash"); setLaundryPrice(String(r.priceKobo / 100));
+    setNotice(""); setError("");
+  };
+
+  const removeLaundry = async (r: LaundryRow) => {
+    setError(""); setNotice("");
+    try {
+      await laundryServiceDelete(r.id);
+      setNotice(`${r.name} removed from the laundry price list`);
+      if (editingLaundryId === r.id) setEditingLaundryId(null);
+      await loadLaundry();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  };
+
   return (
     <div className="space-y-4">
       {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
@@ -252,6 +341,104 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           </div>
         </section>
       ) : null}
+
+      <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-text">Restaurant and bar menu</h2>
+          <p className="text-xs text-muted">The pick-list the desk charges guests from. The Administrator, the Manager and the Developer keep it current.</p>
+        </div>
+        <DataTable>
+          <thead>
+            <tr><Th>Item</Th><Th>Category</Th><Th>Price</Th><Th></Th></tr>
+          </thead>
+          <tbody>
+            {menuItems.map((r) => (
+              <tr key={r.id}>
+                <Td>{r.name}</Td>
+                <Td>{r.category === "bar" ? "Bar" : "Restaurant"}</Td>
+                <Td>₦{(r.priceKobo / 100).toLocaleString()}</Td>
+                <Td>
+                  <div className="flex justify-end gap-3">
+                    <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openMenuEdit(r)}>Edit</button>
+                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => removeMenuItem(r)}>Remove</button>
+                  </div>
+                </Td>
+              </tr>
+            ))}
+            {menuItems.length === 0 ? (
+              <tr><Td className="py-6 text-center text-muted" colSpan={4}>No menu items yet</Td></tr>
+            ) : null}
+          </tbody>
+        </DataTable>
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Item"><Input value={menuName} onChange={(e) => setMenuName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
+          <Field label="Category">
+            <Select value={menuCat} onChange={(e) => setMenuCat(e.target.value)}>
+              <option value="restaurant">Restaurant</option>
+              <option value="bar">Bar</option>
+            </Select>
+          </Field>
+          <Field label="Price (naira)"><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+          {editingMenuId ? (
+            <>
+              <Button variant="primary" onClick={saveMenuItem}>Save changes</Button>
+              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); }}>Cancel edit</Button>
+            </>
+          ) : (
+            <Button variant="primary" onClick={saveMenuItem}>Add item</Button>
+          )}
+        </div>
+      </section>
+
+      <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-text">Laundry services</h2>
+          <p className="text-xs text-muted">The hotel's wash-and-press price list. The Administrator, the Manager and the Developer keep it current.</p>
+        </div>
+        <DataTable>
+          <thead>
+            <tr><Th>Item</Th><Th>Service</Th><Th>Price</Th><Th></Th></tr>
+          </thead>
+          <tbody>
+            {laundry.map((r) => (
+              <tr key={r.id}>
+                <Td>{r.name}</Td>
+                <Td>{r.service}</Td>
+                <Td>₦{(r.priceKobo / 100).toLocaleString()}</Td>
+                <Td>
+                  <div className="flex justify-end gap-3">
+                    <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openLaundryEdit(r)}>Edit</button>
+                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => removeLaundry(r)}>Remove</button>
+                  </div>
+                </Td>
+              </tr>
+            ))}
+            {laundry.length === 0 ? (
+              <tr><Td className="py-6 text-center text-muted" colSpan={4}>No laundry services yet</Td></tr>
+            ) : null}
+          </tbody>
+        </DataTable>
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Laundry item"><Input value={laundryName} onChange={(e) => setLaundryName(e.target.value)} placeholder="e.g. Shirt" className="w-44" /></Field>
+          <Field label="Service">
+            <Select value={laundryService} onChange={(e) => setLaundryService(e.target.value)}>
+              <option>Wash</option>
+              <option>Iron</option>
+              <option>Wash &amp; Iron</option>
+              <option>Dry clean</option>
+            </Select>
+          </Field>
+          <Field label="Price per service"><Input value={laundryPrice} onChange={(e) => setLaundryPrice(e.target.value)} placeholder="e.g. 500" className="w-28" /></Field>
+          {editingLaundryId ? (
+            <>
+              <Button variant="primary" onClick={saveLaundry}>Save changes</Button>
+              <Button variant="ghost" onClick={() => { setEditingLaundryId(null); setLaundryName(""); setLaundryService("Wash"); setLaundryPrice(""); }}>Cancel edit</Button>
+            </>
+          ) : (
+            <Button variant="primary" onClick={saveLaundry}>Add service</Button>
+          )}
+        </div>
+      </section>
 
       <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
