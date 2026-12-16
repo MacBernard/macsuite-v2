@@ -343,15 +343,15 @@ export default function RackView({ hotelName, onQuickBook, refreshKey }: { hotel
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <section className="min-w-0">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">Room rack</h2>
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-occupied" /> Staying</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Reserved</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-reserved" /> Due out</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-room-ooo" /> Checked out</span>
               <span className="inline-flex items-center gap-1"><span className="h-2.5 w-4 rounded-sm border border-black/10 bg-ooo/40" /> Needs cleaning</span>
-              <span className="hidden xl:inline whitespace-nowrap text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
+              <span className="hidden min-w-0 max-w-full xl:inline text-[11px]">drag free nights for a range · drag a reservation to another room or date · drag any bar's right edge to grow or shrink the stay</span>
               <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded-[var(--radius-control)] border border-border bg-surface px-2 py-1">
                 {[7, 14, 21, 31].map(d => <option key={d} value={d}>{d} days</option>)}
               </select>

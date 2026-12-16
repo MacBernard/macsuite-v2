@@ -784,6 +784,34 @@ await step("payments tab", async () => {
   if (!/Received by/i.test(body)) throw new Error("the ledger must show who received each payment");
 });
 
+
+// ---- The rack's legend + drag-hint row: it must wrap, never slide the
+// date selector under the right-hand cards (Benedict's Dec 16 rack
+// review, correction 3). ----
+await step("rack: legend row stays inside the rack column", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  const read = await page.evaluate(() => {
+    const sel = document.querySelector("section select");
+    if (!sel) return null;
+    const row = sel.parentElement;
+    const section = sel.closest("section");
+    const r = sel.getBoundingClientRect();
+    const sec = section.getBoundingClientRect();
+    return {
+      selectInside: r.right <= sec.right + 1 && r.left >= sec.left - 1,
+      rowScrolls: row.scrollWidth > row.clientWidth + 1,
+      sectionScrolls: section.scrollWidth > section.clientWidth + 1
+    };
+  });
+  if (!read) throw new Error("the rack date selector was not found on the page");
+  if (!read.selectInside) throw new Error("the date selector sits outside the rack column: the legend row still overflows (screenshot rack-legend-overflow)");
+  if (read.rowScrolls) throw new Error("the legend row scrolls horizontally instead of wrapping (screenshot rack-legend-overflow)");
+  await shot("rack-legend-row");
+});
+
 await step("rack: due-out amber, auto-close, then red", async () => {
   let amberRoom = null;
   for (const room of ["102", "103"]) {
