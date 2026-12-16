@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingKpis, accountingReconciliation, accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingKpis, accountingReconciliation, accountingReports, creditCollectionAdd, creditSaleAdd, creditSaleList, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -48,13 +48,17 @@ type PnlData = {
   nightsSold: number; adrKobo: number;
   expenses: { byDepartment: { department: string; kobo: number }[]; totalKobo: number };
   profitKobo: number;
-  deposits: { cashKobo: number; posKobo: number; transferKobo: number; totalKobo: number };
+  deposits: { cashKobo: number; posKobo: number; transferKobo: number; totalKobo: number; collectionsKobo: number };
   payoutsKobo: number;
 };
 // v1's P&L screen: the year as month cards, each carrying the nights spent,
 // the month's revenue (gross), expenditure, profit and the money the desk
 // received net of refunds.
-type PnlCard = { month: string; nightsSold: number; revenueKobo: number; vatKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; refundsKobo: number; totalReceivedKobo: number };
+type PnlCard = { month: string; nightsSold: number; revenueKobo: number; vatKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; collectionsKobo: number; refundsKobo: number; totalReceivedKobo: number };
+// Credit sales (audit stage 6): a sale posted on credit to an organisation,
+// settled later through collections; the statement reads these ledgers.
+type CreditSale = { id: string; organisation: string; description: string; amountKobo: number; day: string; collectedKobo: number; outstandingKobo: number };
+type CreditData = { month: string; entries: CreditSale[]; salesKobo: number; collectedKobo: number; outstandingKobo: number };
 type PnlYearData = { year: string; months: PnlCard[] };
 // v1's KPIs screen in one read: the house tonight, the month's bookings by
 // source with the average per day, the month's transactions and orders, and
@@ -226,7 +230,7 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
 export default function Accounting() {
-  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis" | "sales" | "recon">("expenditures");
+  const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("expenditures");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [rprofile, setRprofile] = useState<Profile | null>(null);
@@ -238,6 +242,16 @@ export default function Accounting() {
   const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
   const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);
   const [kpis, setKpis] = useState<KpisData | null>(null);
+  const [credit, setCredit] = useState<CreditData | null>(null);
+  const [openCredit, setOpenCredit] = useState(false);
+  const [csOrg, setCsOrg] = useState("");
+  const [csDesc, setCsDesc] = useState("");
+  const [csAmount, setCsAmount] = useState("");
+  const [csDay, setCsDay] = useState(todayStr());
+  const [collectSale, setCollectSale] = useState<CreditSale | null>(null);
+  const [colAmount, setColAmount] = useState("");
+  const [colMethod, setColMethod] = useState("cash");
+  const [colDay, setColDay] = useState(todayStr());
   const [recon, setRecon] = useState<ReconData | null>(null);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
@@ -317,6 +331,22 @@ export default function Accounting() {
     })();
     return () => { alive = false; };
   }, [view, month, salesDay]);
+
+  // The credit ledger reads on its own: opening the tab or moving the
+  // month refetches the month's credit sales and collections.
+  useEffect(() => {
+    if (view !== "credit") return;
+    let alive = true;
+    (async () => {
+      try {
+        const d = (await creditSaleList({ month })) as unknown as CreditData;
+        if (alive) setCredit(d);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, month]);
 
   // The P&L reads on its own: opening the tab or moving the year refetches
   // the year of month cards; opening a card fetches that month's statement.
@@ -526,6 +556,35 @@ export default function Accounting() {
     URL.revokeObjectURL(url);
   };
 
+  const saveCreditSale = async () => {
+    try {
+      const amountKobo = toKobo(csAmount || "0");
+      if (amountKobo <= 0) { setError("Amount must be greater than zero"); return; }
+      await creditSaleAdd({ organisation: csOrg.trim(), description: csDesc.trim(), amountKobo, day: csDay });
+      setNotice(`Credit sale for ${csOrg.trim()} posted`);
+      setOpenCredit(false); setCsOrg(""); setCsDesc(""); setCsAmount(""); setCsDay(todayStr());
+      const d = (await creditSaleList({ month })) as unknown as CreditData;
+      setCredit(d);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveCollection = async () => {
+    if (!collectSale) return;
+    try {
+      const amountKobo = toKobo(colAmount || "0");
+      if (amountKobo <= 0) { setError("Amount must be greater than zero"); return; }
+      await creditCollectionAdd({ saleId: collectSale.id, amountKobo, method: colMethod, day: colDay });
+      setNotice(`Collection of ${naira(amountKobo)} recorded for ${collectSale.organisation}`);
+      setCollectSale(null); setColAmount("");
+      const d = (await creditSaleList({ month })) as unknown as CreditData;
+      setCredit(d);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const rev = pnl?.revenue;
 
   return (
@@ -535,7 +594,7 @@ export default function Accounting() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
+          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["credit", "Credit sales"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
@@ -547,6 +606,7 @@ export default function Accounting() {
           <span className="min-w-36 text-center text-sm font-medium">{monthLabel(month)}</span>
           <Button variant="ghost" size="sm" disabled={month >= thisMonth()} onClick={() => setMonth(m => shiftMonth(m, 1))} aria-label="Next month">›</Button>
           {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)}>New expenditure</Button> : null}
+          {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)}>New credit sale</Button> : null}
         </div>
       </div>
 
@@ -624,6 +684,45 @@ export default function Accounting() {
         </>
       ) : null}
 
+
+      {view === "credit" && credit ? (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Tile label="Credit sales" value={naira(credit.salesKobo)} sub={monthLabel(credit.month)} />
+            <Tile label="Collected" value={naira(credit.collectedKobo)} sub="money the desk received" />
+            <Tile label="Outstanding" value={naira(credit.outstandingKobo)} sub="still to collect" />
+          </div>
+          <DataTable>
+            <thead>
+              <tr>
+                <Th>Organisation</Th>
+                <Th>Description</Th>
+                <Th className="text-right">Amount</Th>
+                <Th className="text-right">Collected</Th>
+                <Th className="text-right">Outstanding</Th>
+                <Th>Date posted</Th>
+                <Th></Th>
+              </tr>
+            </thead>
+            <tbody>
+              {credit.entries.map((s) => (
+                <tr key={s.id}>
+                  <Td>{s.organisation}</Td>
+                  <Td className="max-w-56">{s.description || "\u2014"}</Td>
+                  <Td className="text-right">{naira(s.amountKobo)}</Td>
+                  <Td className="text-right">{naira(s.collectedKobo)}</Td>
+                  <Td className="text-right font-medium">{naira(s.outstandingKobo)}</Td>
+                  <Td>{dayLabel(s.day)}</Td>
+                  <Td>{s.outstandingKobo > 0 ? <Button size="sm" variant="ghost" onClick={() => { setCollectSale(s); setColAmount(""); }}>Record collection</Button> : null}</Td>
+                </tr>
+              ))}
+              {credit.entries.length === 0 ? (
+                <tr><Td className="py-8 text-center text-muted" colSpan={7}>No credit sale posted for {monthLabel(credit.month)}</Td></tr>
+              ) : null}
+            </tbody>
+          </DataTable>
+        </div>
+      ) : null}
 
       {view === "reports" ? (
         <>
@@ -828,12 +927,13 @@ export default function Accounting() {
             <Row label="Cash" kobo={pnlStatement.deposits.cashKobo} />
             <Row label="Transfer" kobo={pnlStatement.deposits.transferKobo} />
             <Row label="Point of Sale" kobo={pnlStatement.deposits.posKobo} />
+            {pnlStatement.deposits.collectionsKobo > 0 ? <Row label="Collections on credit sales" kobo={pnlStatement.deposits.collectionsKobo} /> : null}
             <div className="mt-2 border-t-2 border-border pt-2">
               <Row label="Total deposits" kobo={pnlStatement.deposits.totalKobo} strong />
             </div>
             <Row label="Payouts / refunds" kobo={pnlStatement.payoutsKobo} />
             <div className="mt-2 border-t-2 border-border pt-2">
-              <Row label="Cash received (deposits less refunds)" kobo={pnlStatement.deposits.totalKobo - pnlStatement.payoutsKobo} strong />
+              <Row label="Cash received (deposits, collections less refunds)" kobo={pnlStatement.deposits.totalKobo + pnlStatement.deposits.collectionsKobo - pnlStatement.payoutsKobo} strong />
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <Tile label="Room nights sold" value={String(pnlStatement.nightsSold)} sub="this month" />
@@ -1237,6 +1337,39 @@ export default function Accounting() {
         </div>
       ) : null}
 
+      <Drawer open={openCredit} onOpenChange={setOpenCredit} title="New credit sale" subtitle={`Posted by ${sessionUser() || "the desk"}`}>
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Organisation"><Input value={csOrg} onChange={e => setCsOrg(e.target.value)} placeholder="Who the sale is on credit to" /></Field>
+            <Field label="Date posted"><Input type="date" value={csDay} onChange={e => setCsDay(e.target.value)} /></Field>
+            <Field label="Amount"><Input value={csAmount} onChange={e => setCsAmount(e.target.value)} placeholder="e.g. 5000" /></Field>
+          </div>
+          <Field label="Description"><Input value={csDesc} onChange={e => setCsDesc(e.target.value)} placeholder="What was sold on credit" /></Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setOpenCredit(false)}>Close</Button>
+            <Button variant="primary" onClick={saveCreditSale}>Save credit sale</Button>
+          </div>
+        </div>
+      </Drawer>
+      <Drawer open={!!collectSale} onOpenChange={(o) => { if (!o) setCollectSale(null); }} title={`Record collection: ${collectSale?.organisation ?? ""}`} subtitle="Money the desk received against this credit sale">
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Amount"><Input value={colAmount} onChange={e => setColAmount(e.target.value)} placeholder={collectSale ? `Outstanding ${naira(collectSale.outstandingKobo)}` : ""} /></Field>
+            <Field label="Date"><Input type="date" value={colDay} onChange={e => setColDay(e.target.value)} /></Field>
+          </div>
+          <Field label="Method">
+            <Select value={colMethod} onChange={e => setColMethod(e.target.value)}>
+              <option value="cash">Cash</option>
+              <option value="pos">Point of Sale</option>
+              <option value="transfer">Transfer</option>
+            </Select>
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setCollectSale(null)}>Close</Button>
+            <Button variant="primary" onClick={saveCollection}>Save collection</Button>
+          </div>
+        </div>
+      </Drawer>
       <Drawer open={openNew} onOpenChange={setOpenNew} title="New expenditure" subtitle={`Posted by ${sessionUser() || "the desk"}`}>
         <div className="space-y-3">
           <div className="flex justify-end">

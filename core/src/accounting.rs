@@ -241,6 +241,160 @@ pub fn expenditure_list_impl(conn: &Connection, payload: Value, token: String) -
     }))
 }
 
+
+/// Credit sales (audit stage 6, Fo's design under Benedict's Dec 16 2026
+/// decision): a sale posted on credit to an organisation, settled later
+/// through collections. The books stay report-level like v1: no journals;
+/// the statement reads these ledgers directly. A credit sale reduces the
+/// month's earned revenue, and a collection is money the desk actually
+/// received.
+
+pub fn credit_sale_add_impl(conn: &mut Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let actor = require_session(&conn, &token, &POST_ROLES)?;
+    let organisation = payload["organisation"].as_str().unwrap_or("").trim().to_string();
+    if organisation.is_empty() {
+        return Err("Organisation is required".into());
+    }
+    let description = payload["description"].as_str().unwrap_or("").trim().to_string();
+    let amount = payload["amountKobo"].as_i64().unwrap_or(0);
+    if amount <= 0 {
+        return Err("Amount must be greater than zero".into());
+    }
+    let day = {
+        let d = payload["day"].as_str().unwrap_or("").trim().to_string();
+        let d = if d.is_empty() { lagos_today() } else { d };
+        chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d")
+            .map_err(|_| "Date must be YYYY-MM-DD".to_string())?;
+        d
+    };
+    let id = uuid_v7();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO credit_sales (id, organisation, description, amount_kobo, day, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?6,?7)",
+        params![id, organisation, description, amount, day, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "credit_sale.add",
+        "credit_sale",
+        &id,
+        payload["reason"].as_str().unwrap_or(""),
+        None,
+        Some(&payload),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id }))
+}
+
+pub fn credit_sale_list_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let _actor = require_session(&conn, &token, &VIEW_ROLES)?;
+    let month = month_param(&payload);
+    if month.is_empty() {
+        return Err("Month must be YYYY-MM".into());
+    }
+    let like = format!("{}-%", month);
+    let mut stmt = conn
+        .prepare(
+            "SELECT s.id, s.organisation, s.description, s.amount_kobo, s.day,
+                    COALESCE((SELECT SUM(c.amount_kobo) FROM credit_collections c WHERE c.sale_id = s.id AND c.deleted_at IS NULL), 0)
+             FROM credit_sales s
+             WHERE s.deleted_at IS NULL AND s.day LIKE ?1
+             ORDER BY s.day DESC, s.created_at DESC, s.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let mapped = stmt
+        .query_map(params![like], |r| {
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    let mut sales_kobo: i64 = 0;
+    let mut collected_kobo: i64 = 0;
+    for row in mapped {
+        let (id, organisation, description, amount, day, collected) = row.map_err(|e| e.to_string())?;
+        sales_kobo += amount;
+        collected_kobo += collected;
+        entries.push(json!({
+            "id": id, "organisation": organisation, "description": description,
+            "amountKobo": amount, "day": day, "collectedKobo": collected,
+            "outstandingKobo": amount - collected
+        }));
+    }
+    Ok(json!({
+        "month": month, "entries": entries,
+        "salesKobo": sales_kobo, "collectedKobo": collected_kobo,
+        "outstandingKobo": sales_kobo - collected_kobo
+    }))
+}
+
+pub fn credit_collection_add_impl(conn: &mut Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let actor = require_session(&conn, &token, &POST_ROLES)?;
+    let sale_id = payload["saleId"].as_str().unwrap_or("").trim().to_string();
+    if sale_id.is_empty() {
+        return Err("A credit sale is required".into());
+    }
+    let amount = payload["amountKobo"].as_i64().unwrap_or(0);
+    if amount <= 0 {
+        return Err("Amount must be greater than zero".into());
+    }
+    let method = payload["method"].as_str().unwrap_or("cash").trim().to_string();
+    if !["cash", "pos", "transfer"].contains(&method.as_str()) {
+        return Err("Method must be cash, pos or transfer".into());
+    }
+    let day = {
+        let d = payload["day"].as_str().unwrap_or("").trim().to_string();
+        let d = if d.is_empty() { lagos_today() } else { d };
+        chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d")
+            .map_err(|_| "Date must be YYYY-MM-DD".to_string())?;
+        d
+    };
+    let total: i64 = conn
+        .query_row(
+            "SELECT amount_kobo FROM credit_sales WHERE id = ?1 AND deleted_at IS NULL",
+            params![sale_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "Credit sale not found".to_string())?;
+    let collected: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM credit_collections WHERE sale_id = ?1 AND deleted_at IS NULL",
+            params![sale_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if amount > total - collected {
+        return Err("Collection is more than the sale's outstanding balance".into());
+    }
+    let id = uuid_v7();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO credit_collections (id, sale_id, amount_kobo, method, day, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?6,?6,?7)",
+        params![id, sale_id, amount, method, day, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "credit_collection.add",
+        "credit_collection",
+        &id,
+        payload["reason"].as_str().unwrap_or(""),
+        None,
+        Some(&payload),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "id": id }))
+}
+
 /// The month's profit-and-loss statement (v1's P&L screen): revenue by
 /// division from the booking calendar and the posted charges, departmental
 /// expenses from the expenditure ledger, deposits by method from the
@@ -299,10 +453,27 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
     let laundry = *charges.get("laundry").unwrap_or(&0);
     let other_charges = *charges.get("other").unwrap_or(&0);
 
-    // Income from other sources and credit sales are not tracked in v2
-    // yet: the statement shows them as an honest zero, never a guess.
+    // Income from other sources is not tracked in v2 yet: the statement
+    // shows it as an honest zero, never a guess.
     let other_income: i64 = 0;
-    let credit_sales: i64 = 0;
+    // Credit sales (audit stage 6): posted credit sales reduce the month's
+    // earned revenue, exactly as v1's statement read them.
+    let credit_sales: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM credit_sales WHERE deleted_at IS NULL AND day LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    // Collections (audit stage 6): money the desk actually received on
+    // credit sales this month, beside the deposits.
+    let collections_kobo: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM credit_collections WHERE deleted_at IS NULL AND day LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     // VAT-out (audit stage 4, Benedict's decision Dec 16 2026): room rates
     // are VAT-inclusive, so the tax inside the room revenue is not
     // earnings. The taxable total follows the billing module's rule (room
@@ -379,7 +550,7 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
         "adrKobo": if nights_sold > 0 { room_kobo / nights_sold } else { 0 },
         "expenses": { "byDepartment": departments, "totalKobo": total_expenditure },
         "profitKobo": profit,
-        "deposits": { "cashKobo": cash, "posKobo": pos, "transferKobo": transfer, "totalKobo": deposits_total },
+        "deposits": { "cashKobo": cash, "posKobo": pos, "transferKobo": transfer, "totalKobo": deposits_total, "collectionsKobo": collections_kobo },
         "payoutsKobo": payouts_kobo
     }))
 }
@@ -426,8 +597,9 @@ pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: Strin
             "expenditureKobo": statement["expenses"]["totalKobo"].as_i64().unwrap_or(0),
             "profitKobo": statement["profitKobo"].as_i64().unwrap_or(0),
             "depositsKobo": deposits_total,
+            "collectionsKobo": statement["deposits"]["collectionsKobo"].as_i64().unwrap_or(0),
             "refundsKobo": payouts,
-            "totalReceivedKobo": deposits_total - payouts,
+            "totalReceivedKobo": deposits_total - payouts + statement["deposits"]["collectionsKobo"].as_i64().unwrap_or(0),
             "adrKobo": statement["adrKobo"].as_i64().unwrap_or(0)
         }));
     }
@@ -526,6 +698,15 @@ pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: 
         )
         .map_err(|e| e.to_string())?;
 
+    // The collections ledger: money received on credit sales this month.
+    let coll_ledger: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM credit_collections WHERE deleted_at IS NULL AND day LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
     // The reports to check against, read through the reports themselves.
     let statement = profit_and_loss_impl(conn, json!({ "month": month }), token.clone())?;
     let exp_report = statement["expenses"]["totalKobo"].as_i64().unwrap_or(0);
@@ -538,6 +719,7 @@ pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: 
         + statement["revenue"]["laundryKobo"].as_i64().unwrap_or(0)
         + statement["revenue"]["otherChargesKobo"].as_i64().unwrap_or(0);
     let nights_report = statement["nightsSold"].as_i64().unwrap_or(0);
+    let coll_report = statement["deposits"]["collectionsKobo"].as_i64().unwrap_or(0);
     let report_book = reports_impl(conn, json!({ "period": "monthly", "month": month }), token.clone())?;
     let book_report = report_book["totalBalanceKobo"].as_i64().unwrap_or(0);
 
@@ -556,14 +738,15 @@ pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: 
             check("Payments ledger vs money received", "kobo", cash_ledger, received_report),
             check("Payments ledger vs the deposit report", "kobo", cash_ledger, book_report),
             check("Charges ledger vs non-room revenue", "kobo", charges_ledger, nonroom_report),
-            check("Nights ledger vs nights sold", "count", nights_ledger, nights_report)
+            check("Nights ledger vs nights sold", "count", nights_ledger, nights_report),
+            check("Collections ledger vs money received on credit", "kobo", coll_ledger, coll_report)
         ],
         "bridge": {
             "revenueKobo": rev_report,
             "creditSalesKobo": statement["revenue"]["creditSalesKobo"].as_i64().unwrap_or(0),
-            "cashReceivedKobo": received_report,
-            "differenceKobo": received_report - rev_report,
-            "note": "Earned revenue counts the nights sold and the charges posted in the month. Cash received counts what the desk actually collected. Deposits taken for future stays and folios not yet settled make the two differ by design; a difference here is normal, but it should always be explainable."
+            "cashReceivedKobo": received_report + coll_report,
+            "differenceKobo": received_report + coll_report - rev_report,
+            "note": "Earned revenue counts the nights sold and the charges posted in the month, net of credit sales. Cash received counts what the desk actually collected: deposits less refunds, plus collections on credit sales. Deposits taken for future stays and folios not yet settled make the two differ by design; a difference here is normal, but it should always be explainable."
         }
     }))
 }
@@ -1026,7 +1209,15 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let credit_sales: i64 = 0; // not tracked in v2 yet: an honest zero
+    // Credit sales (audit stage 6): the day's posted credit sales reduce
+    // the day's net income, as the statement reads them.
+    let credit_sales: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM credit_sales WHERE deleted_at IS NULL AND day = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let net_income = room_net + restaurant + bar + laundry + hall - expenses - credit_sales;
 
     // ---- Payments reconciliation: the day's money by method, received

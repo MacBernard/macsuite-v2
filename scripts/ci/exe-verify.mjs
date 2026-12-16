@@ -634,6 +634,39 @@ await step("accounting expenditure", async () => {
   await page.waitForTimeout(500);
 });
 
+// ---- Credit sales: the Accounting tab's Credit sales sub-tab posts a
+// sale on credit to an organisation, then records a collection against it
+// and the outstanding balance must drop accordingly. ----
+await step("credit sales", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Credit sales" }).first().click();
+  await page.waitForTimeout(1000);
+  await shot("credit-sales-tab");
+  await page.getByRole("button", { name: "New credit sale" }).first().click();
+  await page.waitForTimeout(800);
+  await fillField("Organisation", "Sunny Motors");
+  await fillField("Amount", "5000");
+  await shot("credit-sale-form");
+  await page.getByRole("button", { name: "Save credit sale" }).first().click();
+  await page.waitForTimeout(1400);
+  await shot("credit-sales");
+  const body = await page.locator("body").innerText();
+  if (!/Sunny Motors/.test(body)) throw new Error("the posted credit sale must appear in the month's ledger");
+  if (!/\u20a65,000\.00/.test(body)) throw new Error("the credit sale must carry its amount");
+  await page.getByRole("button", { name: "Record collection" }).first().click();
+  await page.waitForTimeout(800);
+  await fillField("Amount", "2000");
+  await shot("credit-collection-form");
+  await page.getByRole("button", { name: "Save collection" }).first().click();
+  await page.waitForTimeout(1400);
+  await shot("credit-collections");
+  const body2 = await page.locator("body").innerText();
+  if (!/\u20a63,000\.00/.test(body2)) throw new Error("the outstanding balance must drop to 3,000 after the 2,000 collection");
+});
+
 // ---- Sales analysis: the Accounting tab's Sales analysis sub-tab lists
 // the month's days; the day's card opens the full Daily Sales Analysis
 // document with the guest rows, occupancy, revenue and payments

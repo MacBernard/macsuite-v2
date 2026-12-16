@@ -17,6 +17,24 @@ pub fn expenditure_list(db: tauri::State<Db>, payload: Value, token: String) -> 
 }
 
 #[tauri::command]
+pub fn credit_sale_add(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    credit_sale_add_impl(&mut conn, payload, token)
+}
+
+#[tauri::command]
+pub fn credit_sale_list(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    credit_sale_list_impl(&conn, payload, token)
+}
+
+#[tauri::command]
+pub fn credit_collection_add(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    credit_collection_add_impl(&mut conn, payload, token)
+}
+
+#[tauri::command]
 pub fn profit_and_loss(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     profit_and_loss_impl(&conn, payload, token)

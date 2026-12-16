@@ -116,6 +116,11 @@ export const paymentsList = (payload: Record<string, unknown> = {}) => call("pay
 // statement. Money travels as integer kobo; subtotals are server arithmetic.
 export const expenditureAdd = (payload: Record<string, unknown>) => call("expenditure_add", { payload });
 export const expenditureList = (payload: Record<string, unknown> = {}) => call("expenditure_list", { payload });
+// Credit sales (audit stage 6): sales posted on credit to an organisation,
+// settled later through collections. The statement reads these ledgers.
+export const creditSaleAdd = (payload: Record<string, unknown>) => call("credit_sale_add", { payload });
+export const creditSaleList = (payload: Record<string, unknown> = {}) => call("credit_sale_list", { payload });
+export const creditCollectionAdd = (payload: Record<string, unknown>) => call("credit_collection_add", { payload });
 export const profitAndLoss = (payload: Record<string, unknown> = {}) => call("profit_and_loss", { payload });
 export const profitAndLossYear = (payload: Record<string, unknown> = {}) => call("profit_and_loss_year", { payload });
 export const accountingReconciliation = (payload: Record<string, unknown> = {}) => call("accounting_reconciliation", { payload });

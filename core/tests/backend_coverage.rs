@@ -14,7 +14,7 @@ use macsuite_core::desk::{
     housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl, payments_list_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
-use macsuite_core::accounting::{accounting_kpis_impl, accounting_reconciliation_impl, expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
+use macsuite_core::accounting::{accounting_kpis_impl, accounting_reconciliation_impl, credit_collection_add_impl, credit_sale_add_impl, credit_sale_list_impl, expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
 use macsuite_core::db::{ensure_a_manager, org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
@@ -208,6 +208,21 @@ fn sweep(conn: &mut Connection) {
         "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3500 }]
     }), tok.clone()).expect("expenditure posts on a migrated database");
     assert!(expenditure_list_impl(conn, json!({}), tok.clone()).unwrap()["entries"].as_array().unwrap().len() >= 1);
+
+    // Credit sales (audit stage 6): post a sale, collect part of it, refuse
+    // a collection larger than the outstanding.
+    credit_sale_add_impl(conn, json!({
+        "organisation": "Sunny Motors", "description": "Hall hire on credit", "amountKobo": 5_000i64
+    }), tok.clone()).expect("credit sale posts on a migrated database");
+    let credit = credit_sale_list_impl(conn, json!({}), tok.clone()).unwrap();
+    let csid = credit["entries"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(credit["entries"][0]["outstandingKobo"].as_i64(), Some(5_000));
+    credit_collection_add_impl(conn, json!({ "saleId": csid, "amountKobo": 2_000i64, "method": "cash" }), tok.clone())
+        .expect("collection posts on a migrated database");
+    assert!(credit_collection_add_impl(conn, json!({ "saleId": csid, "amountKobo": 4_000i64, "method": "cash" }), tok.clone()).is_err(),
+        "a collection cannot exceed the outstanding");
+    let credit2 = credit_sale_list_impl(conn, json!({}), tok.clone()).unwrap();
+    assert_eq!(credit2["entries"][0]["outstandingKobo"].as_i64(), Some(3_000));
     assert!(profit_and_loss_impl(conn, json!({}), tok.clone()).unwrap().is_object(), "the P&L reads on a migrated database");
     assert!(
         profit_and_loss_year_impl(conn, json!({}), tok.clone()).unwrap()["months"].as_array().map(|a| a.len() == 12).unwrap_or(false),

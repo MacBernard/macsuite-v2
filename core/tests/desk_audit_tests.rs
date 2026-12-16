@@ -1092,7 +1092,7 @@ fn accounting_reconciliation_cross_checks_the_ledgers() {
     let recon = macsuite_core::accounting::accounting_reconciliation_impl(&conn, json!({}), token.clone())
         .expect("the reconciliation reads");
     let checks = recon["checks"].as_array().expect("the reconciliation carries checks");
-    assert_eq!(checks.len(), 5, "four ledger checks plus the deposit-report check");
+    assert_eq!(checks.len(), 6, "five ledger checks plus the deposit-report check");
     for c in checks {
         assert_eq!(c["gap"].as_i64(), Some(0), "every check must match on consistent books: {}", c["name"]);
         assert!(c["ok"].as_bool().unwrap_or(false), "every check reads ok on consistent books: {}", c["name"]);
@@ -1104,4 +1104,42 @@ fn accounting_reconciliation_cross_checks_the_ledgers() {
     assert_eq!(recon["bridge"]["revenueKobo"].as_i64(), Some(rate - vat + 1_500), "earned revenue is net of the VAT inside the room rate");
     assert_eq!(recon["bridge"]["cashReceivedKobo"].as_i64(), Some(20_000));
     assert_eq!(recon["bridge"]["differenceKobo"].as_i64(), Some(20_000 - (rate - vat + 1_500)));
+}
+
+// ---- Credit sales and collections (audit stage 6, Fo's design under
+// Benedict's Dec 16 decision): a sale posted on credit reduces the month's
+// earned revenue; collections are the money the desk received; a collection
+// can never exceed the outstanding balance. ----
+#[test]
+fn credit_sales_and_collections_read_on_the_books() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed(&conn);
+    let token = session(&conn, "manager");
+
+    macsuite_core::accounting::credit_sale_add_impl(&mut conn, json!({
+        "organisation": "Sunny Motors", "description": "Hall hire on credit", "amountKobo": 5_000i64
+    }), token.clone()).expect("the credit sale posts");
+    assert!(macsuite_core::accounting::credit_sale_add_impl(&mut conn, json!({ "organisation": "", "amountKobo": 100 }), token.clone()).is_err(),
+        "an organisation is required");
+
+    let credit = macsuite_core::accounting::credit_sale_list_impl(&conn, json!({}), token.clone()).expect("the ledger reads");
+    let entry = &credit["entries"].as_array().unwrap()[0];
+    assert_eq!(entry["outstandingKobo"].as_i64(), Some(5_000), "nothing collected yet");
+    assert!(macsuite_core::accounting::credit_collection_add_impl(&mut conn, json!({ "saleId": entry["id"], "amountKobo": 6_000i64, "method": "cash" }), token.clone()).is_err(),
+        "a collection cannot exceed the outstanding");
+    macsuite_core::accounting::credit_collection_add_impl(&mut conn, json!({ "saleId": entry["id"], "amountKobo": 2_000i64, "method": "pos" }), token.clone())
+        .expect("the collection posts");
+
+    let credit2 = macsuite_core::accounting::credit_sale_list_impl(&conn, json!({}), token.clone()).expect("the ledger reads again");
+    assert_eq!(credit2["entries"][0]["collectedKobo"].as_i64(), Some(2_000));
+    assert_eq!(credit2["entries"][0]["outstandingKobo"].as_i64(), Some(3_000));
+    assert_eq!(credit2["salesKobo"].as_i64(), Some(5_000));
+    assert_eq!(credit2["outstandingKobo"].as_i64(), Some(3_000));
+
+    // The statement reads the ledgers: the credit sale reduces earned
+    // revenue and the collection is money the desk received.
+    let pnl = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone()).expect("the P&L reads");
+    assert_eq!(pnl["revenue"]["creditSalesKobo"].as_i64(), Some(5_000), "the month's credit sales carry into the statement");
+    assert_eq!(pnl["deposits"]["collectionsKobo"].as_i64(), Some(2_000), "collections count as money received");
+    assert_eq!(pnl["deposits"]["totalKobo"].as_i64(), Some(0), "the total-deposits figure stays the deposit ledger's own");
 }

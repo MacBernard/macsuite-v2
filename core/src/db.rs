@@ -232,6 +232,23 @@ CREATE TABLE IF NOT EXISTS expenditures (
   created_at TEXT, updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_expenditures_day ON expenditures(day);
+-- Credit sales (audit stage 6): a sale posted on credit to an
+-- organisation, settled later through collections. The books stay
+-- report-level like v1: no journals; the statement reads these ledgers
+-- directly.
+CREATE TABLE IF NOT EXISTS credit_sales (
+  id TEXT PRIMARY KEY, organisation TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  amount_kobo INTEGER NOT NULL, day TEXT NOT NULL,
+  created_at TEXT, updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_credit_sales_day ON credit_sales(day);
+CREATE TABLE IF NOT EXISTS credit_collections (
+  id TEXT PRIMARY KEY, sale_id TEXT NOT NULL REFERENCES credit_sales(id),
+  amount_kobo INTEGER NOT NULL, method TEXT NOT NULL DEFAULT 'cash', day TEXT NOT NULL,
+  created_at TEXT, updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_credit_collections_day ON credit_collections(day);
 -- Sessions the backend itself issues at login. A state-changing command
 -- resolves who is acting from the token it issued, never from a username
 -- the frontend claims (addendum SEC-3; audit finding AUD-04).
