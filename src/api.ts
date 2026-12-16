@@ -147,7 +147,7 @@ export const laundryServicesList = () => call("laundry_services_list");
 export const laundryServiceAdd = (payload: Record<string, unknown>) => call("laundry_service_add", { payload });
 export const laundryServiceUpdate = (payload: Record<string, unknown>) => call("laundry_service_update", { payload });
 export const laundryServiceDelete = (id: string) => call("laundry_service_delete", { id });
-export const chargesSummary = (category: string) => call("charges_summary", { category });
+export const chargesSummary = (category: string) => call("charges_summary", { payload: { category } });
 export const licenseGenerate = (payload: Record<string, unknown>) => call("license_generate", { payload });
 export const licenseAccept = (payload: Record<string, unknown>) => call("license_accept", { payload });
 export const licensesList = () => call("licenses_list");
