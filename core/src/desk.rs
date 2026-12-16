@@ -66,10 +66,13 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 // ---- Server-side roles and audit --------------------------------------------
 // Every state-changing command carries the signed-in user from the UI, and the
 // server checks the role itself: a button the frontend hides is not a
-// permission. Developer always passes; the desk roles cover front-desk work,
-// the accountant's included; hotel-wide settings stay with the Manager.
-const DESK_ROLES: [&str; 3] = ["Manager", "Accountant", "Reception"];
-const ADMIN_ROLES: [&str; 1] = ["Manager"];
+// permission. Developer always passes; the Administrator stands above the
+// manager and everybody (Benedict, Dec 16 2026); the desk roles cover
+// front-desk work, the accountant's included.
+const DESK_ROLES: [&str; 4] = ["Administrator", "Manager", "Accountant", "Reception"];
+/// Who may hold the hotel's information (letterhead, bank details): the
+/// Administrator and the Manager; rooms and rates stay the Administrator's.
+const ADMIN_ROLES: [&str; 2] = ["Administrator", "Manager"];
 
 fn naira_str(kobo: i64) -> String {
     let sign = if kobo < 0 { "-" } else { "" };

@@ -1,10 +1,12 @@
-// Benedict's privilege map (Dec 16 2026): a receptionist rides the rack
-// through the payment records and nothing above; the accountant adds
-// Accounting and Organisation; the manager holds the rest. The backend
-// enforces the same map on every command, so a hidden tab is never the
-// whole wall. The Developer role is the builder's own superuser account: it
-// passes every backend check and sees every screen.
-const ALL = ["Manager", "Accountant", "Reception", "Developer"];
+// Benedict's privilege map, refined Dec 16 2026: the Administrator stands
+// above the manager and everybody. The Administrator adds users, adds rooms
+// and sets rates, and holds the hotel's information. The manager runs the
+// hotel: staff, the hotel's information, the desk and the books, but never
+// adds rooms or touches rates. The receptionist rides the rack through the
+// payment records and nothing above; the accountant adds Accounting and
+// Organisation. The Developer role is the builder's own superuser account:
+// it passes every backend check and sees every screen.
+const ALL = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
 
 export const NAV_ROLES: Record<string, string[]> = {
   rack: ALL,
@@ -15,11 +17,11 @@ export const NAV_ROLES: Record<string, string[]> = {
   guests: ALL,
   chart: ALL,
   payments: ALL,
-  accounting: ["Manager", "Accountant", "Developer"],
-  administrator: ["Manager", "Developer"],
-  organisation: ["Manager", "Accountant", "Developer"],
+  accounting: ["Administrator", "Manager", "Accountant", "Developer"],
+  administrator: ["Administrator", "Manager", "Developer"],
+  organisation: ["Administrator", "Manager", "Accountant", "Developer"],
   keycards: ALL,
-  diagnostics: ["Manager", "Developer"],
+  diagnostics: ["Administrator", "Manager", "Developer"],
 };
 
 export function canOpen(role: string, key: string): boolean {
@@ -29,5 +31,11 @@ export function canOpen(role: string, key: string): boolean {
 // Hotel details: the letterhead, bank details and signature belong to the
 // people who run the hotel, never to the desk.
 export function canManageHotel(role: string): boolean {
-  return role === "Manager" || role === "Developer";
+  return role === "Administrator" || role === "Manager" || role === "Developer";
+}
+
+// Rooms and rates are configuration, not the daily desk: only the
+// Administrator (and the Developer) adds rooms or touches rates.
+export function canManageRooms(role: string): boolean {
+  return role === "Administrator" || role === "Developer";
 }

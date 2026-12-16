@@ -148,6 +148,9 @@ fn booking_room_of(conn: &Connection, booking_id: &str) -> String {
 fn sweep(conn: &mut Connection) {
     let today = lagos_today();
     let tok = issue_session(conn, "manager", 1).expect("session issues");
+    // This sweep exercises every command, so the actor carries the
+    // Administrator role: rates and menu prices are the Administrator's now.
+    conn.execute("UPDATE staff SET role = 'Administrator' WHERE username = 'manager'", []).unwrap();
 
     // Software, session and hotel setup
     let st = setup_get_state_impl(conn).unwrap();

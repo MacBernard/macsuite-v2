@@ -163,7 +163,7 @@ export default function App() {
       { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
-      { id: "n-administrator", label: "Administrator", hint: "Manager", run: go("administrator") },
+      { id: "n-administrator", label: "Administrator", hint: "Admin", run: go("administrator") },
       { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
@@ -186,7 +186,7 @@ export default function App() {
   return (
     <div className="flex h-screen overflow-hidden bg-bg">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
-        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} onHotelDetails={() => setDetailsOpen(true)} features={features}
+        onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features}
         mode={mode} onMode={setMode} role={role} />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -215,7 +215,7 @@ export default function App() {
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}
           {nav === "accounting" && <Accounting />}
-          {nav === "administrator" && <Administrator />}
+          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}

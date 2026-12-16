@@ -931,6 +931,20 @@ await step("manager returns", async () => {
   await shot("manager-returns");
 }, 90000);
 
+// ---- Benedict's refined map on the real exe: the manager opens
+// Administration and sees staff plus hotel details, but no Rooms-and-rates
+// section, and the hotel-details gear no longer sits on the sidebar. ----
+await step("administrator map: manager sees staff and hotel details, never rooms or rates", async () => {
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByText("Hotel details").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  await shot("administrator-manager-view");
+  const gear = await page.locator('button[title^="Hotel details"]').count();
+  if (gear !== 0) throw new Error(`the hotel-details gear still sits on the sidebar (${gear} found); it belongs under Administration now`);
+  const roomsSection = await page.getByText("Rooms and rates").count();
+  if (roomsSection !== 0) throw new Error("the manager can see the Rooms and rates section, but only the Administrator may add rooms or set rates");
+}, 60000);
+
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);

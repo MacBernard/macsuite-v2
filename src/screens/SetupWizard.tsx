@@ -45,7 +45,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const [laundryItems, setLaundryItems] = useState<LaundryRow[]>(LAUNDRY_SEED.map(x => ({ ...x })));
 
-  const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Manager" }]);
+  const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Administrator" }]);
 
   const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
   const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
@@ -369,7 +369,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                     <Input value={s.username} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, username: e.target.value } : x))} placeholder="Username" className="max-w-36" />
                     <Input type="password" value={s.password} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, password: e.target.value } : x))} placeholder="Password" className="max-w-36" />
                     <Select value={s.role} onChange={e => setStaff(staff.map((x, j) => j === i ? { ...x, role: e.target.value } : x))} className="max-w-36">
-                      {["Manager", "Accountant", "Reception", "Developer"].map(r => <option key={r}>{r}</option>)}
+                      {["Administrator", "Manager", "Accountant", "Reception", "Developer"].map(r => <option key={r}>{r}</option>)}
                     </Select>
                     {i > 0 && <Button variant="ghost" onClick={() => setStaff(staff.filter((_, j) => j !== i))}>Remove</Button>}
                   </div>

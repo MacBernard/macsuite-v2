@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
+import { canManageRooms } from "../lib/roles";
 
-// Administrator (v1's Administration screen): the staff accounts and their
-// roles. Only a manager creates or edits accounts, and the password is
-// hashed server-side, so this screen never holds one. v2 runs two roles:
-// Manager (the keys to the building) and Reception (the desk).
-const ROLES = ["Manager", "Accountant", "Reception", "Developer"];
+// Administrator (v1's Administration screen): the staff accounts, the rooms
+// and rates, and the hotel's information. The Administrator and the Manager
+// both manage accounts, but only an Administrator (or the Developer) may
+// mint an Administrator, and only they add rooms or touch rates. Passwords
+// are hashed server-side, so this screen never holds one.
+const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
 
@@ -18,7 +20,10 @@ const emptyForm = (): { fullName: string; username: string; role: string; passwo
   fullName: "", username: "", role: "Reception", password: ""
 });
 
-export default function Administrator() {
+export default function Administrator({ role, onOpenHotelDetails }: {
+  role: string;
+  onOpenHotelDetails: () => void;
+}) {
   const [rows, setRows] = useState<StaffRow[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -30,6 +35,15 @@ export default function Administrator() {
   const [editRole, setEditRole] = useState("Reception");
   const [editPassword, setEditPassword] = useState("");
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  // A manager may run the accounts but never mint or edit an Administrator;
+  // the role list the dropdowns offer follows the signed-in role.
+  const assignableRoles = role === "Manager" ? ROLES.filter((r) => r !== "Administrator") : ROLES;
+  const [types, setTypes] = useState<{ id: string; name: string; rate: number }[]>([]);
+  const [hotelRooms, setHotelRooms] = useState<{ id: string; number: string; typeName: string; state: string }[]>([]);
+  const [typeName, setTypeName] = useState("");
+  const [typeRate, setTypeRate] = useState("");
+  const [newRoomNumber, setNewRoomNumber] = useState("");
+  const [newRoomType, setNewRoomType] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -45,6 +59,20 @@ export default function Administrator() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  const loadRooms = useCallback(async () => {
+    try {
+      const t = (await roomTypesList()) as unknown as { id: string; name: string; rate: number }[];
+      setTypes(t);
+      const r = (await roomsList()) as unknown as { id: string; number: string; typeName: string; state: string }[];
+      setHotelRooms(r);
+      setNewRoomType((prev) => prev || (t[0]?.name ?? ""));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+  useEffect(() => {
+    if (canManageRooms(role)) loadRooms();
+  }, [role, loadRooms]);
 
   const saveNew = async () => {
     setError("");
@@ -101,6 +129,34 @@ export default function Administrator() {
     }
   };
 
+  const saveNewType = async () => {
+    const naira = Number(typeRate.replace(/[^0-9.]/g, ""));
+    if (!typeName.trim()) { setError("Give the room type a name"); return; }
+    if (!(naira > 0)) { setError("Give the room type a rate in naira"); return; }
+    try {
+      await roomTypeAdd(typeName.trim(), Math.round(naira * 100));
+      setNotice(`Room type ${typeName.trim()} added`);
+      setTypeName("");
+      setTypeRate("");
+      await loadRooms();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveNewRoom = async () => {
+    if (!newRoomNumber.trim()) { setError("Give the room a number"); return; }
+    if (!newRoomType) { setError("Pick the room's type"); return; }
+    try {
+      await roomAdd(newRoomNumber.trim(), newRoomType);
+      setNotice(`Room ${newRoomNumber.trim()} added`);
+      setNewRoomNumber("");
+      await loadRooms();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="space-y-4">
       {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
@@ -125,7 +181,7 @@ export default function Administrator() {
             <tr key={r.id}>
               <Td>{r.fullName}</Td>
               <Td>{r.username}</Td>
-              <Td><Badge tone={r.role === "Manager" ? "occupied" : "reserved"}>{r.role}</Badge></Td>
+              <Td><Badge tone={r.role === "Administrator" || r.role === "Manager" ? "occupied" : "reserved"}>{r.role}</Badge></Td>
               <Td>
                 <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openEdit(r)}>Edit</button>
               </Td>
@@ -137,6 +193,73 @@ export default function Administrator() {
         </tbody>
       </DataTable>
 
+      {canManageRooms(role) ? (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <div>
+            <h2 className="text-sm font-semibold text-text">Rooms and rates</h2>
+            <p className="text-xs text-muted">Only the Administrator adds rooms or changes rates; the manager runs the desk.</p>
+          </div>
+          <DataTable>
+            <thead>
+              <tr><Th>Room type</Th><Th>Rate per night</Th><Th>Rooms</Th></tr>
+            </thead>
+            <tbody>
+              {types.map((t) => (
+                <tr key={t.id}>
+                  <Td>{t.name}</Td>
+                  <Td>₦{(t.rate / 100).toLocaleString()}</Td>
+                  <Td>{hotelRooms.filter((r) => r.typeName === t.name).length}</Td>
+                </tr>
+              ))}
+              {types.length === 0 ? (
+                <tr><Td className="py-6 text-center text-muted" colSpan={3}>No room types yet</Td></tr>
+              ) : null}
+            </tbody>
+          </DataTable>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="New room type"><Input value={typeName} onChange={(e) => setTypeName(e.target.value)} placeholder="e.g. Executive Suite" className="w-44" /></Field>
+            <Field label="Rate (naira, per night)"><Input value={typeRate} onChange={(e) => setTypeRate(e.target.value)} placeholder="e.g. 25000" className="w-36" /></Field>
+            <Button variant="primary" onClick={saveNewType}>Add room type</Button>
+          </div>
+          <DataTable>
+            <thead>
+              <tr><Th>Room</Th><Th>Type</Th><Th>State</Th></tr>
+            </thead>
+            <tbody>
+              {hotelRooms.map((r) => (
+                <tr key={r.id}>
+                  <Td>{r.number}</Td>
+                  <Td>{r.typeName}</Td>
+                  <Td>{r.state}</Td>
+                </tr>
+              ))}
+              {hotelRooms.length === 0 ? (
+                <tr><Td className="py-6 text-center text-muted" colSpan={3}>No rooms yet</Td></tr>
+              ) : null}
+            </tbody>
+          </DataTable>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="New room"><Input value={newRoomNumber} onChange={(e) => setNewRoomNumber(e.target.value)} placeholder="e.g. 101" className="w-28" /></Field>
+            <Field label="Type">
+              <Select value={newRoomType} onChange={(e) => setNewRoomType(e.target.value)}>
+                {types.map((t) => <option key={t.id}>{t.name}</option>)}
+              </Select>
+            </Field>
+            <Button variant="primary" onClick={saveNewRoom}>Add room</Button>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-text">Hotel details</h2>
+            <p className="text-xs text-muted">The letterhead, bank details and signature the invoices and reports print.</p>
+          </div>
+          <Button variant="primary" onClick={onOpenHotelDetails}>Open hotel details</Button>
+        </div>
+      </section>
+
       <Drawer open={openNew} onOpenChange={setOpenNew} title="Add staff" subtitle="A new account for the hotel's system">
         <div className="space-y-3">
           <Field label="Full name"><Input value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="e.g. Hauwa Bala" /></Field>
@@ -144,7 +267,7 @@ export default function Administrator() {
             <Field label="Username"><Input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} placeholder="one word, no spaces" /></Field>
             <Field label="Role">
               <Select value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>
-                {ROLES.map(r => <option key={r}>{r}</option>)}
+                {assignableRoles.map(r => <option key={r}>{r}</option>)}
               </Select>
             </Field>
           </div>
@@ -163,7 +286,7 @@ export default function Administrator() {
           <Field label="Full name"><Input value={editName} onChange={e => setEditName(e.target.value)} /></Field>
           <Field label="Role">
             <Select value={editRole} onChange={e => setEditRole(e.target.value)}>
-              {ROLES.map(r => <option key={r}>{r}</option>)}
+              {assignableRoles.map(r => <option key={r}>{r}</option>)}
             </Select>
           </Field>
           <Field label="New password" hint="Leave blank to keep the current password">

@@ -210,14 +210,51 @@ fn aud02_repeated_setup_is_refused_and_keeps_rooms() {
 fn aud05_room_type_change_is_refused_without_authorization() {
     let mut conn = db();
     seed(&conn);
-    // Reception may not touch rates; the manager may, and it persists.
+    // Reception may not touch rates; the manager may not either (Benedict,
+    // Dec 16 2026); the Administrator may, and it persists.
     let tok = session(&conn, "reception");
     let err = room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, tok).unwrap_err();
     assert!(err.contains("not allowed"), "got: {err}");
+    conn.execute("UPDATE staff SET role = 'Administrator' WHERE username = 'manager'", []).unwrap();
     let tok = session(&conn, "manager");
-    room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, tok).expect("manager may set rates");
+    room_type_add_impl(&mut conn, "Suite".to_string(), 50_000, tok).expect("the Administrator sets rates");
     let rate: i64 = conn.query_row("SELECT rate_kobo FROM room_types WHERE name = 'Suite'", [], |r| r.get(0)).unwrap();
     assert_eq!(rate, 50_000, "the authorized rate change must persist");
+    // A manager account the Administrator created is refused.
+    let tok_admin = session(&conn, "manager");
+    staff_add_impl(&mut conn, json!({"fullName": "Rates Manager", "username": "ratesmgr", "role": "Manager", "password": "pass123"}), tok_admin)
+        .expect("the Administrator adds a manager");
+    let tok_m = session(&conn, "ratesmgr");
+    let err = room_type_add_impl(&mut conn, "Standard".to_string(), 30_000, tok_m).unwrap_err();
+    assert!(err.contains("not allowed"), "the manager must not set rates; got: {err}");
+}
+
+// ---- Benedict's privilege map, Dec 16 2026: the Administrator holds the
+// overall privilege over the manager and everybody; the manager adds staff
+// and manages the hotel's information but never rooms or rates. ----
+
+#[test]
+fn administrator_holds_the_overall_privilege_over_the_manager() {
+    let mut conn = db();
+    seed(&conn);
+    conn.execute("UPDATE staff SET role = 'Administrator' WHERE username = 'manager'", []).unwrap();
+    let tok_admin = session(&conn, "manager");
+    // The Administrator creates a manager.
+    staff_add_impl(&mut conn, json!({"fullName": "Second Manager", "username": "manager2", "role": "Manager", "password": "pass123"}), tok_admin)
+        .expect("the Administrator adds a manager");
+    let tok_m = session(&conn, "manager2");
+    // The manager adds staff too, but cannot mint an Administrator above them.
+    staff_add_impl(&mut conn, json!({"fullName": "Front Desk", "username": "desk1", "role": "Reception", "password": "pass123"}), tok_m.clone())
+        .expect("the manager adds staff");
+    let err = staff_add_impl(&mut conn, json!({"fullName": "Above", "username": "up1", "role": "Administrator", "password": "pass123"}), tok_m.clone()).unwrap_err();
+    assert!(err.contains("Administrator"), "the manager must not create an Administrator; got: {err}");
+    // The manager cannot edit or demote the Administrator account.
+    let admin_id: String = conn.query_row("SELECT id FROM staff WHERE username = 'manager'", [], |r| r.get(0)).unwrap();
+    let err = staff_update_impl(&mut conn, json!({"id": admin_id, "role": "Reception"}), tok_m.clone()).unwrap_err();
+    assert!(err.contains("Administrator"), "the manager must not manage an Administrator; got: {err}");
+    // Hotel information is the manager's to manage.
+    profile_update_impl(&mut conn, json!({"hotelName": "Cactus Hotel Gombe", "phone": "08012345678", "address": "12 Emergency Road, Gombe"}), tok_m)
+        .expect("the manager manages the hotel's information");
 }
 
 // ---- Stage 0 acceptance: operational verification on top of the fixes ----

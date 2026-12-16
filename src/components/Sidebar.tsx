@@ -1,7 +1,7 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Settings, Sparkles, Sun, Users, Wallet, Building2, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Sparkles, Sun, Users, Wallet, Building2, Calculator, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
-import { canOpen, canManageHotel } from "../lib/roles";
+import { canOpen } from "../lib/roles";
 
 export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics";
 
@@ -23,11 +23,11 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
 
 
 export function Sidebar({
-  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, onHotelDetails, role
+  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, role
 }: {
   hotelName: string; user: string; role?: string;
   nav: NavKey; onNav: (k: NavKey) => void;
-  onSearch: () => void; onExit: () => void; onHotelDetails: () => void;
+  onSearch: () => void; onExit: () => void;
   features: Record<string, boolean>;
   mode: "light" | "dark" | "system"; onMode: (m: "light" | "dark" | "system") => void;
 }) {
@@ -84,9 +84,6 @@ export function Sidebar({
             <div className="truncate text-sm font-medium">{user}</div>
             <div className="text-[10px] text-brand-ink/50">{VERSION_LABEL}</div>
           </div>
-          {canManageHotel(role ?? "") && <button onClick={onHotelDetails} title="Hotel details (letterhead and bank details)" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
-            <Settings size={14} />
-          </button>}
           <button onClick={onExit} title="Exit" className="rounded-[var(--radius-control)] border border-brand-ink/20 p-1.5 text-brand-ink/70 hover:bg-surface/10">
             <LogOut size={14} />
           </button>
