@@ -118,6 +118,7 @@ export const expenditureAdd = (payload: Record<string, unknown>) => call("expend
 export const expenditureList = (payload: Record<string, unknown> = {}) => call("expenditure_list", { payload });
 export const profitAndLoss = (payload: Record<string, unknown> = {}) => call("profit_and_loss", { payload });
 export const profitAndLossYear = (payload: Record<string, unknown> = {}) => call("profit_and_loss_year", { payload });
+export const accountingReconciliation = (payload: Record<string, unknown> = {}) => call("accounting_reconciliation", { payload });
 // v1's Daily, Monthly and Yearly reports: the deposit ledger grouped by
 // Lagos day, month or year, each group with its own Deposit/Payout/Balance
 // totals, all server arithmetic in integer kobo.

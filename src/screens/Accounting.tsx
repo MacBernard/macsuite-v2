@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingKpis, accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingKpis, accountingReconciliation, accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -59,6 +59,13 @@ type PnlYearData = { year: string; months: PnlCard[] };
 // v1's KPIs screen in one read: the house tonight, the month's bookings by
 // source with the average per day, the month's transactions and orders, and
 // the ADR line month by month across the year.
+type ReconCheck = { name: string; kind: "kobo" | "count"; ledger: number; report: number; gap: number; ok: boolean };
+type ReconData = {
+  month: string;
+  checks: ReconCheck[];
+  bridge: { revenueKobo: number; creditSalesKobo: number; cashReceivedKobo: number; differenceKobo: number; note: string };
+};
+
 type KpisData = {
   month: string;
   rooms: { totalRooms: number; occupied: number; vacant: number; outOfOrder: number };
@@ -219,7 +226,7 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
 export default function Accounting() {
-  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis" | "sales">("expenditures");
+  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis" | "sales" | "recon">("expenditures");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [rprofile, setRprofile] = useState<Profile | null>(null);
@@ -231,6 +238,7 @@ export default function Accounting() {
   const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
   const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);
   const [kpis, setKpis] = useState<KpisData | null>(null);
+  const [recon, setRecon] = useState<ReconData | null>(null);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
   const [pnl, setPnl] = useState<PnlData | null>(null);
@@ -334,6 +342,22 @@ export default function Accounting() {
       try {
         const k = (await accountingKpis({ month })) as unknown as KpisData;
         if (alive) setKpis(k);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, month]);
+
+  // The reconciliation reads on its own: opening the tab or moving the
+  // month re-runs the cross-checks against the ledgers.
+  useEffect(() => {
+    if (view !== "recon") return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = (await accountingReconciliation({ month })) as unknown as ReconData;
+        if (alive) setRecon(r);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : String(err));
       }
@@ -909,6 +933,41 @@ export default function Accounting() {
           </div>
         ) : (
           <div className="text-sm text-muted">Loading the KPIs…</div>
+        )
+      ) : null}
+
+      {view === "recon" ? (
+        recon ? (
+          <>
+            <div className="grid gap-3 md:grid-cols-2">
+              {recon.checks.map((c) => {
+                const fmt = (v: number) => (c.kind === "count" ? String(v) : naira(v));
+                return (
+                  <div key={c.name} className="border border-border bg-surface px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-sm font-medium">{c.name}</div>
+                      <Badge tone={c.ok ? "ok" : "warn"}>{c.ok ? "Match" : "Gap"}</Badge>
+                    </div>
+                    <div className="mt-2 space-y-1 text-sm">
+                      <div className="flex items-center justify-between"><span className="text-text/90">Ledger</span><span>{fmt(c.ledger)}</span></div>
+                      <div className="flex items-center justify-between"><span className="text-text/90">Report</span><span>{fmt(c.report)}</span></div>
+                      <div className={`flex items-center justify-between ${c.ok ? "text-muted" : "font-semibold text-warn"}`}><span>Gap</span><span>{fmt(c.gap)}</span></div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="border border-border bg-surface px-4 py-3">
+              <div className="mb-2 text-sm font-semibold">Earned against received &middot; {monthLabel(recon.month)}</div>
+              <Row label="Revenue earned (net)" kobo={recon.bridge.revenueKobo} />
+              <Row label="Less credit sales" kobo={recon.bridge.creditSalesKobo} />
+              <Row label="Cash received (deposits less refunds)" kobo={recon.bridge.cashReceivedKobo} />
+              <Row label="Difference (cash minus earned)" kobo={recon.bridge.differenceKobo} strong />
+              <p className="mt-2 text-xs text-muted">{recon.bridge.note}</p>
+            </div>
+          </>
+        ) : (
+          <div className="text-sm text-muted">Running the cross-checks&hellip;</div>
         )
       ) : null}
 

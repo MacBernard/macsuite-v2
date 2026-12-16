@@ -943,3 +943,51 @@ fn accounting_sales_analysis_reads_one_lagos_day() {
 
     assert!(sales_analysis_impl(&conn, json!({ "day": "16/12/2026" }), token).is_err(), "a malformed day is refused");
 }
+
+#[test]
+fn accounting_reconciliation_cross_checks_the_ledgers() {
+    let mut conn = db();
+    seed(&conn);
+    let today = lagos_today();
+    let id = make_booking(&mut conn, "r102", &today, &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+    let rate: i64 = conn
+        .query_row(
+            "SELECT br.rate_kobo FROM booking_rooms br WHERE br.booking_id = ?1 AND br.deleted_at IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    charge_add_impl(&mut conn, json!({
+        "bookingId": id, "category": "bar", "amountKobo": 1_500i64, "description": "drinks"
+    }), token.clone()).expect("charge posts");
+
+    let paid_at = format!("{}T12:00:00Z", today);
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 20_000i64, "details": "", "paidAt": paid_at
+    }), token.clone()).expect("deposit records");
+
+    expenditure_add_impl(&mut conn, json!({
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "description": "Cleaning supplies", "approvedBy": "manager",
+        "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3_500i64 }]
+    }), token.clone()).expect("expenditure posts");
+
+    let recon = macsuite_core::accounting::accounting_reconciliation_impl(&conn, json!({}), token.clone())
+        .expect("the reconciliation reads");
+    let checks = recon["checks"].as_array().expect("the reconciliation carries checks");
+    assert_eq!(checks.len(), 5, "four ledger checks plus the deposit-report check");
+    for c in checks {
+        assert_eq!(c["gap"].as_i64(), Some(0), "every check must match on consistent books: {}", c["name"]);
+        assert!(c["ok"].as_bool().unwrap_or(false), "every check reads ok on consistent books: {}", c["name"]);
+    }
+
+    // The bridge: what the books earned against what the desk received,
+    // different by design and both exact.
+    assert_eq!(recon["bridge"]["revenueKobo"].as_i64(), Some(rate + 1_500));
+    assert_eq!(recon["bridge"]["cashReceivedKobo"].as_i64(), Some(20_000));
+    assert_eq!(recon["bridge"]["differenceKobo"].as_i64(), Some(20_000 - (rate + 1_500)));
+}

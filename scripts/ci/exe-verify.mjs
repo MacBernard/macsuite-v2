@@ -701,6 +701,19 @@ await step("kpis", async () => {
   if (!/Average daily rate/i.test(kpisBody)) throw new Error("the KPIs must show the ADR line by month");
 });
 
+
+// ---- Reconciliation: the ledgers re-counted beside the reports, so a
+// wrong posting cannot sail through the books. ----
+await step("reconciliation", async () => {
+  await page.getByRole("button", { name: "Reconciliation" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("reconciliation");
+  const reconBody = await page.locator("body").innerText();
+  if (!/Expenditure ledger vs the profit card/i.test(reconBody)) throw new Error("the reconciliation must show the expenditure check");
+  if (!/Match/i.test(reconBody)) throw new Error("the reconciliation checks must read as matching on consistent books");
+  if (!/Earned against received/i.test(reconBody)) throw new Error("the reconciliation must show the earned-vs-received bridge");
+});
+
 // ---- Administrator: the manager creates a staff account on the real exe
 // and reads it back in the list. ----
 await step("administrator staff account", async () => {

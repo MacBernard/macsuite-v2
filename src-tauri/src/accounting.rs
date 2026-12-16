@@ -33,6 +33,11 @@ pub fn profit_and_loss_year(db: tauri::State<Db>, payload: Value, token: String)
     let conn = db.0.lock().unwrap();
     profit_and_loss_year_impl(&conn, payload, token)
 }
+#[tauri::command]
+pub fn accounting_reconciliation(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    accounting_reconciliation_impl(&conn, payload, token)
+}
 
 #[tauri::command]
 pub fn accounting_reports(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {

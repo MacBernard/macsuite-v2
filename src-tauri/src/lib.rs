@@ -73,6 +73,7 @@ pub fn run() {
             accounting::accounting_kpis,
             accounting::accounting_reports,
             accounting::sales_analysis,
+            accounting::accounting_reconciliation,
             desk::charge_add,
             desk::charge_delete,
             desk::housekeeping_list,

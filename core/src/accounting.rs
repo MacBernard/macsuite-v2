@@ -410,6 +410,139 @@ pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: Strin
 }
 
 
+/// The reconciliation panel (new in v2, beyond v1): the ledgers re-counted
+/// beside the figures the reports show, so one wrong posting cannot sail
+/// through the books unnoticed. The ledger sums are computed here straight
+/// from the tables, never copied from another report, so if a report's
+/// window logic ever drifts from how the desk actually books things, the
+/// panel shows the gap instead of two screens quietly disagreeing. The
+/// earned-against-cash bridge explains, per month, why money received and
+/// revenue earned are different numbers by design: deposits for future
+/// stays and folios not yet settled sit between them.
+pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    require_session(&conn, &token, &VIEW_ROLES)?;
+    let month = month_param(&payload);
+    let month = if month.is_empty() {
+        lagos_today().chars().take(7).collect::<String>()
+    } else {
+        month
+    };
+    if month.len() != 7 || month.as_bytes()[4] != b'-' {
+        return Err("Month must be YYYY-MM".into());
+    }
+    let like = format!("{}-%", month);
+
+    // Ledger 1: the expenditure ledger, exactly as it is written down.
+    let exp_ledger: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(total_kobo), 0) FROM expenditures
+             WHERE deleted_at IS NULL AND day LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    // Ledger 2: the payments ledger, every kobo the desk took in and paid
+    // back in the month, with no join that could quietly drop a row.
+    let mut deposits_ledger: i64 = 0;
+    let mut payouts_ledger: i64 = 0;
+    let mut pstmt = conn
+        .prepare("SELECT category, amount_kobo, paid_at FROM payments")
+        .map_err(|e| e.to_string())?;
+    let pmapped = pstmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in pmapped {
+        let (category, amount, paid_at) = row.map_err(|e| e.to_string())?;
+        if lagos_month_of(&paid_at) != month {
+            continue;
+        }
+        if category == "deposit" {
+            deposits_ledger += amount;
+        } else if category == "payout" {
+            payouts_ledger += amount;
+        }
+    }
+    let cash_ledger = deposits_ledger - payouts_ledger;
+
+    // Ledger 3: the charges ledger, the non-room revenue the folios posted
+    // this month on stays that were not cancelled.
+    let mut charges_ledger: i64 = 0;
+    let mut cstmt = conn
+        .prepare(
+            "SELECT c.amount_kobo, COALESCE(NULLIF(c.created_at, ''), c.updated_at)
+             FROM charges c
+             JOIN bookings b ON b.id = c.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             WHERE c.deleted_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let cmapped = cstmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    for row in cmapped {
+        let (amount, when) = row.map_err(|e| e.to_string())?;
+        if lagos_month_of(&when) == month {
+            charges_ledger += amount;
+        }
+    }
+
+    // Ledger 4: the nights ledger, every night a paying stay held a room.
+    let nights_ledger: i64 = conn
+        .query_row(
+            "SELECT COUNT(*)
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
+             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    // The reports to check against, read through the reports themselves.
+    let statement = profit_and_loss_impl(conn, json!({ "month": month }), token.clone())?;
+    let exp_report = statement["expenses"]["totalKobo"].as_i64().unwrap_or(0);
+    let dep_report = statement["deposits"]["totalKobo"].as_i64().unwrap_or(0);
+    let payouts_report = statement["payoutsKobo"].as_i64().unwrap_or(0);
+    let received_report = dep_report - payouts_report;
+    let rev_report = statement["revenue"]["netKobo"].as_i64().unwrap_or(0);
+    let nonroom_report = statement["revenue"]["restaurantKobo"].as_i64().unwrap_or(0)
+        + statement["revenue"]["barKobo"].as_i64().unwrap_or(0)
+        + statement["revenue"]["laundryKobo"].as_i64().unwrap_or(0)
+        + statement["revenue"]["otherChargesKobo"].as_i64().unwrap_or(0);
+    let nights_report = statement["nightsSold"].as_i64().unwrap_or(0);
+    let report_book = reports_impl(conn, json!({ "period": "monthly", "month": month }), token.clone())?;
+    let book_report = report_book["totalBalanceKobo"].as_i64().unwrap_or(0);
+
+    let check = |name: &str, kind: &str, ledger: i64, report: i64| {
+        json!({
+            "name": name, "kind": kind,
+            "ledger": ledger, "report": report,
+            "gap": ledger - report, "ok": ledger == report
+        })
+    };
+
+    Ok(json!({
+        "month": month,
+        "checks": [
+            check("Expenditure ledger vs the profit card", "kobo", exp_ledger, exp_report),
+            check("Payments ledger vs money received", "kobo", cash_ledger, received_report),
+            check("Payments ledger vs the deposit report", "kobo", cash_ledger, book_report),
+            check("Charges ledger vs non-room revenue", "kobo", charges_ledger, nonroom_report),
+            check("Nights ledger vs nights sold", "count", nights_ledger, nights_report)
+        ],
+        "bridge": {
+            "revenueKobo": rev_report,
+            "creditSalesKobo": statement["revenue"]["creditSalesKobo"].as_i64().unwrap_or(0),
+            "cashReceivedKobo": received_report,
+            "differenceKobo": received_report - rev_report,
+            "note": "Earned revenue counts the nights sold and the charges posted in the month. Cash received counts what the desk actually collected. Deposits taken for future stays and folios not yet settled make the two differ by design; a difference here is normal, but it should always be explainable."
+        }
+    }))
+}
+
 /// The Accounting tab's KPIs (v1's KPIs screen) in one read: the house
 /// tonight as room statuses for the occupancy bar and the room-status pie,
 /// the month's bookings by source with the average per day, the month's
