@@ -97,7 +97,7 @@ export default function Rooms({ refreshKey = 0 }: { refreshKey?: number }) {
                 )}
                 {actionsFor(r).map(a => (
                   <button key={a.state} type="button" onClick={() => act(r.id, a.state)}
-                    className="ml-auto inline-flex h-5 items-center rounded-[var(--radius-control)] px-2 text-[11px] font-medium text-room-ink transition-colors hover:bg-black/10 disabled:opacity-50 disabled:pointer-events-none"
+                    className="ro-allow ml-auto inline-flex h-5 items-center rounded-[var(--radius-control)] px-2 text-[11px] font-medium text-room-ink transition-colors hover:bg-black/10 disabled:opacity-50 disabled:pointer-events-none"
                   >
                     {a.label}
                   </button>

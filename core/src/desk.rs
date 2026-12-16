@@ -70,6 +70,11 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 // manager and everybody (Benedict, Dec 16 2026); the desk roles cover
 // front-desk work, the accountant's included.
 const DESK_ROLES: [&str; 4] = ["Administrator", "Manager", "Accountant", "Reception"];
+// The Housekeeping role's only write rights (correction list #4 item 1):
+// the housekeeping task status and the room status marks. Everything else it
+// can see stays view-only, and every other write command refuses it because
+// its role list never names Housekeeping.
+const HOUSEKEEPING_STATE_ROLES: [&str; 5] = ["Administrator", "Manager", "Accountant", "Reception", "Housekeeping"];
 // Forfeiting a deposit is a management decision: the desk decides, the
 // receptionist never keeps a guest's money on their own word.
 const FORFEIT_ROLES: [&str; 2] = ["Administrator", "Manager"];
@@ -1334,7 +1339,7 @@ pub fn room_set_state_impl(conn: &mut Connection, room_id: String, state: String
     if !matches!(state.as_str(), "ready" | "dirty" | "out_of_order") {
         return Err("Room state must be Ready (clean), Dirty or Out of order".into());
     }
-    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let actor = require_session(&conn, &token, &HOUSEKEEPING_STATE_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let before: String = tx
         .query_row("SELECT state FROM rooms WHERE id = ?1 AND deleted_at IS NULL", params![room_id], |r| r.get(0))
@@ -1866,7 +1871,7 @@ pub fn housekeeping_set_status_impl(conn: &mut Connection, id: String, status: S
     if !matches!(status.as_str(), "pending" | "in_progress" | "done") {
         return Err("Status must be Pending, In Progress or Done".into());
     }
-    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let actor = require_session(&conn, &token, &HOUSEKEEPING_STATE_ROLES)?;
     let (room_id, task, current): (String, String, String) = conn
         .query_row(
             "SELECT room_id, task, status FROM housekeeping_tasks WHERE id = ?1 AND deleted_at IS NULL",

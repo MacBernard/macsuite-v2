@@ -1322,6 +1322,78 @@ await step("administrator map: manager sees staff and hotel details, never rooms
   await shot("administrator-manager-dropdown");
 }, 60000);
 
+// ---- Correction list #4 item 1, on the real exe: the housekeeping role
+// works the task list and the room status marks and nothing else. The
+// manager mints the account, the housekeeper signs in, sees the desk
+// view-only, works the housekeeping tab without the management controls,
+// and the room marks stay live. ----
+await step("housekeeping role: task list and room marks, everything else view-only", async () => {
+  // Mint the account from the Administrator screen the manager is on.
+  await page.getByRole("button", { name: "Add staff" }).first().click();
+  await fillField("Full name", "Test Housekeeper");
+  await fillField("Username", "housekeeper1");
+  await fillField("Password", "hk-pass-1");
+  await page.locator("select").last().selectOption("Housekeeping");
+  await page.getByRole("button", { name: "Save account" }).first().click();
+  await page.getByRole("heading", { name: "Add staff" }).first().waitFor({ state: "hidden", timeout: 8000 });
+  await page.waitForTimeout(300);
+  const listed = await page.locator("body").innerText();
+  if (!/housekeeper1/.test(listed)) throw new Error("the minted housekeeping account must appear in the staff list");
+  // Sign in as the housekeeper.
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("housekeeper1");
+  await page.locator('input[type="password"]').first().fill("hk-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1000);
+  await shot("housekeeping-nav");
+  const nav = await page.locator("aside").first().innerText();
+  for (const hidden of ["Accounting", "Administrator", "Organisation", "Diagnostics"]) {
+    if (new RegExp(`^\\s*${hidden}\\s*$`, "m").test(nav))
+      throw new Error(`a housekeeper must not see the ${hidden} tab`);
+  }
+  for (const shown of ["Room rack", "Housekeeping", "Payments"]) {
+    if (!nav.includes(shown)) throw new Error(`a housekeeper must still see the ${shown} tab`);
+  }
+  // The housekeeping tab itself: the task list works, the management
+  // controls are gone.
+  await page.getByRole("button", { name: "Housekeeping", exact: true }).first().click();
+  await page.getByText("Housekeeping", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  await shot("housekeeping-tab");
+  const newTask = await page.getByRole("button", { name: "New task", exact: true }).count();
+  if (newTask !== 0) throw new Error("the New task control must not appear on a housekeeper's housekeeping tab");
+  const selects = await page.locator("select").count();
+  if (selects !== 0) throw new Error(`the assignee dropdown must not appear on a housekeeper's housekeeping tab (${selects} select found)`);
+  // Everywhere else the gate renders the screen view-only: interactive
+  // controls refuse the pointer, the room status marks stay live.
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  await shot("housekeeping-rack-gate");
+  const gate = await page.evaluate(() => {
+    const main = document.querySelector("main");
+    if (!main || main.getAttribute("data-ro") !== "gate") return { gated: false };
+    const btns = [...main.querySelectorAll("button")];
+    const dead = btns.filter((b) => getComputedStyle(b).pointerEvents === "none").length;
+    const live = btns.filter((b) => b.classList.contains("ro-allow") && getComputedStyle(b).pointerEvents === "auto");
+    return { gated: true, dead, live: live.length, liveLabel: live.length ? live[0].textContent.trim() : null };
+  });
+  if (!gate.gated) throw new Error("the rack page on a housekeeping sign-in must render inside the view-only gate");
+  if (gate.dead < 1) throw new Error("the view-only gate must disable at least one control on the rack page");
+  if (gate.live < 1) throw new Error(`the room status marks must stay live under the gate (last label: ${gate.liveLabel})`);
+  // Sign the manager back in; the following steps read from the desk.
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await shot("housekeeping-manager-back");
+}, 120000);
+
 // ---- The last-day grace notice (correction item 2; v1's
 // ShowGracePeriodNotice): a license expiring today pops the renewal
 // warning on the Accounting section. ----

@@ -152,6 +152,11 @@ export default function App() {
 
   const features: Record<string, boolean> = profile?.features ?? {};
 
+  // The Housekeeping role's view-only gate: on every screen but the
+  // housekeeping tab, interactive controls are stripped down to the room
+  // status marks (correction list #4 item 1).
+  const viewOnlyDesk = role === "Housekeeping" && nav !== "housekeeping";
+
   // A role change (a fresh sign-in) can strand the app on a screen the role
   // may no longer open; fall back to the rack.
   useEffect(() => {
@@ -241,7 +246,10 @@ export default function App() {
           </div>
         </header>
 
-        <main className={nav === "rack" ? "flex min-w-0 flex-1 flex-col overflow-y-auto p-6 lg:overflow-hidden" : "min-w-0 flex-1 overflow-y-auto p-6"}>
+        {/* The Housekeeping role works only the housekeeping tab and the room
+            status marks; everywhere else the screen renders view-only
+            (correction list #4 item 1). */}
+        <main className={(nav === "rack" ? "flex min-w-0 flex-1 flex-col overflow-y-auto p-6 lg:overflow-hidden" : "min-w-0 flex-1 overflow-y-auto p-6") + (viewOnlyDesk ? " ro-gate" : "")}>
           {nav === "rack" && <RackView refreshKey={refreshKey} onQuickBook={p => {
             // A reservation's card lives in Reservations; a stay's card in Bookings.
             if ("openBookingId" in p) { setNav(p.nav === "reservations" ? "reservations" : "bookings"); setBookingPrefill(p); }
@@ -250,7 +258,7 @@ export default function App() {
           {nav === "bookings" && <Bookings profile={profile} prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} rackRefresh={() => setRefreshKey(k => k + 1)} />}
           {nav === "rooms" && <Rooms refreshKey={refreshKey} />}
           {nav === "reservations" && <Reservations profile={profile} prefill={bookingPrefill} onPrefillDone={() => setBookingPrefill(null)} />}
-          {nav === "housekeeping" && <Housekeeping />}
+          {nav === "housekeeping" && <Housekeeping role={role} />}
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}

@@ -12,7 +12,7 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 // both manage accounts, but only an Administrator (or the Developer) may
 // mint an Administrator, and only they add rooms or touch rates. Passwords
 // are hashed server-side, so this screen never holds one.
-const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
+const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
 type MenuItemRow = { id: string; name: string; category: string; priceKobo: number };

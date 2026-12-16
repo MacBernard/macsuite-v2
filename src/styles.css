@@ -122,3 +122,22 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
   }
   .no-print { display: none !important; }
 }
+
+/* ---- Housekeeping view-only gate (correction list #4 item 1) --------------
+   On a Housekeeping sign-in every screen but the housekeeping tab renders
+   view-only: buttons, inputs and selects refuse the pointer, so nothing
+   clickable alters data. The room status marks carry .ro-allow and stay
+   live, and the backend refuses every other write regardless. */
+.ro-gate button:not(.ro-allow),
+.ro-gate input:not(.ro-allow),
+.ro-gate select:not(.ro-allow),
+.ro-gate textarea:not(.ro-allow) {
+  pointer-events: none;
+  cursor: default;
+  opacity: 0.55;
+}
+.ro-gate button.ro-allow,
+.ro-gate .ro-allow {
+  pointer-events: auto;
+  opacity: 1;
+}

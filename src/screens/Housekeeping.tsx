@@ -54,7 +54,10 @@ function Kpi({ label, value, sub }: { label: string; value: string | number; sub
   );
 }
 
-export default function Housekeeping() {
+// A Housekeeping sign-in works the task list but not the management controls:
+// creating tasks and assigning staff stay with the desk roles (correction
+// list #4 item 1); the backend refuses them regardless.
+export default function Housekeeping({ role }: { role: string }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [rooms, setRooms] = useState<RoomOpt[]>([]);
@@ -107,7 +110,9 @@ export default function Housekeeping() {
           <h1 className="text-xl font-semibold text-text">Housekeeping</h1>
           <p className="text-sm text-muted">Room servicing tasks. Check-out opens a clean task automatically; completing one returns the room to service.</p>
         </div>
-        <Button onClick={() => { setError(""); setShowNew(true); }}>New task</Button>
+        {role !== "Housekeeping" && (
+          <Button onClick={() => { setError(""); setShowNew(true); }}>New task</Button>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -161,14 +166,18 @@ export default function Housekeeping() {
               <Td><span className="text-sm text-text">{TASK_LABEL[t.task] ?? t.task}</span></Td>
               <Td><Badge tone={STATUS_TONE[t.status] ?? ""}>{STATUS_LABEL[t.status] ?? t.status}</Badge></Td>
               <Td>
-                <Select
-                  className="h-8 text-xs"
-                  value={t.assignedTo}
-                  onChange={e => act(() => housekeepingAssign(t.id, e.target.value))}
-                >
-                  <option value="">Unassigned</option>
-                  {staff.map(s => <option key={s.id} value={s.id}>{s.fullName}</option>)}
-                </Select>
+                {role !== "Housekeeping" ? (
+                  <Select
+                    className="h-8 text-xs"
+                    value={t.assignedTo}
+                    onChange={e => act(() => housekeepingAssign(t.id, e.target.value))}
+                  >
+                    <option value="">Unassigned</option>
+                    {staff.map(s => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+                  </Select>
+                ) : (
+                  <span className="text-sm text-muted">{t.assignee || "Unassigned"}</span>
+                )}
               </Td>
               <Td className="text-sm text-muted">{timeOf(t.startedAt)}</Td>
               <Td className="text-sm text-muted">{timeOf(t.completedAt)}</Td>

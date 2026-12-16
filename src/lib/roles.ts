@@ -6,7 +6,11 @@
 // payment records and nothing above; the accountant adds Accounting and
 // Organisation. The Developer role is the builder's own superuser account:
 // it passes every backend check and sees every screen.
-const ALL = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
+// Housekeeping (correction list #4 item 1) sees the desk the way reception
+// does, but everything outside the housekeeping tab and the room status marks
+// renders view-only: the App gate strips interactivity, and the backend
+// refuses every other write from a Housekeeping sign-in.
+const ALL = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping"];
 
 export const NAV_ROLES: Record<string, string[]> = {
   rack: ALL,
@@ -46,6 +50,7 @@ export function canManageHotel(role: string): boolean {
 // own (Benedict, Dec 16 2026). The backend enforces it on every account
 // command; the dropdowns use the same ranks so they never even offer it.
 export const ROLE_RANK: Record<string, number> = {
+  Housekeeping: 0,
   Reception: 1,
   Accountant: 2,
   Manager: 3,
