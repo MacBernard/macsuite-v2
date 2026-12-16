@@ -654,6 +654,77 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       return ok() as T;
     }
 
+    // Dev-bridge sample for the Sales analysis view so the screen can be
+    // browsed without the Rust backend. Production builds never ship this
+    // file; the real numbers always come from sales_analysis_impl.
+    case "sales_analysis": {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const rate = 19_250;
+      const stays = state.bookings.filter((b) => b.status === "checked_in").map((b) => {
+        const guest = state.guests.find((g) => g.id === b.guestId)!;
+        const br = state.bookingRooms.find((x) => x.bookingId === b.id)!;
+        const room = state.rooms.find((r) => r.id === br.roomId)!;
+        const type = state.roomTypes.find((t) => t.id === room.typeId)?.name ?? "";
+        const deposits = state.payments.filter((pm) => pm.bookingId === b.id && pm.category === "deposit").reduce((t, pm) => t + pm.amountKobo, 0);
+        const payouts = state.payments.filter((pm) => pm.bookingId === b.id && pm.category === "payout").reduce((t, pm) => t + pm.amountKobo, 0);
+        const charges = state.charges.filter((c) => c.bookingId === b.id && !c.deletedAt);
+        const byCat = (cat: string) => charges.filter((c) => c.category === cat).reduce((t, c) => t + c.amountKobo, 0);
+        const roomCharges = roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights);
+        const restaurant = byCat("restaurant"), bar = byCat("bar"), laundry = byCat("laundry"), other = byCat("other");
+        const totalBills = roomCharges + restaurant + bar + laundry + other;
+        return {
+          sn: 0, code: b.code, guest: guest.fullName, room: `${room.number} ${type}`, roomId: br.roomId,
+          rateKobo: br.rateKobo, checkIn: b.checkIn, checkOut: b.checkOut, nights: b.nights,
+          discountKobo: b.discountPerNightKobo * b.nights, roomChargesKobo: roomCharges,
+          restaurantKobo: restaurant, barKobo: bar, laundryKobo: laundry, otherKobo: other,
+          totalBillsKobo: totalBills, depositKobo: deposits, payoutKobo: payouts,
+          balanceKobo: totalBills - deposits + payouts, receivedBy: ""
+        };
+      }).map((g, i) => ({ ...g, sn: i + 1 }));
+      const totalRooms = state.rooms.length;
+      const occupied = new Set(
+        state.bookingRooms.filter((br) => state.bookings.find((b) => b.id === br.bookingId && b.status === "checked_in")?.id).map((br) => br.roomId)
+      ).size;
+      const revenue = {
+        roomKobo: stays.reduce((t, g) => t + g.roomChargesKobo, 0),
+        restaurantKobo: stays.reduce((t, g) => t + g.restaurantKobo, 0),
+        barKobo: stays.reduce((t, g) => t + g.barKobo, 0),
+        laundryKobo: stays.reduce((t, g) => t + g.laundryKobo, 0),
+        hallKobo: 0,
+        totalKobo: 0, expensesKobo: 0, creditSalesKobo: 0, netKobo: 0
+      };
+      revenue.totalKobo = revenue.roomKobo + revenue.restaurantKobo + revenue.barKobo + revenue.laundryKobo;
+      const expensesKobo = (state as unknown as { expenditures?: { deletedAt: string | null; totalKobo: number }[] }).expenditures?.filter((e) => !e.deletedAt).reduce((t, e) => t + e.totalKobo, 0) ?? 0;
+      revenue.expensesKobo = expensesKobo;
+      revenue.netKobo = revenue.totalKobo - expensesKobo;
+      const rows = ["cash", "pos", "transfer"].map((m) => ({
+        method: m, methodLabel: m === "cash" ? "Cash" : m === "pos" ? "Point of Sales" : "Transfer",
+        receivedKobo: state.payments.filter((pm) => pm.category === "deposit" && pm.method === m).reduce((t, pm) => t + pm.amountKobo, 0),
+        refundedKobo: state.payments.filter((pm) => pm.category === "payout" && pm.method === m).reduce((t, pm) => t + pm.amountKobo, 0)
+      }));
+      return {
+        month: (args.payload as Record<string, string> | undefined)?.month ?? todayStr.slice(0, 7), day: (args.payload as Record<string, string> | undefined)?.day ?? todayStr,
+        days: [{
+          date: todayStr, guests: stays.length,
+          revenueKobo: revenue.totalKobo, depositsKobo: state.payments.filter((pm) => pm.category === "deposit").reduce((t, pm) => t + pm.amountKobo, 0),
+          expensesKobo
+        }],
+        guests: stays,
+        occupancy: {
+          totalRooms, occupied, vacant: totalRooms - occupied,
+          occupancyRateBp: totalRooms > 0 ? Math.round((occupied * 10_000) / totalRooms) : 0,
+          checkInsToday: stays.filter((g) => g.checkIn === todayStr).length,
+          checkOutsToday: 0, stayOver: 0
+        },
+        revenue,
+        payments: {
+          rows, totalReceivedKobo: rows.reduce((t, r) => t + r.receivedKobo, 0),
+          totalRefundedKobo: rows.reduce((t, r) => t + r.refundedKobo, 0),
+          totalKobo: rows.reduce((t, r) => t + r.receivedKobo - r.refundedKobo, 0)
+        }
+      } as T;
+    }
+
     case "chart_ledger": {
       const out = state.bookings
         .filter(b => b.status === "checked_in" || b.status === "checked_out")
