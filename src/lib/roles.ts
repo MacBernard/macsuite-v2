@@ -34,6 +34,17 @@ export function canManageHotel(role: string): boolean {
   return role === "Administrator" || role === "Manager" || role === "Developer";
 }
 
+// The strict privilege order: nobody assigns a privilege higher than their
+// own (Benedict, Dec 16 2026). The backend enforces it on every account
+// command; the dropdowns use the same ranks so they never even offer it.
+export const ROLE_RANK: Record<string, number> = {
+  Reception: 1,
+  Accountant: 2,
+  Manager: 3,
+  Administrator: 4,
+  Developer: 5,
+};
+
 // Rooms and rates are configuration, not the daily desk: only the
 // Administrator (and the Developer) adds rooms or touches rates.
 export function canManageRooms(role: string): boolean {

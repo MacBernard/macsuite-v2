@@ -5,7 +5,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
-import { canManageRooms } from "../lib/roles";
+import { ROLE_RANK, canManageRooms } from "../lib/roles";
 
 // Administrator (v1's Administration screen): the staff accounts, the rooms
 // and rates, and the hotel's information. The Administrator and the Manager
@@ -35,9 +35,12 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [editRole, setEditRole] = useState("Reception");
   const [editPassword, setEditPassword] = useState("");
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-  // A manager may run the accounts but never mint or edit an Administrator;
-  // the role list the dropdowns offer follows the signed-in role.
-  const assignableRoles = role === "Manager" ? ROLES.filter((r) => r !== "Administrator") : ROLES;
+  // The strict privilege order: the dropdowns only offer roles at or below
+  // the signed-in role, so a manager never sees Administrator or Developer
+  // and an Administrator never sees Developer. The backend enforces the
+  // same order on every account command.
+  const actorRank = ROLE_RANK[role] ?? 0;
+  const assignableRoles = ROLES.filter((r) => (ROLE_RANK[r] ?? 0) <= actorRank);
   const [types, setTypes] = useState<{ id: string; name: string; rate: number }[]>([]);
   const [hotelRooms, setHotelRooms] = useState<{ id: string; number: string; typeName: string; state: string }[]>([]);
   const [typeName, setTypeName] = useState("");

@@ -255,6 +255,18 @@ fn administrator_holds_the_overall_privilege_over_the_manager() {
     // Hotel information is the manager's to manage.
     profile_update_impl(&mut conn, json!({"hotelName": "Cactus Hotel Gombe", "phone": "08012345678", "address": "12 Emergency Road, Gombe"}), tok_m)
         .expect("the manager manages the hotel's information");
+    // The strict order runs one rung higher too: the Administrator cannot
+    // mint or manage a Developer.
+    conn.execute(
+        "INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s9','The Builder','builder','Developer','x','2026-12-14T00:00:00Z')",
+        [],
+    ).unwrap();
+    let tok_a = session(&conn, "manager");
+    let err = staff_add_impl(&mut conn, json!({"fullName": "Second Dev", "username": "dev2", "role": "Developer", "password": "pass123"}), tok_a.clone()).unwrap_err();
+    assert!(err.contains("Developer"), "the Administrator must not mint a Developer; got: {err}");
+    let dev_id: String = conn.query_row("SELECT id FROM staff WHERE username = 'builder'", [], |r| r.get(0)).unwrap();
+    let err = staff_update_impl(&mut conn, json!({"id": dev_id, "role": "Reception"}), tok_a).unwrap_err();
+    assert!(err.contains("Developer"), "the Administrator must not manage a Developer; got: {err}");
 }
 
 // ---- Stage 0 acceptance: operational verification on top of the fixes ----

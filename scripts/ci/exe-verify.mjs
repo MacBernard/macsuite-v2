@@ -943,6 +943,16 @@ await step("administrator map: manager sees staff and hotel details, never rooms
   if (gear !== 0) throw new Error(`the hotel-details gear still sits on the sidebar (${gear} found); it belongs under Administration now`);
   const roomsSection = await page.getByText("Rooms and rates").count();
   if (roomsSection !== 0) throw new Error("the manager can see the Rooms and rates section, but only the Administrator may add rooms or set rates");
+  // The strict privilege order, on the real exe: the manager's role
+  // dropdown must not even offer a role above their own.
+  await page.getByRole("button", { name: "Add staff" }).first().click();
+  await page.waitForTimeout(400);
+  const options = await page.locator("select").first().locator("option").allInnerTexts();
+  for (const above of ["Administrator", "Developer"]) {
+    if (options.includes(above)) throw new Error(`a manager can pick ${above} in the staff role dropdown, but nobody assigns a privilege higher than their own`);
+  }
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await shot("administrator-manager-dropdown");
 }, 60000);
 
 const failed = results.filter((r) => r.startsWith("FAIL"));

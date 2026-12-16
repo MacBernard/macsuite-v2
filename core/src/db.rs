@@ -1028,11 +1028,27 @@ pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
 /// role-permission map decided first, so v2 runs Manager and Reception.
 pub const STAFF_ROLES: [&str; 5] = ["Administrator", "Manager", "Accountant", "Reception", "Developer"];
 
+/// The strict privilege order (Benedict, Dec 16 2026): nobody assigns a
+/// privilege higher than their own, and nobody edits an account at or above
+/// their own rank. A manager can never make themselves (or anyone) an
+/// Administrator; an Administrator can never mint or manage a Developer.
+fn role_rank(role: &str) -> u8 {
+    match role {
+        "Reception" => 1,
+        "Accountant" => 2,
+        "Manager" => 3,
+        "Administrator" => 4,
+        "Developer" => 5,
+        _ => 0,
+    }
+}
+
 /// Create a staff account. The Administrator and the Manager both add staff,
-/// but only an Administrator (or the Developer) may mint an Administrator:
-/// the admin holds the overall privilege over the manager and everybody
-/// (Benedict, Dec 16 2026). The password is hashed with the same Argon2id
-/// scheme login verifies, never stored in the clear.
+/// but the privilege order is strict: nobody assigns a role higher than
+/// their own, so a manager can never mint an Administrator and an
+/// Administrator can never mint a Developer (Benedict, Dec 16 2026). The
+/// password is hashed with the same Argon2id scheme login verifies, never
+/// stored in the clear.
 pub fn staff_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &["Administrator", "Manager"])?;
     let full_name = payload["fullName"].as_str().unwrap_or("").trim().to_string();
@@ -1048,8 +1064,11 @@ pub fn staff_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
         return Err(format!("Role must be one of: {}", STAFF_ROLES.join(", ")));
     }
     let actor_role = staff_role(conn, &actor).unwrap_or_default();
-    if actor_role == "Manager" && role == "Administrator" {
-        return Err("Only an Administrator or the Developer can create an Administrator account".into());
+    if role_rank(&role) > role_rank(&actor_role) {
+        return Err(format!(
+            "You cannot create a {} account from a {} sign-in: nobody assigns a privilege higher than their own",
+            role, actor_role
+        ));
     }
     let password = payload["password"].as_str().unwrap_or("");
     if password.chars().count() < 6 {
@@ -1098,8 +1117,17 @@ pub fn staff_update_impl(conn: &mut Connection, payload: Value, token: String) -
         return Err(format!("Role must be one of: {}", STAFF_ROLES.join(", ")));
     }
     let actor_role = staff_role(conn, &actor).unwrap_or_default();
-    if actor_role == "Manager" && (new_role == "Administrator" || current_role == "Administrator") {
-        return Err("Only an Administrator or the Developer can manage an Administrator account".into());
+    if role_rank(&new_role) > role_rank(&actor_role) {
+        return Err(format!(
+            "You cannot grant a {} role from a {} sign-in: nobody assigns a privilege higher than their own",
+            new_role, actor_role
+        ));
+    }
+    if role_rank(&current_role) > role_rank(&actor_role) {
+        return Err(format!(
+            "You cannot manage a {} account from a {} sign-in: the privilege order is strict",
+            current_role, actor_role
+        ));
     }
     let deactivate = payload["deactivate"].as_bool().unwrap_or(false);
     let password = payload["password"].as_str().unwrap_or("");
