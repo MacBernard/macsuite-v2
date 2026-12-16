@@ -207,7 +207,7 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b7\\b", "i").test(body)) throw new Error("database schema version is not 7");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b8\\b", "i").test(body)) throw new Error("database schema version is not 8");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
@@ -333,6 +333,16 @@ await step("rooms: future booking does not reserve the room", async () => {
   const t101 = (await cardOf("101").innerText()).replace(/\s+/g, " ");
   if (!/reserved/i.test(t101)) throw new Error(`room 101 reads "${t101.slice(0, 60)}" with a guest arriving today; it must read Reserved (screenshot rooms-future-booking)`);
   await shot("rooms-future-booking");
+  // Reopen the CI Guest card for the check-in step that follows: this
+  // step's Escape closed it, and check-in needs the card's Check in
+  // button (run 49885087649).
+  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.getByText("CI Guest", { exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
 });
 
 await step("check in", async () => {
@@ -1385,7 +1395,7 @@ await step("POS: items merge, the discount derives, the save confirms", async ()
 await step("POS: payment settles the docket", async () => {
   await page.getByRole("button", { name: "Payment", exact: true }).first().click();
   await page.waitForTimeout(600);
-  const amt = await page.locator('input[type="number"]').first().inputValue();
+  const amt = await page.locator('input[type="number"]').last().inputValue();
   if (amt !== "7200.00") throw new Error(`the payment drawer should prefill the ₦7,200.00 due; it shows "${amt}"`);
   await shot("pos-payment-drawer");
   await page.getByRole("button", { name: "Record payment" }).first().click();

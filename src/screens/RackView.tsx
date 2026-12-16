@@ -360,7 +360,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-5 grid grid-cols-5 gap-3">
+      <div className="mb-3 grid grid-cols-5 gap-3">
         {tiles.map(t => (
           <div key={t.label} className="rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className={`tnum inline-flex min-w-[2.25rem] justify-center rounded-[var(--radius-pill)] px-2.5 py-1 text-lg font-semibold ${t.tone}`}>{t.value}</div>
@@ -371,7 +371,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_17rem] xl:grid-rows-[minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_17rem] xl:grid-rows-[minmax(0,1fr)]">
         <section className="flex min-h-0 min-w-0 flex-col">
           <div className="mb-2 shrink-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -392,8 +392,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
           </div>
 
-          <div className="min-h-0 overflow-x-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
-            <div data-rack-grid className="max-h-full min-h-0 overflow-y-auto">
+          <div data-rack-grid className="h-fit max-h-full min-w-0 shrink-0 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
               <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                 <colgroup>
@@ -416,9 +415,9 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                     return (
                       <tr key={row.roomId} data-room={row.roomId} data-room-number={row.room} className="h-9">
                         <td className="sticky left-0 z-10 border-b border-border/70 bg-surface px-3 py-1.5">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <div className="flex flex-nowrap items-center gap-x-2">
                             <span className="text-sm font-semibold text-text">{row.room}</span>
-                            <span className="text-[10px] uppercase tracking-wide text-muted">{row.type}</span>
+                            <span className="min-w-0 truncate text-[10px] uppercase tracking-wide text-muted">{row.type}</span>
                             {row.state === "dirty" && (
                               <button onClick={() => markClean(row.roomId)} title="Housekeeping cleared this room"
                                 className="rounded-[var(--radius-pill)] border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] font-medium text-warn hover:bg-warn/20">
@@ -525,11 +524,10 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                 </tbody>
               </table>
             )}
-            </div>
           </div>
         </section>
 
-        <aside className="flex min-h-0 flex-col gap-4">
+        <aside className="flex min-h-0 flex-col gap-3">
           <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
               <button aria-label="Previous month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(-1)}>‹</button>
