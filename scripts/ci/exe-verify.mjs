@@ -872,7 +872,10 @@ await step("subscription gating", async () => {
   // (59-fail, run 49813960601) even though the overlay never opened.
   if (/Profit & loss statement/i.test(gatingBody))
     throw new Error("the uncovered month's statement opened; it must stay closed");
-  await page.getByRole("button", { name: "Close" }).first().click().catch(() => {});
+  // The Close button exists only while the statement overlay is open; on
+  // a locked month it correctly never appears, so this click must not
+  // wait out the step budget (59-fail timeout, run 49820869254).
+  await page.getByRole("button", { name: "Close" }).first().click({ timeout: 800 }).catch(() => {});
   await page.waitForTimeout(500);
 });
 
