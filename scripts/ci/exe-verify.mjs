@@ -930,7 +930,10 @@ await step("administrator staff account", async () => {
   await page.locator("select").last().selectOption("Reception");
   await shot("administrator-form");
   await page.getByRole("button", { name: "Save account" }).first().click();
-  await page.waitForTimeout(1200);
+  // A fixed 1200ms raced a slow save on a loaded runner (run 49828622468:
+  // the fail shot shows the modal still open); wait for the modal to close.
+  await page.getByRole("heading", { name: "Add staff" }).first().waitFor({ state: "hidden", timeout: 8000 });
+  await page.waitForTimeout(400);
   await shot("administrator-added");
   const body = await page.locator("body").innerText();
   if (!/auditor1/.test(body)) throw new Error("the new staff account must appear in the list");
@@ -949,7 +952,8 @@ await step("organisation corporate account", async () => {
   await fillField("Discount rate (%)", "10");
   await shot("organisation-form");
   await page.getByRole("button", { name: "Save", exact: true }).first().click();
-  await page.waitForTimeout(1200);
+  await page.getByRole("heading", { name: "Add organisation" }).first().waitFor({ state: "hidden", timeout: 8000 });
+  await page.waitForTimeout(400);
   await shot("organisation-added");
   const body = await page.locator("body").innerText();
   if (!/Test Corp/.test(body)) throw new Error("the new corporate account must appear in the list");
