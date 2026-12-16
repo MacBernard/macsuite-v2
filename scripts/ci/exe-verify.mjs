@@ -8,6 +8,7 @@
 import { chromium } from "playwright-core";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
+import crypto from "node:crypto";
 
 const CDP = "http://127.0.0.1:9222";
 const SHOTS = "verify-shots";
@@ -1116,6 +1117,32 @@ await step("administrator map: manager sees staff and hotel details, never rooms
   }
   await page.getByRole("button", { name: "Close" }).first().click();
   await shot("administrator-manager-dropdown");
+}, 60000);
+
+// ---- The last-day grace notice (correction item 2; v1's
+// ShowGracePeriodNotice): a license expiring today pops the renewal
+// warning on the Accounting section. ----
+const graceCode = `MS2:accounting:${lagosToday}:${crypto.createHmac("sha256", "macsuite-v2-license-key-2026").update(`MS2:accounting:${lagosToday}`).digest("hex").slice(0, 32)}`;
+await step("subscription grace notice", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await page.waitForTimeout(400);
+  await fillField("License code", graceCode);
+  await page.getByRole("button", { name: "Activate license" }).first().click();
+  await page.waitForTimeout(1200);
+  if (!/License activated/i.test(await page.locator("body").innerText()))
+    throw new Error("the last-day license code was not accepted");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1200);
+  await shot("subscription-grace-notice");
+  const body = await page.locator("body").innerText();
+  if (!/ends today/i.test(body) || !/Renew it/i.test(body))
+    throw new Error("the last-day grace notice did not appear on the Accounting section");
 }, 60000);
 
 const failed = results.filter((r) => r.startsWith("FAIL"));

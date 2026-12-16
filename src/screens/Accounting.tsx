@@ -232,8 +232,10 @@ const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", 
 // Benedict's correction item 2 (Dec 16 2026): the accounting subscription
 // gate. active says the section opens at all; months lists the months of
 // the read's year the subscription covers; currentCovered drives the
-// New expenditure / New credit sale rule.
-type GateData = { active: boolean; month: string; covered: boolean; year: string; months: string[]; currentMonth: string; currentCovered: boolean };
+// New expenditure / New credit sale rule; salesMonth is v1's
+// GetLastAccessibleDate fallback for the sales analysis; graceToday is
+// v1's ShowGracePeriodNotice last-day renewal warning.
+type GateData = { active: boolean; month: string; covered: boolean; year: string; months: string[]; currentMonth: string; currentCovered: boolean; salesMonth: string; graceToday: boolean };
 
 export default function Accounting() {
   const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("reports");
@@ -337,6 +339,13 @@ export default function Accounting() {
     // Correction item 2: the month's sales open only while the
     // subscription covers it. Until the gate for the month's year is in,
     // nothing fetches and nothing locks.
+    // v1's GetLastAccessibleDate: the sales analysis opens the last
+    // covered month at or before the requested one when the requested
+    // month is not covered; with nothing covered the warning stays.
+    if (gate && gate.year === month.slice(0, 4) && !gate.months.includes(month) && gate.salesMonth && gate.salesMonth !== month) {
+      setMonth(gate.salesMonth);
+      return () => { alive = false; };
+    }
     const gateKnown = gate !== null && gate.year === month.slice(0, 4);
     if (gateKnown && !gate.months.includes(month)) {
       if (alive) setSales(null);
@@ -626,6 +635,11 @@ export default function Accounting() {
     <div className="space-y-4">
       {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
       {notice ? <div className="border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{notice}</div> : null}
+      {gate?.graceToday ? (
+        <div className="border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+          The accounting subscription ends today. Renew it to keep the accounting section open after today.
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">

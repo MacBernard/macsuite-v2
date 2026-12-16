@@ -4,7 +4,7 @@
 //! HMAC-signed and verified offline; forged, tampered and expired codes are
 //! refused.
 
-use macsuite_core::accounting::accounting_month_covered;
+use macsuite_core::accounting::{accounting_grace_today, accounting_last_covered_month, accounting_month_covered};
 use macsuite_core::db::{license_accept_impl, license_generate_impl, licenses_list_impl};
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
@@ -141,4 +141,74 @@ fn a_month_an_older_license_covered_stays_covered() {
     assert!(accounting_month_covered(&conn, "2026-11"), "November is covered by the older license");
     assert!(accounting_month_covered(&conn, "2026-12"), "December is covered by the current license");
     assert!(!accounting_month_covered(&conn, "2026-10"), "October predates every license");
+}
+
+fn lagos_today_date() -> chrono::NaiveDate {
+    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    chrono::Utc::now().with_timezone(&lagos).date_naive()
+}
+
+fn month_of(d: chrono::NaiveDate) -> String {
+    format!("{}-{:02}", chrono::Datelike::year(&d), chrono::Datelike::month(&d))
+}
+
+fn next_month_of(m: &str) -> String {
+    let first = chrono::NaiveDate::parse_from_str(&format!("{}-01", m), "%Y-%m-%d").unwrap();
+    let (y, mo) = (chrono::Datelike::year(&first), chrono::Datelike::month(&first));
+    month_of(if mo == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1).unwrap() } else { chrono::NaiveDate::from_ymd_opt(y, mo + 1, 1).unwrap() })
+}
+
+// v1's GetLastAccessibleDate: the sales analysis falls back to the last
+// covered month at or before the requested one, and to nothing when no
+// month is covered at all.
+#[test]
+fn sales_falls_back_to_the_last_covered_month() {
+    let conn = db();
+    seed(&conn);
+    // A license covering this month and the one before it: accepted on the
+    // first of last month, expiring on the last day of this month.
+    let today = lagos_today_date();
+    let this_month = month_of(today);
+    let prev_first = {
+        let (y, mo) = (chrono::Datelike::year(&today), chrono::Datelike::month(&today));
+        if mo == 1 { chrono::NaiveDate::from_ymd_opt(y - 1, 12, 1).unwrap() } else { chrono::NaiveDate::from_ymd_opt(y, mo - 1, 1).unwrap() }
+    };
+    let this_last = (if chrono::Datelike::month(&today) == 12 {
+        chrono::NaiveDate::from_ymd_opt(chrono::Datelike::year(&today) + 1, 1, 1)
+    } else {
+        chrono::NaiveDate::from_ymd_opt(chrono::Datelike::year(&today), chrono::Datelike::month(&today) + 1, 1)
+    }).unwrap().pred_opt().unwrap();
+    conn.execute(
+        &format!(
+            "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-range', 'MS2:accounting:{}:range', 'accounting', '{}', '2026-01-01T00:00:00Z', 'manager', '{}T09:00:00Z', 1)",
+            this_last, this_last, prev_first
+        ),
+        [],
+    ).unwrap();
+    assert!(accounting_month_covered(&conn, &this_month));
+    assert_eq!(accounting_last_covered_month(&conn, &this_month), this_month, "a covered month opens itself");
+    assert_eq!(accounting_last_covered_month(&conn, &next_month_of(&this_month)), this_month, "the month after falls back to the last covered month");
+    // With no license at all there is nothing to fall back to.
+    let bare = db();
+    assert_eq!(accounting_last_covered_month(&bare, &this_month), "");
+}
+
+// v1's ShowGracePeriodNotice: the last-day renewal warning fires only on
+// the day the active subscription expires.
+#[test]
+fn the_grace_notice_fires_only_on_the_last_day() {
+    let conn = db();
+    seed(&conn);
+    let today = lagos_today_date().to_string();
+    conn.execute(
+        &format!(
+            "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-grace', 'MS2:accounting:{}:grace', 'accounting', '{}', '2026-01-01T00:00:00Z', 'manager', '{}T09:00:00Z', 1)",
+            today, today, today
+        ),
+        [],
+    ).unwrap();
+    assert!(accounting_grace_today(&conn), "the warning fires on the expiry day");
+    let tomorrow = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap().succ_opt().unwrap().to_string();
+    conn.execute("UPDATE licenses SET expires_at = ?1 WHERE id = 'lic-grace'", [tomorrow]).unwrap();
+    assert!(!accounting_grace_today(&conn), "the warning holds until the last day");
 }

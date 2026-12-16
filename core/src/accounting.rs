@@ -156,6 +156,40 @@ pub fn accounting_month_covered(conn: &Connection, month: &str) -> bool {
     false
 }
 
+/// v1's GetLastAccessibleDate: the sales analysis opens the last covered
+/// month at or before the requested one when the requested month is not
+/// covered. Walks back month by month (bounded at 48) for the first month
+/// the subscription covers; empty when nothing is covered.
+pub fn accounting_last_covered_month(conn: &Connection, month: &str) -> String {
+    let Ok(mut first) = chrono::NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d") else { return String::new(); };
+    for _ in 0..48 {
+        let m = format!("{}-{:02}", chrono::Datelike::year(&first), chrono::Datelike::month(&first));
+        if accounting_month_covered(conn, &m) {
+            return m;
+        }
+        let (y, mo) = (chrono::Datelike::year(&first), chrono::Datelike::month(&first));
+        first = if mo == 1 {
+            match chrono::NaiveDate::from_ymd_opt(y - 1, 12, 1) { Some(d) => d, None => return String::new() }
+        } else {
+            match chrono::NaiveDate::from_ymd_opt(y, mo - 1, 1) { Some(d) => d, None => return String::new() }
+        };
+    }
+    String::new()
+}
+
+/// v1's ShowGracePeriodNotice: the last-day renewal warning. True only
+/// while the active accounting subscription expires today (Lagos) and the
+/// subscription is not perpetual.
+pub fn accounting_grace_today(conn: &Connection) -> bool {
+    if !accounting_subscription_active(conn) {
+        return false;
+    }
+    match accounting_subscription(conn) {
+        Some((_, expiry)) => !expiry.is_empty() && expiry == lagos_today(),
+        None => false,
+    }
+}
+
 /// The gate read the frontend works from: whether the accounting
 /// subscription is active, which months of the month's year it covers, and
 /// whether the current month is covered (the New expenditure rule).
@@ -177,6 +211,17 @@ pub fn accounting_gate_impl(conn: &Connection, payload: Value, token: String) ->
         }
     }
     let current = lagos_today().chars().take(7).collect::<String>();
+    // v1's GetLastAccessibleDate: the month the sales analysis opens, the
+    // requested month itself when covered, otherwise the last covered
+    // month at or before it (empty when nothing is covered).
+    let sales_month = if months.contains(&month) {
+        month.clone()
+    } else {
+        accounting_last_covered_month(conn, &month)
+    };
+    // v1's ShowGracePeriodNotice: the last-day renewal warning fires only
+    // on the day the active subscription expires.
+    let grace_today = accounting_grace_today(conn);
     Ok(json!({
         "active": active,
         "month": month,
@@ -184,7 +229,9 @@ pub fn accounting_gate_impl(conn: &Connection, payload: Value, token: String) ->
         "year": year,
         "months": months,
         "currentMonth": current,
-        "currentCovered": accounting_month_covered(conn, &current)
+        "currentCovered": accounting_month_covered(conn, &current),
+        "salesMonth": sales_month,
+        "graceToday": grace_today
     }))
 }
 
