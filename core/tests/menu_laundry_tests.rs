@@ -64,7 +64,7 @@ fn manager_and_above_manage_the_menu() {
         tok.clone(),
     )
     .expect("the upsert reprices");
-    let list = menu_items_list_impl(&conn).expect("menu lists");
+    let list = menu_items_list_impl(&conn, tok.clone()).expect("menu lists");
     assert_eq!(list.as_array().unwrap().len(), 1, "the upsert must not duplicate the item");
     assert_eq!(list[0]["priceKobo"], 375_000);
 
@@ -75,14 +75,14 @@ fn manager_and_above_manage_the_menu() {
         tok.clone(),
     )
     .expect("the manager edits the item");
-    let list = menu_items_list_impl(&conn).expect("menu lists");
+    let list = menu_items_list_impl(&conn, tok.clone()).expect("menu lists");
     assert_eq!(list[0]["name"], "Jollof Rice Special");
     assert_eq!(list[0]["priceKobo"], 400_000);
 
     // Remove.
-    menu_item_delete_impl(&mut conn, saved["id"].as_str().unwrap().to_string(), tok)
+    menu_item_delete_impl(&mut conn, saved["id"].as_str().unwrap().to_string(), tok.clone())
         .expect("the manager removes the item");
-    assert_eq!(menu_items_list_impl(&conn).unwrap().as_array().unwrap().len(), 0);
+    assert_eq!(menu_items_list_impl(&conn, tok).unwrap().as_array().unwrap().len(), 0);
 }
 
 #[test]

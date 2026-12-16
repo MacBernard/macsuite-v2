@@ -527,6 +527,13 @@ const ADMIN_ROLES: [&str; 1] = ["Administrator"];
 /// their prices: the Administrator, the Manager and the Developer
 /// (Benedict, Dec 16 2026, correction items 4 and 5). Rooms and rates stay
 /// Administrator-only; the hotel's selling prices are the manager's to run.
+/// Who may read the menu items: the desk and the service roles inside the
+/// POS (correction list #4 item 4); each service role sees only its own
+/// outlets' items.
+const MENU_READ_ROLES: [&str; 9] = [
+    "Administrator", "Manager", "Accountant", "Reception", "Developer",
+    "Waiter", "Cashier", "Bartender", "Laundry attendant",
+];
 const MENU_SERVICE_ROLES: [&str; 3] = ["Administrator", "Manager", "Developer"];
 
 /// What the Diagnostics screen shows: which build is running and exactly
@@ -984,12 +991,25 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, t
 
 // ---- Menu items: the pick-list behind the Add-charge dropdown ----
 
-pub fn menu_items_list_impl(conn: &Connection) -> CmdResult<Value> {
+pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    // The items follow the outlet rule too (correction list #4 item 4): the
+    // desk sees every division's menu; each service role sees only its own
+    // outlets' items, so a waiter never works the bar's list and a
+    // bartender never the restaurant's.
+    let actor = require_session(conn, &token, &MENU_READ_ROLES)?;
+    let role = staff_role(conn, &actor).unwrap_or_default();
+    let (cat_a, cat_b) = match role.as_str() {
+        "Waiter" => ("restaurant".to_string(), String::new()),
+        "Cashier" => ("restaurant".to_string(), "bar".to_string()),
+        "Bartender" => ("bar".to_string(), String::new()),
+        "Laundry attendant" => ("laundry".to_string(), String::new()),
+        _ => (String::new(), String::new()),
+    };
     let mut stmt = conn
-        .prepare("SELECT id, name, category, price_kobo FROM menu_items ORDER BY category, name")
+        .prepare("SELECT id, name, category, price_kobo FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
         .map_err(|e| e.to_string())?;
     let items: Vec<Value> = stmt
-        .query_map([], |r| {
+        .query_map(params![cat_a, cat_b], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "name": r.get::<_, String>(1)?,

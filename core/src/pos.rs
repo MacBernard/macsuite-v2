@@ -65,6 +65,47 @@ fn actor_role(conn: &Connection, actor: &str) -> Result<String, String> {
         .ok_or_else(|| "Sign in again: this account is no longer active".to_string())
 }
 
+/// The divisions whose records a role may see (correction list #4 item 4):
+/// None covers every division (the desk roles); Some lists the role's own
+/// outlets. A waiter sees the restaurant's dockets, payments and items, the
+/// bartender the bar's, the laundry attendant laundry's, and the cashier
+/// restaurant and bar together.
+fn record_outlets(role: &str) -> Option<Vec<&'static str>> {
+    match role {
+        "Waiter" => Some(vec!["restaurant"]),
+        "Cashier" => Some(vec!["restaurant", "bar"]),
+        "Bartender" => Some(vec!["bar"]),
+        "Laundry attendant" => Some(vec!["laundry"]),
+        _ => None,
+    }
+}
+
+/// The two division slots the record lists filter with
+/// `(?1 = '' OR d.division = ?1 OR d.division = ?2)`. A requested division
+/// outside the role's outlets is refused; with no request a service role
+/// sees every outlet it covers and a desk role sees whatever was asked.
+fn division_slots(
+    allowed: Option<&[&'static str]>,
+    requested: &str,
+) -> Result<(String, String), String> {
+    match allowed {
+        None => Ok((requested.to_string(), String::new())),
+        Some(ds) => {
+            if !requested.is_empty() {
+                if ds.iter().any(|d| *d == requested) {
+                    Ok((requested.to_string(), String::new()))
+                } else {
+                    Err("Your role does not cover this outlet's records".to_string())
+                }
+            } else {
+                let first = ds.first().copied().unwrap_or("");
+                let second = ds.get(1).copied().unwrap_or("");
+                Ok((first.to_string(), second.to_string()))
+            }
+        }
+    }
+}
+
 fn docket_division(conn: &Connection, docket_id: &str) -> Result<String, String> {
     conn.query_row(
         "SELECT division FROM pos_dockets WHERE id = ?1",
@@ -227,6 +268,15 @@ fn post_charge(tx: &rusqlite::Transaction, docket_id: &str, actor: &str) -> Resu
 
 /// The full docket as the screens read it: header, items, payments and the
 /// derived paid/due figures, everything from the database.
+/// The full docket behind a records row (correction list #4 item 4): a
+/// service role may open only the dockets of its own outlets.
+pub fn pos_docket_get_impl(conn: &Connection, id: &str, token: String) -> CmdResult<Value> {
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
+    require_outlet(&role, &docket_division(conn, id)?)?;
+    docket_json(conn, id)
+}
+
 pub fn docket_json(conn: &Connection, id: &str) -> Result<Value, String> {
     let base = conn
         .query_row(
@@ -721,8 +771,14 @@ pub fn pos_payment_delete_impl(conn: &mut Connection, id: String, token: String)
 
 /// The dockets for the Records tab: division, status and Lagos-day filters,
 /// each row carrying its item count and the money already taken.
-pub fn pos_dockets_list_impl(conn: &Connection, payload: Value, _token: String) -> CmdResult<Value> {
+pub fn pos_dockets_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
+    // The records stay inside the outlet (correction list #4 item 4): a
+    // service role lists only its own divisions' dockets, a division
+    // outside its outlets is refused, and the desk sees everything.
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let division = payload["division"].as_str().unwrap_or("");
+    let (div_a, div_b) = division_slots(record_outlets(&role).as_deref(), division)?;
     let status = payload["status"].as_str().unwrap_or("");
     let from = payload["from"].as_str().unwrap_or("");
     let to = payload["to"].as_str().unwrap_or("");
@@ -734,13 +790,13 @@ pub fn pos_dockets_list_impl(conn: &Connection, payload: Value, _token: String) 
                     (SELECT COUNT(*) FROM pos_docket_items i WHERE i.docket_id = d.id AND i.deleted_at IS NULL),
                     (SELECT COALESCE(SUM(p.amount_kobo), 0) FROM pos_payments p WHERE p.docket_id = d.id AND p.deleted_at IS NULL)
              FROM pos_dockets d
-             WHERE d.deleted_at IS NULL AND (?1 = '' OR d.division = ?1) AND (?2 = '' OR d.status = ?2)
-               AND (?3 = '' OR date(d.created_at, '+1 hours') >= ?3) AND (?4 = '' OR date(d.created_at, '+1 hours') <= ?4)
+             WHERE d.deleted_at IS NULL AND (?1 = '' OR d.division = ?1 OR d.division = ?2) AND (?3 = '' OR d.status = ?3)
+               AND (?3 = '' OR date(d.created_at, '+1 hours') >= ?4) AND (?5 = '' OR date(d.created_at, '+1 hours') <= ?5)
              ORDER BY d.created_at DESC LIMIT 500",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![division, status, from, to], |r| {
+        .query_map(params![div_a, div_b, status, from, to], |r| {
             let total: i64 = r.get(11)?;
             let paid: i64 = r.get(17)?;
             Ok(json!({
@@ -765,21 +821,25 @@ pub fn pos_dockets_list_impl(conn: &Connection, payload: Value, _token: String) 
 }
 
 /// The payments for the Records tab, the same filters.
-pub fn pos_payments_list_impl(conn: &Connection, payload: Value, _token: String) -> CmdResult<Value> {
+pub fn pos_payments_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
+    // The payments stay inside the outlet too (correction list #4 item 4).
+    let actor = require_session(conn, &token, &POS_ROLES)?;
+    let role = actor_role(conn, &actor)?;
     let division = payload["division"].as_str().unwrap_or("");
+    let (div_a, div_b) = division_slots(record_outlets(&role).as_deref(), division)?;
     let from = payload["from"].as_str().unwrap_or("");
     let to = payload["to"].as_str().unwrap_or("");
     let mut stmt = conn
         .prepare(
             "SELECT p.id, p.docket_id, d.docket_no, d.division, p.method, p.amount_kobo, p.details, p.received_by, p.received_at
              FROM pos_payments p JOIN pos_dockets d ON d.id = p.docket_id
-             WHERE p.deleted_at IS NULL AND (?1 = '' OR d.division = ?1)
-               AND (?2 = '' OR date(p.received_at, '+1 hours') >= ?2) AND (?3 = '' OR date(p.received_at, '+1 hours') <= ?3)
+             WHERE p.deleted_at IS NULL AND (?1 = '' OR d.division = ?1 OR d.division = ?2)
+               AND (?2 = '' OR date(p.received_at, '+1 hours') >= ?3) AND (?4 = '' OR date(p.received_at, '+1 hours') <= ?4)
              ORDER BY p.received_at DESC LIMIT 500",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![division, from, to], |r| {
+        .query_map(params![div_a, div_b, from, to], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "docketId": r.get::<_, String>(1)?,
                 "docketNo": r.get::<_, String>(2)?, "division": r.get::<_, String>(3)?,

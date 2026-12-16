@@ -12,9 +12,9 @@ pub fn pos_docket_create(db: tauri::State<Db>, payload: Value, token: String) ->
     pos_docket_create_impl(&mut conn, payload, token)
 }
 #[tauri::command]
-pub fn pos_docket_get(db: tauri::State<Db>, id: String, _token: String) -> CmdResult<Value> {
+pub fn pos_docket_get(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    docket_json(&conn, &id)
+    pos_docket_get_impl(&conn, &id, token)
 }
 #[tauri::command]
 pub fn pos_dockets_list(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {

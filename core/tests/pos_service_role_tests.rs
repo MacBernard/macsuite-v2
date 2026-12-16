@@ -7,8 +7,10 @@
 //! not cover, on every POS command.
 
 use macsuite_core::desk::booking_create_impl;
+use macsuite_core::db::menu_items_list_impl;
 use macsuite_core::pos::{
-    pos_docket_create_impl, pos_docket_item_add_impl, pos_docket_save_impl, pos_payment_add_impl,
+    pos_docket_create_impl, pos_docket_get_impl, pos_docket_item_add_impl, pos_docket_save_impl,
+    pos_dockets_list_impl, pos_payment_add_impl, pos_payments_list_impl,
 };
 use macsuite_core::{issue_session, open_in_memory, staff_add_impl};
 use rusqlite::{params, Connection};
@@ -167,4 +169,110 @@ fn the_desk_keeps_every_outlet_and_service_roles_never_reach_the_desk() {
     }), tok_w);
     let err = booking.err().unwrap();
     assert!(err.contains("not allowed to do this"), "a waiter creating a booking must be refused by the role rule, got: {}", err);
+}
+
+#[test]
+fn the_records_stay_inside_the_outlet() {
+    let mut conn = db();
+    seed(&conn);
+    let mgr = session(&conn, "manager");
+    // One docket per division, a payment on each.
+    // One docket per division, each with one line of its own outlet and a
+    // payment.
+    let r = docket(&mut conn, &mgr, "restaurant").expect("restaurant docket");
+    let b = docket(&mut conn, &mgr, "bar").expect("bar docket");
+    let l = docket(&mut conn, &mgr, "laundry").expect("laundry docket");
+    for (id, item_id, item_name, unit, amount) in [
+        (&r, "m1", "Jollof plate", 350_000i64, 50_000),
+        (&b, "m2", "Beer bottle", 150_000, 30_000),
+        (&l, "l1", "Shirt wash", 80_000, 20_000),
+    ] {
+        pos_docket_item_add_impl(
+            &mut conn,
+            json!({ "docketId": id, "menuItemId": item_id, "name": item_name, "unitKobo": unit, "qty": 1 }),
+            mgr.clone(),
+        )
+        .expect("the desk adds the docket's line");
+        pos_docket_save_impl(&mut conn, id.clone(), mgr.clone()).expect("the desk saves the docket");
+        pos_payment_add_impl(
+            &mut conn,
+            json!({ "docketId": id, "method": "cash", "amountKobo": amount, "details": "" }),
+            mgr.clone(),
+        )
+        .expect("the desk records the payment");
+    }
+
+    // The waiter sees only the restaurant's dockets; the bar's records are
+    // refused outright.
+    let w = session(&conn, "waiter1");
+    let rows = pos_dockets_list_impl(&conn, json!({}), w.clone()).expect("waiter lists the dockets");
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "a waiter sees only the restaurant's dockets");
+    assert_eq!(rows[0]["division"], "restaurant");
+    assert_eq!(rows[0]["id"], json!(r));
+    let err = pos_dockets_list_impl(&conn, json!({ "division": "bar" }), w.clone())
+        .err()
+        .unwrap();
+    assert!(err.contains("does not cover"), "a waiter asking for the bar's records must be refused, got: {}", err);
+
+    // The bartender sees only the bar, and cannot open a restaurant docket.
+    let bt = session(&conn, "bartender1");
+    let rows = pos_dockets_list_impl(&conn, json!({}), bt.clone()).expect("bartender lists the dockets");
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "a bartender sees only the bar's dockets");
+    assert_eq!(rows[0]["division"], "bar");
+    assert!(pos_docket_get_impl(&conn, &b, bt.clone()).is_ok(), "the bartender opens the bar docket");
+    assert!(pos_docket_get_impl(&conn, &r, bt).is_err(), "the bartender must not open a restaurant docket");
+
+    // The cashier sees restaurant and bar together, never laundry.
+    let c = session(&conn, "cashier1");
+    let rows = pos_dockets_list_impl(&conn, json!({}), c.clone()).expect("cashier lists the dockets");
+    assert_eq!(rows.as_array().unwrap().len(), 2, "the cashier sees restaurant and bar");
+    let err = pos_dockets_list_impl(&conn, json!({ "division": "laundry" }), c)
+        .err()
+        .unwrap();
+    assert!(err.contains("does not cover"), "the cashier asking for laundry's records must be refused, got: {}", err);
+
+    // The laundry attendant sees only laundry.
+    let la = session(&conn, "laundry1");
+    let rows = pos_dockets_list_impl(&conn, json!({}), la.clone()).expect("laundry lists the dockets");
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the laundry attendant sees only laundry");
+    assert_eq!(rows[0]["division"], "laundry");
+
+    // The desk still sees everything.
+    let all = pos_dockets_list_impl(&conn, json!({}), mgr.clone()).expect("desk lists the dockets");
+    assert_eq!(all.as_array().unwrap().len(), 3, "the desk sees every division's dockets");
+
+    // Payments follow the same rule.
+    let pays = pos_payments_list_impl(&conn, json!({}), w).expect("waiter lists the payments");
+    let pays = pays.as_array().unwrap();
+    assert_eq!(pays.len(), 1, "a waiter sees only the restaurant's payments");
+    assert_eq!(pays[0]["division"], "restaurant");
+    let pays = pos_payments_list_impl(&conn, json!({}), la).expect("laundry lists the payments");
+    let pays = pays.as_array().unwrap();
+    assert_eq!(pays.len(), 1, "the laundry attendant sees only laundry's payments");
+    assert_eq!(pays[0]["division"], "laundry");
+    let pays = pos_payments_list_impl(&conn, json!({}), mgr).expect("desk lists the payments");
+    assert_eq!(pays.as_array().unwrap().len(), 3, "the desk sees every division's payments");
+
+    // The menu items follow the outlets too: a waiter works the
+    // restaurant's items only, a bartender the bar's, and the laundry
+    // attendant's lines come from the laundry price list, not the menu.
+    let items = menu_items_list_impl(&conn, session(&conn, "waiter1")).expect("waiter lists the items");
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1, "a waiter sees only the restaurant's items");
+    assert_eq!(items[0]["category"], "restaurant");
+    let items = menu_items_list_impl(&conn, session(&conn, "bartender1")).expect("bartender lists the items");
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1, "a bartender sees only the bar's items");
+    assert_eq!(items[0]["category"], "bar");
+    let items = menu_items_list_impl(&conn, session(&conn, "laundry1")).expect("laundry lists the items");
+    assert_eq!(
+        items.as_array().unwrap().len(),
+        0,
+        "the laundry attendant's lines come from the laundry price list"
+    );
+    let items = menu_items_list_impl(&conn, session(&conn, "manager")).expect("desk lists the items");
+    assert_eq!(items.as_array().unwrap().len(), 2, "the desk sees every division's items");
 }

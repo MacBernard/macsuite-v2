@@ -282,14 +282,14 @@ fn sweep(conn: &mut Connection) {
     assert_eq!(ledger[0]["status"].as_str().unwrap(), "checked_out", "it shows as checked_out in the ledger");
 
     // Menu items power the Add-charge dropdown
-    assert!(menu_items_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    assert!(menu_items_list_impl(conn, tok.clone()).unwrap().as_array().unwrap().is_empty());
     let it = menu_item_add_impl(conn, json!({"name": "Jollof rice", "category": "restaurant", "priceKobo": 400000}), tok.clone()).expect("manager adds a menu item");
     assert_eq!(it["priceKobo"], json!(400000));
-    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(menu_items_list_impl(conn, tok.clone()).unwrap().as_array().unwrap().len(), 1);
     menu_item_add_impl(conn, json!({"name": "Jollof rice", "category": "restaurant", "priceKobo": 450000}), tok.clone()).expect("re-adding updates the price");
-    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 1, "the same item in the same category updates instead of duplicating");
+    assert_eq!(menu_items_list_impl(conn, tok.clone()).unwrap().as_array().unwrap().len(), 1, "the same item in the same category updates instead of duplicating");
     menu_item_delete_impl(conn, it["id"].as_str().unwrap().to_string(), tok.clone()).expect("item delete");
-    assert_eq!(menu_items_list_impl(conn).unwrap().as_array().unwrap().len(), 0);
+    assert_eq!(menu_items_list_impl(conn, tok.clone()).unwrap().as_array().unwrap().len(), 0);
 
     // Rooms, rack and housekeeping
     room_set_state_impl(conn, "r201".into(), "out_of_order".into(), tok.clone()).expect("room state");
