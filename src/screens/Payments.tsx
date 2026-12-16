@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { paymentsList } from "../api";
+import { paymentForfeit, paymentsList } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -14,6 +14,7 @@ import { naira } from "../lib/utils";
 type PaymentRow = {
   id: string; guest: string; code: string; category: string; method: string;
   amountKobo: number; details: string; paidAt: string; day: string; receivedBy: string;
+  forfeited?: boolean; forfeitable?: boolean;
 };
 
 type PaymentsData = {
@@ -68,6 +69,17 @@ export default function Payments() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Forfeiting a deposit is a management decision, marked once: the server
+  // refuses anything the rule does not allow and the desk sees the reason.
+  const forfeit = async (id: string) => {
+    try {
+      await paymentForfeit({ paymentId: id });
+      load({ search, date });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const rows = data?.rows ?? [];
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -139,6 +151,7 @@ export default function Payments() {
             <Th>Payment time</Th>
             <Th>Other details</Th>
             <Th>Received by</Th>
+            <Th></Th>
           </tr>
         </thead>
         <tbody>
@@ -152,11 +165,14 @@ export default function Payments() {
               <Td>{timeLabel(r.paidAt)}</Td>
               <Td>{r.details || "\u2014"}</Td>
               <Td>{r.receivedBy}</Td>
+              <Td className="text-right">
+                {r.forfeited ? <Badge tone="dirty">Forfeited</Badge> : r.forfeitable ? <Button size="sm" variant="ghost" onClick={() => forfeit(r.id)}>Mark forfeited</Button> : null}
+              </Td>
             </tr>
           ))}
           {pageRows.length === 0 && !loading ? (
             <tr>
-              <Td className="py-8 text-center text-muted" colSpan={8}>
+              <Td className="py-8 text-center text-muted" colSpan={9}>
                 {search || date ? "No payments match this filter" : "No payments recorded yet"}
               </Td>
             </tr>

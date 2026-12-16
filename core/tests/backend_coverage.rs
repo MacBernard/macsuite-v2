@@ -11,7 +11,7 @@ use macsuite_core::desk::{
     bookings_list_impl, chart_ledger_impl, charge_add_impl, charge_delete_impl,
     desk_autoclose_impl, guest_add_impl, guest_get_impl, guest_match_impl, guest_update_impl,
     guests_list_impl, housekeeping_assign_impl, housekeeping_create_impl, housekeeping_list_impl,
-    housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl, payments_list_impl,
+    housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_forfeit_impl, payment_record_impl, payments_list_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::{accounting_kpis_impl, accounting_reconciliation_impl, credit_collection_add_impl, credit_sale_add_impl, credit_sale_list_impl, expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
@@ -247,6 +247,14 @@ fn sweep(conn: &mut Connection) {
         "bookingId": b2, "category": "deposit", "method": "cash", "amountKobo": 10000,
         "details": "", "paidAt": format!("{}T10:00:00Z", today)
     }), tok.clone()).expect("payment records");
+    // A deposit on a future arrival cannot forfeit: the 12:00 checkout has
+    // not passed yet (audit stage 7).
+    let fdep = payment_record_impl(conn, json!({
+        "bookingId": b1, "category": "deposit", "method": "cash", "amountKobo": 2000,
+        "details": "", "paidAt": format!("{}T10:00:00Z", today)
+    }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    assert!(payment_forfeit_impl(conn, json!({ "paymentId": fdep }), tok.clone()).is_err(),
+        "the arrival's 12:00 checkout has not passed");
     charge_add_impl(conn, json!({"bookingId": b2, "category": "bar", "amountKobo": 500, "description": "coke"}), tok.clone()).expect("charge posts");
     let det = booking_get_impl(conn, b2.clone()).unwrap();
     assert_eq!(det["payments"].as_array().unwrap().len(), 1, "the payment shows on the stay");

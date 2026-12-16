@@ -44,7 +44,7 @@ type ExpenditureData = {
 };
 type PnlData = {
   month: string;
-  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; otherChargesKobo: number; otherIncomeKobo: number; creditSalesKobo: number; vatKobo: number; netKobo: number };
+  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; otherChargesKobo: number; otherIncomeKobo: number; creditSalesKobo: number; forfeitedKobo: number; vatKobo: number; netKobo: number };
   nightsSold: number; adrKobo: number;
   expenses: { byDepartment: { department: string; kobo: number }[]; totalKobo: number };
   profitKobo: number;
@@ -909,6 +909,7 @@ export default function Accounting() {
             {pnlStatement.revenue.laundryKobo > 0 ? <Row label="Laundry" kobo={pnlStatement.revenue.laundryKobo} /> : null}
             {pnlStatement.revenue.otherChargesKobo > 0 ? <Row label="Other charges" kobo={pnlStatement.revenue.otherChargesKobo} /> : null}
             <Row label="Income from other sources" kobo={pnlStatement.revenue.otherIncomeKobo} />
+            {pnlStatement.revenue.forfeitedKobo > 0 ? <Row label="Forfeited deposits" kobo={pnlStatement.revenue.forfeitedKobo} /> : null}
             <Row label="Less credit sales" kobo={-pnlStatement.revenue.creditSalesKobo} />
             <Row label="of which VAT 7.5%" kobo={-pnlStatement.revenue.vatKobo} />
             <div className="mt-2 border-t-2 border-border pt-2">

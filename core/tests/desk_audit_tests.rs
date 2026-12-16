@@ -1143,3 +1143,71 @@ fn credit_sales_and_collections_read_on_the_books() {
     assert_eq!(pnl["deposits"]["collectionsKobo"].as_i64(), Some(2_000), "collections count as money received");
     assert_eq!(pnl["deposits"]["totalKobo"].as_i64(), Some(0), "the total-deposits figure stays the deposit ledger's own");
 }
+
+// ---- Forfeited deposits (audit stage 7, Fo's design under Benedict's
+// decision): a deposit forfeits only when the arrival date's 12:00 checkout
+// passes without check-in or cancellation; the desk decides, one action,
+// never automatic; the kept money is the month's earned revenue. ----
+#[test]
+fn forfeited_deposit_rule_and_revenue() {
+    let mut conn = open_in_memory().expect("test database opens");
+    seed(&conn);
+    let token = session(&conn, "manager");
+
+    // A no-show from yesterday: the arrival's 12:00 has passed.
+    let noshow = make_booking(&mut conn, "r101", &day(-1), &day(1));
+    let dep = macsuite_core::desk::payment_record_impl(&mut conn, json!({
+        "bookingId": noshow, "category": "deposit", "method": "cash", "amountKobo": 3_000i64
+    }), token.clone()).unwrap()["id"].as_str().unwrap().to_string();
+
+    // A future arrival: the 12:00 checkout has not passed.
+    let future = make_booking(&mut conn, "r102", &day(1), &day(3));
+    let dep2 = macsuite_core::desk::payment_record_impl(&mut conn, json!({
+        "bookingId": future, "category": "deposit", "method": "cash", "amountKobo": 2_000i64
+    }), token.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    assert!(macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep2 }), token.clone()).is_err(),
+        "the arrival's 12:00 checkout has not passed yet");
+
+    // A guest who checked in keeps their deposit.
+    let checked = make_booking(&mut conn, "r102", &day(-1), &day(1));
+    macsuite_core::desk::booking_check_in_impl(&mut conn, checked.clone(), token.clone()).expect("check in");
+    let dep3 = macsuite_core::desk::payment_record_impl(&mut conn, json!({
+        "bookingId": checked, "category": "deposit", "method": "cash", "amountKobo": 1_000i64
+    }), token.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    assert!(macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep3 }), token.clone()).is_err(),
+        "a guest who checked in keeps their deposit");
+
+    // A second no-show still awaiting the desk's word: the list marks it.
+    let noshow2 = make_booking(&mut conn, "r201", &day(-2), &day(0));
+    let _dep4 = macsuite_core::desk::payment_record_impl(&mut conn, json!({
+        "bookingId": noshow2, "category": "deposit", "method": "cash", "amountKobo": 5_000i64
+    }), token.clone()).unwrap()["id"].as_str().unwrap().to_string();
+
+    // The kept money is the month's earned revenue, net revenue included:
+    // the books before and after the forfeit differ by exactly the deposit.
+    let pre = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone()).expect("the P&L reads");
+    macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep }), token.clone())
+        .expect("a passed 12:00 no-show forfeits");
+    assert!(macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep }), token.clone()).is_err(),
+        "a deposit forfeits once");
+    let pnl = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({}), token.clone()).expect("the P&L reads again");
+    assert_eq!(pnl["revenue"]["forfeitedKobo"].as_i64(), Some(3_000), "the forfeited deposit reads as earned revenue");
+    assert_eq!(
+        pnl["revenue"]["netKobo"].as_i64(),
+        Some(pre["revenue"]["netKobo"].as_i64().unwrap_or(0) + 3_000),
+        "net revenue carries the forfeited deposit"
+    );
+
+    // The payments list flags the forfeited row and marks what is still
+    // forfeitable; a receptionist can never mark it.
+    let pays = macsuite_core::desk::payments_list_impl(&conn, json!({}), token.clone()).expect("the payments list reads");
+    let rows = pays["rows"].as_array().unwrap();
+    let forfeited_row = rows.iter().find(|r| r["forfeited"].as_bool() == Some(true)).expect("the forfeited row shows");
+    assert_eq!(forfeited_row["amountKobo"].as_i64(), Some(3_000));
+    assert_eq!(forfeited_row["forfeitable"].as_bool(), Some(false));
+    assert_eq!(rows.iter().filter(|r| r["forfeitable"].as_bool() == Some(true)).count(), 1,
+        "only the past-arrival no-show awaiting the desk's word shows as forfeitable");
+    let reception = session(&conn, "reception");
+    assert!(macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep2 }), reception).is_err(),
+        "only a manager or administrator forfeits a deposit");
+}

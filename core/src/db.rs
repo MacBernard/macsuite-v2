@@ -204,6 +204,7 @@ CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   category TEXT NOT NULL, method TEXT NOT NULL, amount_kobo INTEGER NOT NULL,
   details TEXT NOT NULL DEFAULT '', paid_at TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  forfeited_day TEXT NOT NULL DEFAULT '',
   __SYNC
 );
 -- Other charges a stay can incur outside the room: restaurant, bar,
@@ -375,6 +376,9 @@ impl Db {
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN gender TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN state TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN country TEXT NOT NULL DEFAULT 'Nigeria'", []);
+        // The forfeited-deposit flag (audit stage 7): the Lagos day the
+        // deposit was forfeited on, empty until the desk forfeits it.
+        let _ = conn.execute("ALTER TABLE payments ADD COLUMN forfeited_day TEXT NOT NULL DEFAULT ''", []);
         // The RC number prints on the letterhead of every client document.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);

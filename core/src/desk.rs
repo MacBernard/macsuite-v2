@@ -70,6 +70,9 @@ fn nights_between(check_in: &str, check_out: &str) -> Result<i64, String> {
 // manager and everybody (Benedict, Dec 16 2026); the desk roles cover
 // front-desk work, the accountant's included.
 const DESK_ROLES: [&str; 4] = ["Administrator", "Manager", "Accountant", "Reception"];
+// Forfeiting a deposit is a management decision: the desk decides, the
+// receptionist never keeps a guest's money on their own word.
+const FORFEIT_ROLES: [&str; 2] = ["Administrator", "Manager"];
 /// Who may hold the hotel's information (letterhead, bank details): the
 /// Administrator and the Manager; rooms and rates stay the Administrator's.
 const ADMIN_ROLES: [&str; 2] = ["Administrator", "Manager"];
@@ -2155,6 +2158,86 @@ pub fn guest_match_impl(conn: &Connection, phone: String, id_number: String) -> 
 /// The day a payment belongs to is its Lagos calendar day, matching how the
 /// desk works, and the search matches the guest's name or the booking code.
 
+
+/// A deposit forfeits (audit stage 7, Fo's design under Benedict's Dec 16
+/// 2026 decision) only when the arrival date's 12:00 checkout passes
+/// without check-in or cancellation: the desk decides with one action,
+/// never automatic. The kept money is the hotel's earned revenue and the
+/// statement reads it as such.
+
+pub fn payment_forfeit_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &FORFEIT_ROLES)?;
+    let payment_id = payload["paymentId"].as_str().unwrap_or("").trim().to_string();
+    if payment_id.is_empty() {
+        return Err("Payment is required".into());
+    }
+    let row = conn
+        .query_row(
+            "SELECT p.category, p.forfeited_day, p.deleted_at, b.status, b.check_in
+             FROM payments p JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
+             WHERE p.id = ?1",
+            params![payment_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("Payment not found")?;
+    let (category, forfeited_day, deleted_at, status, check_in) = row;
+    if deleted_at.is_some() {
+        return Err("This payment no longer exists".into());
+    }
+    if category != "deposit" {
+        return Err("Only a deposit can be forfeited".into());
+    }
+    if !forfeited_day.is_empty() {
+        return Err("This deposit is already forfeited".into());
+    }
+    if status != "reserved" {
+        return Err(match status.as_str() {
+            "checked_in" | "checked_out" => "The guest checked in; a deposit cannot be forfeited".to_string(),
+            "cancelled" => "The booking was cancelled; refund the deposit instead of forfeiting it".to_string(),
+            _ => "This booking is not awaiting arrival".to_string(),
+        });
+    }
+    let lagos_now = chrono::Utc::now().with_timezone(&chrono_tz::Africa::Lagos);
+    let today = lagos_now.date_naive().to_string();
+    let clock = lagos_now.format("%H:%M").to_string();
+    // The 12:00 checkout on the arrival date must have passed: either the
+    // arrival day is over, or it is today and noon has gone.
+    let passed = today.as_str() > check_in.as_str()
+        || (today == check_in && clock.as_str() >= "12:00");
+    if !passed {
+        return Err(format!("The arrival's 12:00 checkout has not passed yet ({})", check_in));
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE payments SET forfeited_day = ?1, updated_at = ?2, rev = rev + 1 WHERE id = ?3",
+        params![today, crate::db::now_utc(), payment_id],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "payment.forfeit",
+        "payment",
+        &payment_id,
+        payload["reason"].as_str().unwrap_or(""),
+        None,
+        Some(&payload),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
 pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
     let _actor = require_session(&conn, &token, &DESK_ROLES)?;
     let search = payload["search"].as_str().unwrap_or("").trim().to_string();
@@ -2165,10 +2248,13 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
             .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())
             .unwrap_or_else(|_| paid_at.chars().take(10).collect())
     };
+    let lagos_now = chrono::Utc::now().with_timezone(&chrono_tz::Africa::Lagos);
+    let lagos_today_str = lagos_now.date_naive().to_string();
+    let lagos_clock = lagos_now.format("%H:%M").to_string();
 
     let mut stmt = conn
         .prepare(
-            "SELECT p.id, g.full_name, b.code, p.category, p.method, p.amount_kobo, p.details, p.paid_at, p.recorded_by
+            "SELECT p.id, g.full_name, b.code, p.category, p.method, p.amount_kobo, p.details, p.paid_at, p.recorded_by, b.check_in, b.status, p.forfeited_day
              FROM payments p
              JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
              JOIN guests g ON g.id = b.guest_id
@@ -2182,6 +2268,7 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
                 r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
                 r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -2191,7 +2278,7 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
     let mut payout_kobo: i64 = 0;
     let mut day_counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for row in mapped {
-        let (id, guest, code, category, method, amount, details, paid_at, recorded_by) =
+        let (id, guest, code, category, method, amount, details, paid_at, recorded_by, check_in, status, forfeited_day) =
             row.map_err(|e| e.to_string())?;
         let day = lagos_day(&paid_at);
         *day_counts.entry(day.clone()).or_insert(0) += 1;
@@ -2203,10 +2290,18 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
             "payout" => payout_kobo += amount,
             _ => {}
         }
+        // The forfeit flags (audit stage 7): a deposit forfeits only once
+        // the arrival date's 12:00 checkout has passed without check-in or
+        // cancellation, and only a manager or administrator may mark it.
+        let forfeited = !forfeited_day.is_empty();
+        let past_arrival = lagos_today_str.as_str() > check_in.as_str()
+            || (lagos_today_str == check_in && lagos_clock.as_str() >= "12:00");
+        let forfeitable = category == "deposit" && !forfeited && status == "reserved" && past_arrival;
         rows.push(json!({
             "id": id, "guest": guest, "code": code, "category": category,
             "method": method, "amountKobo": amount, "details": details,
-            "paidAt": paid_at, "day": day, "receivedBy": recorded_by
+            "paidAt": paid_at, "day": day, "receivedBy": recorded_by,
+            "forfeited": forfeited, "forfeitable": forfeitable
         }));
     }
 

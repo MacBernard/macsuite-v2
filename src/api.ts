@@ -112,6 +112,9 @@ export const paymentRecord = (payload: Record<string, unknown>) => call("payment
 // The Payments tab: every payment across all bookings, with the day's totals
 // (Deposit + Payout = Balance, as v1's Transactions screen showed).
 export const paymentsList = (payload: Record<string, unknown> = {}) => call("payments_list", { payload });
+// A deposit forfeits only when the arrival date's 12:00 checkout passed
+// without check-in or cancellation; the desk decides, once, never automatic.
+export const paymentForfeit = (payload: Record<string, unknown>) => call("payment_forfeit", { payload });
 // Accounting: the expenditure ledger and the monthly profit-and-loss
 // statement. Money travels as integer kobo; subtotals are server arithmetic.
 export const expenditureAdd = (payload: Record<string, unknown>) => call("expenditure_add", { payload });

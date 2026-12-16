@@ -65,6 +65,7 @@ pub fn run() {
             desk::keycard_deactivate,
             desk::chart_ledger,
             desk::payment_record,
+            desk::payment_forfeit,
             desk::payments_list,
             accounting::expenditure_add,
             accounting::expenditure_list,

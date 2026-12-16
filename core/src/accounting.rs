@@ -474,6 +474,16 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    // Forfeited deposits (audit stage 7): money kept when a booked guest
+    // never arrived by the arrival date's 12:00 checkout. The desk decided
+    // it, so it is the hotel's earned revenue.
+    let forfeited_kobo: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(amount_kobo), 0) FROM payments WHERE category = 'deposit' AND forfeited_day != '' AND deleted_at IS NULL AND forfeited_day LIKE ?1",
+            params![like],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     // VAT-out (audit stage 4, Benedict's decision Dec 16 2026): room rates
     // are VAT-inclusive, so the tax inside the room revenue is not
     // earnings. The taxable total follows the billing module's rule (room
@@ -481,7 +491,7 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
     // by the same integer division the folio uses, never a fresh guess.
     let taxable = crate::billing::taxable_total_kobo(room_kobo, restaurant, laundry, other_charges);
     let (vat_kobo, room_net) = crate::billing::vat_extract_kobo(taxable.max(0));
-    let net_revenue = room_net + restaurant + bar + laundry + other_charges + other_income - credit_sales;
+    let net_revenue = room_net + restaurant + bar + laundry + other_charges + other_income + forfeited_kobo - credit_sales;
 
     // Departmental expenses from the expenditure ledger.
     let mut by_department: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -542,7 +552,7 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
         "revenue": {
             "roomKobo": room_kobo, "restaurantKobo": restaurant, "barKobo": bar,
             "laundryKobo": laundry, "otherChargesKobo": other_charges,
-            "otherIncomeKobo": other_income, "creditSalesKobo": credit_sales,
+            "otherIncomeKobo": other_income, "creditSalesKobo": credit_sales, "forfeitedKobo": forfeited_kobo,
             "vatKobo": vat_kobo,
             "netKobo": net_revenue
         },

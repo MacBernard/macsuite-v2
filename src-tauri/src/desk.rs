@@ -101,6 +101,12 @@ pub fn payment_record(db: tauri::State<Db>, payload: Value, token: String) -> Cm
     payment_record_impl(&mut conn, payload, token)
 }
 #[tauri::command]
+pub fn payment_forfeit(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    payment_forfeit_impl(&mut conn, payload, token)
+}
+
+#[tauri::command]
 pub fn payments_list(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     payments_list_impl(&conn, payload, token)
