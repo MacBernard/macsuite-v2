@@ -22,6 +22,11 @@ export const NAV_ROLES: Record<string, string[]> = {
   organisation: ["Administrator", "Manager", "Accountant", "Developer"],
   keycards: ALL,
   diagnostics: ["Administrator", "Manager", "Developer"],
+  // The service dashboards sit with the price lists: the Administrator, the
+  // Manager and the Developer (Benedict, Dec 16 2026, correction item 6).
+  restaurant: ["Administrator", "Manager", "Developer"],
+  bar: ["Administrator", "Manager", "Developer"],
+  laundry: ["Administrator", "Manager", "Developer"],
 };
 
 export function canOpen(role: string, key: string): boolean {

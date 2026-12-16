@@ -100,6 +100,11 @@ pub fn laundry_service_delete(db: tauri::State<Db>, id: String, token: String) -
     laundry_service_delete_impl(&mut conn, id, token)
 }
 #[tauri::command]
+pub fn charges_summary(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    charges_summary_impl(&conn, payload, token)
+}
+#[tauri::command]
 pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     room_add_impl(&mut conn, number, type_name, token)

@@ -1165,6 +1165,65 @@ pub fn laundry_service_update_impl(conn: &mut Connection, payload: Value, token:
 }
 
 
+// ---- Service dashboards: today's and this month's charges per division
+// (restaurant, bar, laundry), for the Administrator, the Manager and the
+// Developer (Benedict, Dec 16 2026, correction item 6). Every figure is
+// computed from the real charges table, integer kobo throughout; the day
+// and month boundaries are Lagos days, like every other date here. ----
+
+const SERVICE_CATEGORIES: [&str; 3] = ["restaurant", "bar", "laundry"];
+
+pub fn charges_summary_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let _actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
+    let category = payload["category"].as_str().unwrap_or("").to_string();
+    if !SERVICE_CATEGORIES.contains(&category.as_str()) {
+        return Err("The dashboard must be Restaurant, Bar or Laundry.".into());
+    }
+    let today = lagos_today();
+    let month = today.get(..7).unwrap_or("").to_string();
+    let (today_count, today_kobo): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount_kobo), 0) FROM charges WHERE category = ?1 AND deleted_at IS NULL AND date(created_at, '+1 hour') = ?2",
+            params![category, today],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let (month_count, month_kobo): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(amount_kobo), 0) FROM charges WHERE category = ?1 AND deleted_at IS NULL AND strftime('%Y-%m', created_at, '+1 hour') = ?2",
+            params![category, month],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.id, c.description, c.amount_kobo, c.created_at, c.recorded_by, b.code, g.full_name,                     (SELECT r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id WHERE br.booking_id = b.id LIMIT 1)              FROM charges c              JOIN bookings b ON b.id = c.booking_id              LEFT JOIN guests g ON g.id = b.guest_id              WHERE c.category = ?1 AND c.deleted_at IS NULL              ORDER BY c.created_at DESC LIMIT 15",
+        )
+        .map_err(|e| e.to_string())?;
+    let recent: Vec<Value> = stmt
+        .query_map(params![category], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "description": r.get::<_, String>(1)?,
+                "amountKobo": r.get::<_, i64>(2)?,
+                "createdAt": r.get::<_, String>(3)?,
+                "recordedBy": r.get::<_, String>(4)?,
+                "bookingCode": r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                "guest": r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                "room": r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({
+        "today": { "count": today_count, "kobo": today_kobo },
+        "month": { "count": month_count, "kobo": month_kobo },
+        "recent": recent,
+    }))
+}
+
+
 pub fn laundry_service_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;

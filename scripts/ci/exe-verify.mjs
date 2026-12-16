@@ -623,6 +623,30 @@ await step("laundry services control", async () => {
     throw new Error("the added laundry service does not appear in the Laundry services list");
 });
 
+// ---- Benedict's correction item 6: the Restaurant, Bar and Laundry
+// dashboards open from their own sidebar section for the higher-privilege
+// roles; the CI desk login is a Manager, so this proves the gate. ----
+await step("service dashboards", async () => {
+  await page.getByText("Restaurant", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Restaurant", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(900);
+  await shot("restaurant-dashboard");
+  let body = await page.locator("body").innerText();
+  if (!/Charges today/.test(body) || !/Charges this month/.test(body))
+    throw new Error("the Restaurant dashboard does not show its today and month cards");
+  await page.getByText("Bar", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Bar", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(700);
+  await shot("bar-dashboard");
+  await page.getByText("Laundry", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Laundry", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(900);
+  await shot("laundry-dashboard");
+  body = await page.locator("body").innerText();
+  if (!/Shirt CI/.test(body))
+    throw new Error("the Laundry dashboard does not list the services added on the Administrator screen");
+});
+
 // ---- Accounting: post an expenditure on the real exe and read it back in
 // the month's list and the profit-and-loss statement. ----
 await step("accounting expenditure", async () => {

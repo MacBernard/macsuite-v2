@@ -4,13 +4,29 @@
 //! Accountant) cannot touch them. Every amount is integer kobo.
 
 use macsuite_core::db::{
-    laundry_service_add_impl, laundry_service_delete_impl, laundry_service_update_impl,
-    laundry_services_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_item_update_impl,
-    menu_items_list_impl,
+    charges_summary_impl, laundry_service_add_impl, laundry_service_delete_impl,
+    laundry_service_update_impl, laundry_services_list_impl, menu_item_add_impl,
+    menu_item_delete_impl, menu_item_update_impl, menu_items_list_impl,
 };
-use macsuite_core::{issue_session, open_in_memory};
-use rusqlite::Connection;
+use macsuite_core::{issue_session, now_utc, open_in_memory};
+use rusqlite::{params, Connection};
 use serde_json::json;
+
+// A guest and a stay to hang charges on, inserted directly (the booking
+// flow is tested elsewhere); the charge rows carry real timestamps so the
+// Lagos-day and Lagos-month buckets can be checked.
+fn seed_stay(conn: &Connection) {
+    conn.execute("INSERT INTO guests (id, full_name, created_at) VALUES ('g1','Test Guest','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO bookings (id, code, guest_id, check_in, check_out, nights, created_at) VALUES ('b1','BK-TEST-1','g1','2026-12-14','2026-12-16',2,'2026-12-14T00:00:00Z')", []).unwrap();
+}
+
+fn insert_charge(conn: &Connection, id: &str, category: &str, description: &str, amount_kobo: i64, created_at: &str) {
+    conn.execute(
+        "INSERT INTO charges (id, booking_id, category, description, amount_kobo, recorded_by, created_at, updated_at) VALUES (?1, 'b1', ?2, ?3, ?4, 'Reception', ?5, ?5)",
+        params![id, category, description, amount_kobo, created_at],
+    )
+    .unwrap();
+}
 
 fn db() -> Connection {
     open_in_memory().expect("test database opens")
@@ -133,4 +149,40 @@ fn manager_manages_laundry_services() {
         .expect("the manager removes the service");
     let list = laundry_services_list_impl(&conn).expect("laundry lists");
     assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn charges_summary_is_gated_and_counts_lagos_days() {
+    let mut conn = db();
+    seed(&conn);
+    seed_stay(&conn);
+    let now = now_utc();
+    insert_charge(&conn, "c1", "restaurant", "Jollof rice x2", 350_000, &now);
+    // A bar charge must never appear in the restaurant dashboard.
+    insert_charge(&conn, "c2", "bar", "Chapman", 150_000, &now);
+    // A charge 40 days back: out of today, and in a different month.
+    let old = (chrono::Utc::now() - chrono::Duration::days(40))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    insert_charge(&conn, "c3", "restaurant", "Old breakfast", 200_000, &old);
+
+    let tok = session(&conn, "manager");
+    let s = charges_summary_impl(&conn, json!({ "category": "restaurant" }), tok.clone())
+        .expect("the manager reads the restaurant dashboard");
+    assert_eq!(s["today"]["count"], 1, "only today's restaurant charges count for today");
+    assert_eq!(s["today"]["kobo"], 350_000);
+    assert_eq!(s["month"]["count"], 1, "the 40-day-old charge falls outside this month");
+    assert_eq!(s["month"]["kobo"], 350_000);
+    let recent = s["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 2, "the recent list holds both restaurant charges");
+    assert_eq!(recent[0]["guest"], "Test Guest");
+    assert_eq!(recent[0]["bookingCode"], "BK-TEST-1");
+    assert_eq!(recent[0]["amountKobo"], 350_000);
+
+    // The desk roles cannot read the service dashboards.
+    let err = charges_summary_impl(&conn, json!({ "category": "restaurant" }), session(&conn, "reception"))
+        .unwrap_err();
+    assert!(err.contains("not allowed"), "reception must be refused: {err}");
+    let err = charges_summary_impl(&conn, json!({ "category": "rooms" }), session(&conn, "manager")).unwrap_err();
+    assert!(err.contains("Restaurant, Bar or Laundry"), "an unknown category must be refused: {err}");
 }

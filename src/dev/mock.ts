@@ -851,6 +851,31 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       return ok() as T;
     }
 
+    case "charges_summary": {
+      const cat = p.category ?? "";
+      const live = state.charges.filter((c) => c.category === cat && !c.deletedAt);
+      const lagos = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+      const month = lagos.slice(0, 7);
+      const dayOf = (iso: string) => new Date(new Date(iso).getTime() + 3600000).toISOString().slice(0, 10);
+      const today = live.filter((c) => c.createdAt && dayOf(c.createdAt) === lagos);
+      const inMonth = live.filter((c) => c.createdAt && dayOf(c.createdAt).startsWith(month));
+      const recent = [...live]
+        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
+        .slice(0, 15)
+        .map((c) => {
+          const b = state.bookings.find((x) => x.id === c.bookingId);
+          return {
+            id: c.id, description: c.description, amountKobo: c.amountKobo, createdAt: c.createdAt, recordedBy: c.recordedBy,
+            bookingCode: b?.code ?? "", guest: (b as unknown as { guestName?: string })?.guestName ?? "", room: ""
+          };
+        });
+      return {
+        today: { count: today.length, kobo: today.reduce((s, c) => s + c.amountKobo, 0) },
+        month: { count: inMonth.length, kobo: inMonth.reduce((s, c) => s + c.amountKobo, 0) },
+        recent
+      } as unknown as T;
+    }
+
 case "charge_delete": {
       const c = state.charges.find(x => x.id === (p.id as string));
       if (!c) throw "Charge not found";

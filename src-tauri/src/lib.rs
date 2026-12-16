@@ -40,6 +40,7 @@ pub fn run() {
             db::laundry_service_add,
             db::laundry_service_update,
             db::laundry_service_delete,
+            db::charges_summary,
             db::room_type_add,
             db::room_add,
             db::staff_list,

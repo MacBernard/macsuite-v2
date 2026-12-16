@@ -23,6 +23,7 @@ import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
 import Accounting from "./screens/Accounting";
 import Administrator from "./screens/Administrator";
+import ServiceDashboard from "./screens/ServiceDashboard";
 import Organisation from "./screens/Organisation";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
@@ -44,7 +45,10 @@ const TITLES: Record<NavKey, [string, string]> = {
   administrator: ["Administrator", "Staff accounts and access"],
   organisation: ["Organisation", "Corporate accounts and their discount rates"],
   keycards: ["Keycards", "Smart keys issued, active and expired"],
-  diagnostics: ["Diagnostics", "Build, database and the last backend error"]
+  diagnostics: ["Diagnostics", "Build, database and the last backend error"],
+  restaurant: ["Restaurant", "Meals charged to stays, today and this month"],
+  bar: ["Bar", "Drinks charged to stays, today and this month"],
+  laundry: ["Laundry", "Wash and press services charged to stays, today and this month"]
 };
 
 export default function App() {
@@ -165,6 +169,9 @@ export default function App() {
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
       { id: "n-administrator", label: "Administrator", hint: "Admin", run: go("administrator") },
       { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
+      { id: "n-restaurant", label: "Restaurant", hint: "Services", run: go("restaurant") },
+      { id: "n-bar", label: "Bar", hint: "Services", run: go("bar") },
+      { id: "n-laundry", label: "Laundry", hint: "Services", run: go("laundry") },
       { id: "a-newbooking", label: "New booking", hint: "Action", run: () => { setBookingPrefill(null); setQuickBook(true); } },
       { id: "a-newguest", label: "New guest", hint: "Action", run: () => setNav("guests") }
     ];
@@ -219,6 +226,9 @@ export default function App() {
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
+          {nav === "restaurant" && <ServiceDashboard kind="restaurant" />}
+          {nav === "bar" && <ServiceDashboard kind="bar" />}
+          {nav === "laundry" && <ServiceDashboard kind="laundry" />}
         </main>
 
         <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">
