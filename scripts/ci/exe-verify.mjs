@@ -207,7 +207,7 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b8\\b", "i").test(body)) throw new Error("database schema version is not 8");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b9\\b", "i").test(body)) throw new Error("database schema version is not 9");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
