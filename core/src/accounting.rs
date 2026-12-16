@@ -53,6 +53,17 @@ fn lagos_month_of(instant: &str) -> String {
         .unwrap_or_else(|_| instant.chars().take(7).collect())
 }
 
+
+/// The Lagos day a timestamp belongs to. Payments, charges and check-ins are
+/// stored as UTC ISO instants; a 00:30 Lagos event is 23:30 UTC the day
+/// before, so the daily reports must shift to Lagos.
+fn lagos_day_of(instant: &str) -> String {
+    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    chrono::DateTime::parse_from_rfc3339(instant)
+        .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| instant.chars().take(10).collect())
+}
+
 fn month_param(payload: &Value) -> String {
     let m = payload["month"].as_str().unwrap_or("").trim().to_string();
     if !m.is_empty() {
@@ -442,4 +453,373 @@ pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::
         "totalDepositKobo": total_deposit, "totalPayoutKobo": total_payout,
         "totalBalanceKobo": total_deposit - total_payout
     }))
+}
+
+/// v1's Daily Sales Analysis: one day's business on a single document. The
+/// guest rows carry each stay holding a room that day (rooms, rate,
+/// discount, room charges, the restaurant, bar, laundry and other charges,
+/// the deposits received, what the stay has utilised and its outstanding
+/// balance); the occupancy block counts the house that day; the revenue
+/// block totals the day's takings less the day's expenditure; and the
+/// payments reconciliation splits the day's money by method, received
+/// against refunded. Hall revenue and credit sales are not tracked in v2
+/// yet, so they read as an honest zero, never a guess. Every figure is
+/// integer kobo computed here, never in the client, and the day is a Lagos
+/// day: money and check-ins recorded just before Lagos midnight belong to
+/// the day the desk lived.
+
+pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let _actor = require_session(&conn, &token, &VIEW_ROLES)?;
+    let month = month_param(&payload);
+    let day = payload["day"].as_str().unwrap_or("").trim().to_string();
+    if !day.is_empty() && chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_err() {
+        return Err("Day must be YYYY-MM-DD".into());
+    }
+    let month_like = format!("{}-%", month);
+
+    // ---- The month's active days for the day list: every day that sold a
+    // night, took a payment, posted a charge or carried an expenditure.
+    let mut active: std::collections::BTreeMap<String, ()> = std::collections::BTreeMap::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT bn.date FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    for row in stmt.query_map(params![month_like], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+        active.insert(row.map_err(|e| e.to_string())?, ());
+    }
+    let mut pstmt = conn.prepare("SELECT paid_at FROM payments").map_err(|e| e.to_string())?;
+    for row in pstmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+        let d = lagos_day_of(&row.map_err(|e| e.to_string())?);
+        if d[..7] == month {
+            active.insert(d, ());
+        }
+    }
+    let mut cstmt = conn.prepare("SELECT created_at FROM charges WHERE deleted_at IS NULL").map_err(|e| e.to_string())?;
+    for row in cstmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+        let d = lagos_day_of(&row.map_err(|e| e.to_string())?);
+        if d[..7] == month {
+            active.insert(d, ());
+        }
+    }
+    let mut estmt = conn
+        .prepare("SELECT DISTINCT day FROM expenditures WHERE deleted_at IS NULL AND day LIKE ?1")
+        .map_err(|e| e.to_string())?;
+    for row in estmt.query_map(params![month_like], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+        active.insert(row.map_err(|e| e.to_string())?, ());
+    }
+    let days: Vec<String> = active.keys().rev().cloned().collect();
+    // The desk opens the analysis on today, not on the newest day with
+    // business: a payment recorded just before Lagos midnight makes tomorrow
+    // active, and the report the desk wants is the day it is living.
+    let day = if day.is_empty() { lagos_today() } else { day };
+
+    // ---- The guest rows: every stay holding a room on this day, one row per
+    // booked room, the way the nights were sold. ----
+    let mut stmt = conn
+        .prepare(
+            "SELECT b.id, b.code, g.full_name, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
+                    bn.room_id, r.number, t.name, br.rate_kobo
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             JOIN guests g ON g.id = b.guest_id
+             JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
+             JOIN rooms r ON r.id = bn.room_id
+             JOIN room_types t ON t.id = r.type_id
+             WHERE bn.deleted_at IS NULL AND bn.date = ?1
+             ORDER BY g.full_name, r.number",
+        )
+        .map_err(|e| e.to_string())?;
+    let mapped = stmt
+        .query_map(params![day], |r| {
+            Ok((
+                r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?, r.get::<_, i64>(10)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut stays: Vec<(String, String, String, String, String, i64, i64, String, String, String, i64)> = Vec::new();
+    for row in mapped {
+        stays.push(row.map_err(|e| e.to_string())?);
+    }
+
+    // Per-booking money, read once and reused across the stay's rows.
+    let mut booking_money: std::collections::BTreeMap<String, (i64, i64, i64, i64, i64, i64)> =
+        std::collections::BTreeMap::new(); // deposit, payout, restaurant, bar, laundry, other
+    let mut mstmt = conn
+        .prepare("SELECT booking_id, category, amount_kobo FROM payments")
+        .map_err(|e| e.to_string())?;
+    for row in mstmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    }).map_err(|e| e.to_string())? {
+        let (booking_id, category, amount) = row.map_err(|e| e.to_string())?;
+        let e = booking_money.entry(booking_id).or_insert((0, 0, 0, 0, 0, 0));
+        match category.as_str() {
+            "deposit" => e.0 += amount,
+            "payout" => e.1 += amount,
+            _ => {}
+        }
+    }
+    let mut chargestmt = conn
+        .prepare("SELECT booking_id, category, amount_kobo FROM charges WHERE deleted_at IS NULL")
+        .map_err(|e| e.to_string())?;
+    for row in chargestmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    }).map_err(|e| e.to_string())? {
+        let (booking_id, category, amount) = row.map_err(|e| e.to_string())?;
+        let e = booking_money.entry(booking_id).or_insert((0, 0, 0, 0, 0, 0));
+        match category.as_str() {
+            "restaurant" => e.2 += amount,
+            "bar" => e.3 += amount,
+            "laundry" => e.4 += amount,
+            _ => e.5 += amount,
+        }
+    }
+
+    // The stay's room charges come from its own nights (rate less the
+    // nightly discount), so extensions and room moves stay exact.
+    let mut night_rates: std::collections::BTreeMap<(String, String), i64> = std::collections::BTreeMap::new();
+    let mut nstmt = conn
+        .prepare(
+            "SELECT bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
+             WHERE bn.deleted_at IS NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    for row in nstmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
+    }).map_err(|e| e.to_string())? {
+        let (booking_id, room_id, rate, discount) = row.map_err(|e| e.to_string())?;
+        *night_rates.entry((booking_id, room_id)).or_insert(0) += rate - discount;
+    }
+
+    let mut guests: Vec<Value> = Vec::new();
+    let mut sn: i64 = 0;
+    for (booking_id, code, guest, check_in, check_out, nights, discount_per_night, room_id, room_number, type_name, rate) in &stays {
+        sn += 1;
+        let money = booking_money.entry(booking_id.clone()).or_insert((0, 0, 0, 0, 0, 0));
+        let room_charges = *night_rates.get(&(booking_id.clone(), room_id.clone())).unwrap_or(&0);
+        let discount_kobo = discount_per_night * nights;
+        let total_bills = room_charges + money.2 + money.3 + money.4 + money.5;
+        guests.push(json!({
+            "sn": sn, "bookingId": booking_id, "code": code, "guest": guest,
+            "room": format!("{} {}", room_number, type_name), "roomId": room_id,
+            "rateKobo": rate, "checkIn": check_in, "checkOut": check_out, "nights": nights,
+            "discountKobo": discount_kobo, "roomChargesKobo": room_charges,
+            "restaurantKobo": money.2, "barKobo": money.3, "laundryKobo": money.4,
+            "otherKobo": money.5, "totalBillsKobo": total_bills,
+            "depositKobo": money.0, "payoutKobo": money.1, "balanceKobo": total_bills - money.0 + money.1,
+            "receivedBy": ""
+        }));
+    }
+
+    // ---- Occupancy: the house as this day found it. ----
+    let total_rooms: i64 = conn
+        .query_row("SELECT COUNT(*) FROM rooms", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let occupied: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT bn.room_id) FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             WHERE bn.deleted_at IS NULL AND bn.date = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let check_ins: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bookings WHERE deleted_at IS NULL AND status != 'cancelled' AND check_in = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let check_outs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bookings WHERE deleted_at IS NULL AND status != 'cancelled' AND check_out = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let stay_over: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bookings b
+             WHERE b.deleted_at IS NULL AND b.status != 'cancelled' AND b.check_in < ?1 AND b.check_out > ?1
+             AND EXISTS (SELECT 1 FROM booking_nights bn WHERE bn.booking_id = b.id AND bn.deleted_at IS NULL AND bn.date = ?1)",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    // ---- Revenue: the day's takings, less the day's expenditure. ----
+    let room_revenue: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(br.rate_kobo - b.discount_per_night_kobo), 0)
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
+             WHERE bn.deleted_at IS NULL AND bn.date = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut day_charges: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut cstmt = conn
+        .prepare("SELECT category, amount_kobo, created_at FROM charges WHERE deleted_at IS NULL")
+        .map_err(|e| e.to_string())?;
+    for row in cstmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+    }).map_err(|e| e.to_string())? {
+        let (category, amount, created_at) = row.map_err(|e| e.to_string())?;
+        if lagos_day_of(&created_at) == day {
+            *day_charges.entry(category).or_insert(0) += amount;
+        }
+    }
+    let restaurant = *day_charges.get("restaurant").unwrap_or(&0);
+    let bar = *day_charges.get("bar").unwrap_or(&0);
+    let laundry = *day_charges.get("laundry").unwrap_or(&0);
+    let other = *day_charges.get("other").unwrap_or(&0);
+    let hall: i64 = 0; // no hall module in v2 yet: an honest zero
+    let total_revenue = room_revenue + restaurant + bar + laundry + hall;
+    let expenses: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(total_kobo), 0) FROM expenditures WHERE deleted_at IS NULL AND day = ?1",
+            params![day],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let credit_sales: i64 = 0; // not tracked in v2 yet: an honest zero
+    let net_income = total_revenue - expenses - credit_sales;
+
+    // ---- Payments reconciliation: the day's money by method, received
+    // against refunded. ----
+    let mut received: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut refunded: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut pstmt = conn
+        .prepare("SELECT category, method, amount_kobo, paid_at FROM payments")
+        .map_err(|e| e.to_string())?;
+    for row in pstmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))
+    }).map_err(|e| e.to_string())? {
+        let (category, method, amount, paid_at) = row.map_err(|e| e.to_string())?;
+        if lagos_day_of(&paid_at) != day {
+            continue;
+        }
+        match category.as_str() {
+            "deposit" => *received.entry(method).or_insert(0) += amount,
+            "payout" => *refunded.entry(method).or_insert(0) += amount,
+            _ => {}
+        }
+    }
+    let methods = ["cash", "pos", "transfer"];
+    let method_label = |m: &str| match m {
+        "cash" => "Cash",
+        "pos" => "Point of Sales",
+        _ => "Transfer",
+    };
+    let recon: Vec<Value> = methods
+        .iter()
+        .map(|m| {
+            json!({
+                "method": m, "methodLabel": method_label(m),
+                "receivedKobo": received.get(*m).copied().unwrap_or(0),
+                "refundedKobo": refunded.get(*m).copied().unwrap_or(0)
+            })
+        })
+        .collect();
+    let total_received: i64 = received.values().sum();
+    let total_refunded: i64 = refunded.values().sum();
+
+    // ---- The day list summaries: guests, takings and deposits per day. ----
+    let mut list: Vec<Value> = Vec::new();
+    let mut nstmt = conn
+        .prepare(
+            "SELECT bn.date, COUNT(*), COALESCE(SUM(br.rate_kobo - b.discount_per_night_kobo), 0)
+             FROM booking_nights bn
+             JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
+             JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
+             WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
+             GROUP BY bn.date",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut by_day: std::collections::BTreeMap<String, (i64, i64)> = std::collections::BTreeMap::new();
+    for row in nstmt.query_map(params![month_like], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    }).map_err(|e| e.to_string())? {
+        let (d, n, kobo) = row.map_err(|e| e.to_string())?;
+        by_day.insert(d, (n, kobo));
+    }
+    let mut day_dep: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut pstmt = conn.prepare("SELECT category, amount_kobo, paid_at FROM payments").map_err(|e| e.to_string())?;
+    for row in pstmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+    }).map_err(|e| e.to_string())? {
+        let (category, amount, paid_at) = row.map_err(|e| e.to_string())?;
+        if category == "deposit" {
+            *day_dep.entry(lagos_day_of(&paid_at)).or_insert(0) += amount;
+        }
+    }
+    let mut day_exp: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut estmt = conn
+        .prepare("SELECT day, SUM(total_kobo) FROM expenditures WHERE deleted_at IS NULL AND day LIKE ?1 GROUP BY day")
+        .map_err(|e| e.to_string())?;
+    for row in estmt.query_map(params![month_like], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    }).map_err(|e| e.to_string())? {
+        let (d, kobo) = row.map_err(|e| e.to_string())?;
+        day_exp.insert(d, kobo);
+    }
+    for d in &days {
+        let (guests_count, room_kobo) = by_day.get(d).copied().unwrap_or((0, 0));
+        let charge_kobo: i64 = day_charges_month(conn, &month, d).unwrap_or(0);
+        let revenue = room_kobo + charge_kobo;
+        list.push(json!({
+            "date": d, "guests": guests_count, "revenueKobo": revenue,
+            "depositsKobo": day_dep.get(d).copied().unwrap_or(0),
+            "expensesKobo": day_exp.get(d).copied().unwrap_or(0)
+        }));
+    }
+
+    Ok(json!({
+        "month": month, "day": day, "days": list,
+        "guests": guests,
+        "occupancy": {
+            "totalRooms": total_rooms, "occupied": occupied, "vacant": total_rooms - occupied,
+            "occupancyRateBp": if total_rooms > 0 { occupied * 10_000 / total_rooms } else { 0 },
+            "checkInsToday": check_ins, "checkOutsToday": check_outs, "stayOver": stay_over
+        },
+        "revenue": {
+            "roomKobo": room_revenue, "restaurantKobo": restaurant, "barKobo": bar,
+            "laundryKobo": laundry, "hallKobo": hall, "totalKobo": total_revenue,
+            "expensesKobo": expenses, "creditSalesKobo": credit_sales, "netKobo": net_income
+        },
+        "payments": {
+            "rows": recon, "totalReceivedKobo": total_received, "totalRefundedKobo": total_refunded,
+            "totalKobo": total_received - total_refunded
+        }
+    }))
+}
+
+/// The month-day's other-charge takings, bucketed by Lagos day. A small
+/// helper for the day-list summaries.
+fn day_charges_month(conn: &Connection, _month: &str, day: &str) -> Result<i64, String> {
+    let mut cstmt = conn
+        .prepare("SELECT amount_kobo, created_at FROM charges WHERE deleted_at IS NULL")
+        .map_err(|e| e.to_string())?;
+    let mapped = cstmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    }).map_err(|e| e.to_string())?;
+    let mut total: i64 = 0;
+    for row in mapped {
+        let (amount, created_at) = row.map_err(|e| e.to_string())?;
+        if lagos_day_of(&created_at) == day {
+            total += amount;
+        }
+    }
+    Ok(total)
 }

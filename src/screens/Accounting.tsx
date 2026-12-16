@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profileGet, sessionUser } from "../api";
+import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -51,6 +51,25 @@ type DashData = { total: number; occupied: number; available: number; ooo: numbe
 type ReportRow = { paidAt: string; day: string; guest: string; code: string; category: string; method: string; details: string; amountKobo: number; receivedBy: string };
 type ReportGroup = { key: string; rows: ReportRow[]; depositKobo: number; payoutKobo: number; balanceKobo: number };
 type ReportsData = { period: string; anchor: string; groups: ReportGroup[]; totalDepositKobo: number; totalPayoutKobo: number; totalBalanceKobo: number };
+// v1's Daily Sales Analysis: one Lagos day's business as a single document.
+// The guest rows carry each stay's folio arithmetic; the occupancy block
+// counts the house; the revenue block nets the day's takings against the
+// day's expenditure; the payments reconciliation splits the day's money by
+// method, received against refunded.
+type SalesGuest = {
+  sn: number; code: string; guest: string; room: string; rateKobo: number;
+  checkIn: string; checkOut: string; nights: number; discountKobo: number;
+  roomChargesKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; otherKobo: number;
+  totalBillsKobo: number; depositKobo: number; payoutKobo: number; balanceKobo: number;
+};
+type SalesData = {
+  month: string; day: string;
+  days: { date: string; guests: number; revenueKobo: number; depositsKobo: number; expensesKobo: number }[];
+  guests: SalesGuest[];
+  occupancy: { totalRooms: number; occupied: number; vacant: number; occupancyRateBp: number; checkInsToday: number; checkOutsToday: number; stayOver: number };
+  revenue: { roomKobo: number; restaurantKobo: number; barKobo: number; laundryKobo: number; hallKobo: number; totalKobo: number; expensesKobo: number; creditSalesKobo: number; netKobo: number };
+  payments: { rows: { method: string; methodLabel: string; receivedKobo: number; refundedKobo: number }[]; totalReceivedKobo: number; totalRefundedKobo: number; totalKobo: number };
+};
 
 const monthOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const thisMonth = () => monthOf(new Date());
@@ -88,11 +107,14 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
 export default function Accounting() {
-  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis">("expenditures");
+  const [view, setView] = useState<"reports" | "expenditures" | "pnl" | "kpis" | "sales">("expenditures");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [rprofile, setRprofile] = useState<Profile | null>(null);
   const [printReport, setPrintReport] = useState<{ title: string; meta: { label: string; value: string }[]; group: ReportGroup } | null>(null);
+  const [sales, setSales] = useState<SalesData | null>(null);
+  const [salesDay, setSalesDay] = useState("");
+  const [salesDoc, setSalesDoc] = useState(false);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
   const [pnl, setPnl] = useState<PnlData | null>(null);
@@ -148,6 +170,23 @@ export default function Accounting() {
     return () => { alive = false; };
   }, [view, reportTab, month]);
 
+  // The Sales analysis reads on its own: opening the tab, moving the month
+  // or picking a day refetches. With no day named the desk opens today, the
+  // day the report is for.
+  useEffect(() => {
+    if (view !== "sales") return;
+    let alive = true;
+    (async () => {
+      try {
+        const d = (await salesAnalysis({ month, ...(salesDay ? { day: salesDay } : {}) })) as unknown as SalesData;
+        if (alive) setSales(d);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, month, salesDay]);
+
   // The letterhead every report card and print sheet carries, straight from
   // the hotel profile.
   useEffect(() => {
@@ -187,6 +226,54 @@ export default function Accounting() {
     }
   };
 
+  // The sales document's CSV export: the guest rows exactly as the day's
+  // document shows them, one line per booked room, sums included.
+  const exportSalesCsv = () => {
+    if (!sales) return;
+    const esc = (v: string) => `"${v.replaceAll('"', '""')}"`;
+    const money = (k: number) => (k / 100).toFixed(2);
+    const lines = [
+      `Daily Sales Analysis,${sales.day}`,
+      `Hotel,${esc(rprofile?.hotelName || "")}`,
+      "",
+      "S/N,Guest,Room,Rate,Check-in,Check-out,LoS,Discount,Room charges,Restaurant,Laundry,Deposit,Amount utilised,O/S balance",
+      ...sales.guests.map((g) =>
+        [g.sn, esc(g.guest), esc(g.room), money(g.rateKobo), g.checkIn, g.checkOut, g.nights,
+         money(g.discountKobo), money(g.roomChargesKobo), money(g.restaurantKobo), money(g.laundryKobo),
+         money(g.depositKobo), money(g.totalBillsKobo), money(g.balanceKobo)].join(",")
+      ),
+      "",
+      `Occupancy: Total rooms,${sales.occupancy.totalRooms}`,
+      `Occupancy: Rooms occupied,${sales.occupancy.occupied}`,
+      `Occupancy: Rooms vacant,${sales.occupancy.vacant}`,
+      `Occupancy: Occupancy rate,${(sales.occupancy.occupancyRateBp / 100).toFixed(2)}%`,
+      `Occupancy: Check-ins today,${sales.occupancy.checkInsToday}`,
+      `Occupancy: Check-outs today,${sales.occupancy.checkOutsToday}`,
+      `Occupancy: Stay-over guests,${sales.occupancy.stayOver}`,
+      "",
+      `Revenue: Room revenue,${money(sales.revenue.roomKobo)}`,
+      `Revenue: Restaurant revenue,${money(sales.revenue.restaurantKobo)}`,
+      `Revenue: Bar revenue,${money(sales.revenue.barKobo)}`,
+      `Revenue: Laundry revenue,${money(sales.revenue.laundryKobo)}`,
+      `Revenue: Hall revenue,${money(sales.revenue.hallKobo)}`,
+      `Revenue: Total revenue,${money(sales.revenue.totalKobo)}`,
+      `Revenue: Less expenses,${money(sales.revenue.expensesKobo)}`,
+      `Revenue: Less credit sales,${money(sales.revenue.creditSalesKobo)}`,
+      `Revenue: Net income,${money(sales.revenue.netKobo)}`,
+      "",
+      "Payments reconciliation: Method,Received,Refunded",
+      ...sales.payments.rows.map((r) => `Payments reconciliation: ${esc(r.methodLabel)},${money(r.receivedKobo)},${money(r.refundedKobo)}`),
+      `Payments reconciliation: Total,${money(sales.payments.totalReceivedKobo)},${money(sales.payments.totalRefundedKobo)}`
+    ];
+    const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `daily-sales-analysis-${sales.day}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const rev = pnl?.revenue;
   const dep = pnl?.deposits;
 
@@ -197,7 +284,7 @@ export default function Accounting() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {([["reports", "Reports"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"]] as const).map(([k, label]) => (
+          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["pnl", "Profit & loss"], ["kpis", "KPIs"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
@@ -360,6 +447,40 @@ export default function Accounting() {
         </>
       ) : null}
 
+      {view === "sales" ? (
+        <>
+          {/* v1's Daily Sales Analysis: the month's days as cards; each one
+              opens the full document, the way the desk walked v1's day list. */}
+          {sales ? (
+            sales.days.length === 0 ? (
+              <div className="border border-border bg-surface px-4 py-10 text-center text-sm text-muted">
+                No business recorded for {monthLabel(month)}. The day the desk sold or spent, it appears here.
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {sales.days.map((d) => (
+                  <button key={d.date} type="button"
+                    onClick={() => { setSalesDay(d.date); setSalesDoc(true); }}
+                    className={`relative overflow-hidden border bg-surface px-4 py-3 text-left transition hover:border-brand ${salesDay === d.date && salesDoc ? "border-brand" : "border-border"}`}>
+                    <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                    <div className="text-sm font-semibold text-text">{dayLabel(d.date)}</div>
+                    <div className="mt-1 flex items-baseline gap-3 text-xs text-muted">
+                      <span>{d.guests} {d.guests === 1 ? "stay" : "stays"}</span>
+                      <span>Revenue {naira(d.revenueKobo)}</span>
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted">
+                      Deposits {naira(d.depositsKobo)} · Expenses {naira(d.expensesKobo)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="text-sm text-muted">Loading the sales analysis…</div>
+          )}
+        </>
+      ) : null}
+
       {view === "pnl" && pnl && rev && dep ? (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="border border-border bg-surface p-4">
@@ -456,6 +577,145 @@ export default function Accounting() {
         </div>
       ) : null}
 
+
+      {view === "sales" && sales && salesDoc ? (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+          <div className="no-print mx-auto flex max-w-[1000px] items-center justify-end gap-2 py-3">
+            <Button onClick={exportSalesCsv}>Export CSV</Button>
+            <Button onClick={() => window.print()}>Print</Button>
+            <Button variant="ghost" onClick={() => { setSalesDoc(false); setSalesDay(""); }}>Close</Button>
+          </div>
+          <div className="print-sheet mx-auto mb-10 max-w-[1000px] bg-white p-10 text-[#111111]">
+            <Letterhead
+              profile={rprofile ?? { hotelName: "", tagline: "", address: "", phone: "", email: "", logoDataUrl: null, paletteBrand: "#1E5B3F", paletteAccent: "#B8892B", bankName: "", bankAccountName: "", bankAccountNumber: "", features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: false }, lockVendor: "", version: "", checkoutTime: "12:00", setupComplete: 1 }}
+              documentTitle="Daily Sales Analysis"
+              meta={[
+                { label: "Period", value: dayLabel(sales.day) },
+                { label: "Generated on", value: new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos" }) + " WAT" }
+              ]}
+            />
+
+            {/* The guest rows: every stay holding a room that day, one row per
+                booked room, the way the nights were sold. */}
+            <div className="mt-5 overflow-x-auto">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b-2 border-[#CCCCCC] text-left text-[10px] uppercase tracking-wider text-[#666666]">
+                    <th className="py-2 font-semibold">S/N</th>
+                    <th className="font-semibold">Guest</th>
+                    <th className="font-semibold">Room</th>
+                    <th className="text-right font-semibold">Rate</th>
+                    <th className="font-semibold">Check-in</th>
+                    <th className="font-semibold">Check-out</th>
+                    <th className="text-center font-semibold">LoS</th>
+                    <th className="text-right font-semibold">Discount</th>
+                    <th className="text-right font-semibold">Room charges</th>
+                    <th className="text-right font-semibold">Restaurant</th>
+                    <th className="text-right font-semibold">Laundry</th>
+                    <th className="text-right font-semibold">Deposit</th>
+                    <th className="text-right font-semibold">Amount utilised</th>
+                    <th className="text-right font-semibold">O/S balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sales.guests.map((g) => (
+                    <tr key={g.sn} className="border-b border-[#EEEEEE]">
+                      <td className="py-1.5">{g.sn}</td>
+                      <td className="py-1.5">{g.guest}</td>
+                      <td className="py-1.5">{g.room}</td>
+                      <td className="py-1.5 text-right">{naira(g.rateKobo)}</td>
+                      <td className="py-1.5">{g.checkIn}</td>
+                      <td className="py-1.5">{g.checkOut}</td>
+                      <td className="py-1.5 text-center">{g.nights}</td>
+                      <td className="py-1.5 text-right">{naira(g.discountKobo)}</td>
+                      <td className="py-1.5 text-right">{naira(g.roomChargesKobo)}</td>
+                      <td className="py-1.5 text-right">{naira(g.restaurantKobo)}</td>
+                      <td className="py-1.5 text-right">{naira(g.laundryKobo)}</td>
+                      <td className="py-1.5 text-right">{naira(g.depositKobo)}</td>
+                      <td className="py-1.5 text-right">{naira(g.totalBillsKobo)}</td>
+                      <td className="py-1.5 text-right font-medium">{naira(g.balanceKobo)}</td>
+                    </tr>
+                  ))}
+                  {sales.guests.length === 0 ? (
+                    <tr><td colSpan={14} className="py-4 text-center text-[#888888]">No stays held a room this day</td></tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Occupancy: the house as the day found it; revenue: the day's
+                takings less the day's expenditure; and the payments
+                reconciliation, the day's money by method, received against
+                refunded. */}
+            <div className="mt-6 grid gap-8 sm:grid-cols-3">
+              <div>
+                <div className="border-b-2 border-[#CCCCCC] pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#666666]">Occupancy</div>
+                <div className="mt-2 space-y-1 text-sm">
+                  {([["Total rooms", String(sales.occupancy.totalRooms)],
+                    ["Rooms occupied", String(sales.occupancy.occupied)],
+                    ["Rooms vacant", String(sales.occupancy.vacant)],
+                    ["Occupancy rate", `${(sales.occupancy.occupancyRateBp / 100).toFixed(2)}%`],
+                    ["Check-ins today", String(sales.occupancy.checkInsToday)],
+                    ["Check-outs today", String(sales.occupancy.checkOutsToday)],
+                    ["Stay-over guests", String(sales.occupancy.stayOver)]] as const).map(([label, value]) => (
+                    <div key={label} className="flex items-center justify-between border-b border-[#EEEEEE] py-1">
+                      <span>{label}</span><span className="font-medium">{value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="border-b-2 border-[#CCCCCC] pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#666666]">Revenue</div>
+                <div className="mt-2 space-y-1 text-sm">
+                  {([["Room revenue", naira(sales.revenue.roomKobo)],
+                    ["Restaurant revenue", naira(sales.revenue.restaurantKobo)],
+                    ["Bar revenue", naira(sales.revenue.barKobo)],
+                    ["Laundry revenue", naira(sales.revenue.laundryKobo)],
+                    ["Hall revenue", naira(sales.revenue.hallKobo)],
+                    ["Total revenue", naira(sales.revenue.totalKobo)],
+                    ["Less expenses", naira(sales.revenue.expensesKobo)],
+                    ["Less credit sales", naira(sales.revenue.creditSalesKobo)],
+                    ["Net income", naira(sales.revenue.netKobo)]] as const).map(([label, value], i, all) => (
+                    <div key={label} className={`flex items-center justify-between border-b border-[#EEEEEE] py-1 ${i === all.length - 1 ? "border-b-2 border-[#CCCCCC] font-semibold" : ""}`}>
+                      <span>{label}</span><span className="font-medium">{value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="border-b-2 border-[#CCCCCC] pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#666666]">Payments reconciliation</div>
+                <table className="mt-2 w-full text-sm">
+                  <thead>
+                    <tr className="text-[10px] uppercase tracking-wider text-[#666666]">
+                      <th className="py-1 text-left font-semibold">Method</th>
+                      <th className="text-right font-semibold">Received</th>
+                      <th className="text-right font-semibold">Refunded</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sales.payments.rows.map((r) => (
+                      <tr key={r.method} className="border-b border-[#EEEEEE]">
+                        <td className="py-1">{r.methodLabel}</td>
+                        <td className="py-1 text-right">{naira(r.receivedKobo)}</td>
+                        <td className="py-1 text-right">{naira(r.refundedKobo)}</td>
+                      </tr>
+                    ))}
+                    <tr className="border-t-2 border-[#CCCCCC] font-semibold">
+                      <td className="py-1">Total</td>
+                      <td className="py-1 text-right">{naira(sales.payments.totalReceivedKobo)}</td>
+                      <td className="py-1 text-right">{naira(sales.payments.totalRefundedKobo)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <footer className="mt-6 border-t border-[#DDDDDD] pt-3 text-[10px] text-[#666666]">
+              Generated by MacSuite. Occupancy rate, room charges and balances are server arithmetic in kobo; deposits, payouts and charges are the stay's own ledger lines.
+            </footer>
+          </div>
+        </div>
+      ) : null}
 
       {printReport ? (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">

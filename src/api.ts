@@ -121,6 +121,10 @@ export const profitAndLoss = (payload: Record<string, unknown> = {}) => call("pr
 // Lagos day, month or year, each group with its own Deposit/Payout/Balance
 // totals, all server arithmetic in integer kobo.
 export const accountingReports = (payload: Record<string, unknown> = {}) => call("accounting_reports", { payload });
+// v1's Daily Sales Analysis: one Lagos day's business as a single document,
+// the guest folio rows, the occupancy block, the revenue block and the
+// payments reconciliation, all server arithmetic in integer kobo.
+export const salesAnalysis = (payload: Record<string, unknown> = {}) => call("sales_analysis", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });

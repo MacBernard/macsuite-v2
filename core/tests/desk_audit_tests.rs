@@ -9,7 +9,7 @@ use macsuite_core::desk::{
     booking_move_impl, booking_row, charge_add_impl, checkout_in_tx, payment_record_impl,
     profile_update_impl, rooms_board_impl,
 };
-use macsuite_core::accounting::{expenditure_add_impl, reports_impl};
+use macsuite_core::accounting::{expenditure_add_impl, reports_impl, sales_analysis_impl};
 use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
@@ -821,4 +821,98 @@ fn accounting_deposit_reports_group_by_lagos_time() {
         .expect("quiet month reads");
     assert_eq!(quiet["groups"].as_array().unwrap().len(), 0);
     assert_eq!(quiet["totalBalanceKobo"].as_i64(), Some(0));
+}
+
+// ---- Accounting: v1's Daily Sales Analysis. One day's business: the stay
+// rows carry the folio arithmetic, the occupancy block counts the house, the
+// revenue block nets takings against expenditure, and the payments
+// reconciliation splits the day's money by method in Lagos time. ----
+
+#[test]
+fn accounting_sales_analysis_reads_one_lagos_day() {
+    let mut conn = db();
+    seed(&conn);
+    let today = lagos_today();
+    let id = make_booking(&mut conn, "r102", &today, &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+
+    let rate: i64 = conn
+        .query_row(
+            "SELECT br.rate_kobo FROM booking_rooms br WHERE br.booking_id = ?1 AND br.deleted_at IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    charge_add_impl(&mut conn, json!({
+        "bookingId": id, "category": "restaurant", "amountKobo": 3_000i64, "description": "dinner"
+    }), token.clone()).expect("charge posts");
+
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 20_000i64, "details": "", "paidAt": format!("{}T12:00:00Z", today)
+    }), token.clone()).expect("deposit records");
+
+    // Recorded at 23:30 UTC: 00:30 the next Lagos day, so today's
+    // reconciliation must not count it and the day list must grow tomorrow.
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "transfer",
+        "amountKobo": 5_000i64, "details": "late", "paidAt": format!("{}T23:30:00Z", today)
+    }), token.clone()).expect("late deposit records");
+
+    expenditure_add_impl(&mut conn, json!({
+        "department": "Housekeeping", "category": "Cleaning Materials",
+        "description": "Cleaning supplies", "approvedBy": "manager",
+        "items": [{ "description": "Detergent", "unit": "Bucket", "qty": 2, "unitCostKobo": 3_500i64 }]
+    }), token.clone()).expect("expenditure posts");
+
+    let sa = sales_analysis_impl(&conn, json!({}), token.clone()).expect("the analysis reads");
+    assert_eq!(sa["day"].as_str(), Some(today.as_str()), "the newest active day opens by default");
+
+    let guests = sa["guests"].as_array().unwrap();
+    assert_eq!(guests.len(), 1, "one stay holds a room today");
+    let g = &guests[0];
+    assert_eq!(g["roomChargesKobo"].as_i64(), Some(rate), "room charges come from the stay's own nights");
+    assert_eq!(g["discountKobo"].as_i64(), Some(0));
+    assert_eq!(g["restaurantKobo"].as_i64(), Some(3_000));
+    assert_eq!(g["totalBillsKobo"].as_i64(), Some(rate + 3_000), "amount utilised is the stay's bills");
+    assert_eq!(g["depositKobo"].as_i64(), Some(25_000), "the deposit column is the folio's deposits to date, both payments included");
+    assert_eq!(g["balanceKobo"].as_i64(), Some(rate + 3_000 - 25_000), "the outstanding balance is bills less deposits plus payouts");
+    assert!(!g["room"].as_str().unwrap().is_empty(), "each row names its room and type");
+
+    let occ = &sa["occupancy"];
+    assert_eq!(occ["totalRooms"].as_i64(), Some(3), "the seed's three rooms");
+    assert_eq!(occ["occupied"].as_i64(), Some(1));
+    assert_eq!(occ["vacant"].as_i64(), Some(2));
+    assert_eq!(occ["checkInsToday"].as_i64(), Some(1));
+    assert_eq!(occ["checkOutsToday"].as_i64(), Some(0), "checkout is tomorrow, not today");
+    assert_eq!(occ["stayOver"].as_i64(), Some(0), "a one-night stay neither stays over today nor arrived before today");
+    assert!(occ["occupancyRateBp"].as_i64() == Some(3_333), "occupancy rate is exact basis points, never float");
+
+    let rev = &sa["revenue"];
+    assert_eq!(rev["roomKobo"].as_i64(), Some(rate));
+    assert_eq!(rev["restaurantKobo"].as_i64(), Some(3_000));
+    assert_eq!(rev["hallKobo"].as_i64(), Some(0), "no hall module yet: an honest zero, never a guess");
+    assert_eq!(rev["expensesKobo"].as_i64(), Some(7_000), "the day's expenditure nets against takings");
+    assert_eq!(rev["netKobo"].as_i64(), Some(rate + 3_000 - 7_000));
+
+    let pay = &sa["payments"];
+    let rows = pay["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "every method lists, zero or not, as v1's reconciliation did");
+    let cash = rows.iter().find(|r| r["method"] == "cash").unwrap();
+    assert_eq!(cash["receivedKobo"].as_i64(), Some(20_000));
+    let transfer = rows.iter().find(|r| r["method"] == "transfer").unwrap();
+    assert_eq!(transfer["receivedKobo"].as_i64(), Some(0), "the 23:30 UTC payment belongs to tomorrow in Lagos");
+    assert_eq!(pay["totalReceivedKobo"].as_i64(), Some(20_000));
+
+    let days = sa["days"].as_array().unwrap();
+    assert!(days.iter().any(|d| d["date"] == json!(today) && d["guests"] == json!(1)), "the day list carries today's business");
+    assert!(days.iter().any(|d| d["date"] == json!(day(1))), "the late Lagos-midnight payment puts tomorrow on the day list");
+
+    // The desk reads; the analysis is a read.
+    let reception = session(&conn, "reception");
+    assert!(sales_analysis_impl(&conn, json!({}), reception).is_ok(), "reception reads the sales analysis");
+
+    assert!(sales_analysis_impl(&conn, json!({ "day": "16/12/2026" }), token).is_err(), "a malformed day is refused");
 }

@@ -580,6 +580,35 @@ await step("accounting expenditure", async () => {
   if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
 });
 
+// ---- Sales analysis: the Accounting tab's Sales analysis sub-tab lists
+// the month's days; the day's card opens the full Daily Sales Analysis
+// document with the guest rows, occupancy, revenue and payments
+// reconciliation the day's business produced. ----
+await step("sales analysis", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Sales analysis" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("sales-days");
+  const body = await page.locator("body").innerText();
+  if (!/Revenue/i.test(body)) throw new Error("the day list must carry each day's revenue");
+  // The newest day's card opens the document overlay.
+  const card = page.locator("button", { hasText: /Revenue/ }).first();
+  await card.click();
+  await page.waitForTimeout(1200);
+  await shot("sales-document");
+  const doc = await page.locator("body").innerText();
+  if (!/Daily Sales Analysis/i.test(doc)) throw new Error("the document must open titled Daily Sales Analysis");
+  if (!/Occupancy/i.test(doc)) throw new Error("the document must show the occupancy block");
+  if (!/Payments reconciliation/i.test(doc)) throw new Error("the document must show the payments reconciliation");
+  if (!/Net income/i.test(doc)) throw new Error("the document must net the day's takings against its expenditure");
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await page.waitForTimeout(500);
+});
+
 // ---- Accounting reports: v1's Daily, Monthly and Yearly deposit cards
 // read back the payments the earlier steps recorded, with their totals. ----
 await step("accounting reports", async () => {
