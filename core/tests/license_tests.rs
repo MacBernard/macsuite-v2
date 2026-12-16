@@ -4,6 +4,7 @@
 //! HMAC-signed and verified offline; forged, tampered and expired codes are
 //! refused.
 
+use macsuite_core::accounting::accounting_month_covered;
 use macsuite_core::db::{license_accept_impl, license_generate_impl, licenses_list_impl};
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
@@ -125,4 +126,19 @@ fn perpetual_license_accepts_with_no_expiry() {
     let accepted = license_accept_impl(&mut conn, json!({ "code": gen["code"].as_str().unwrap() }), tok)
         .expect("the manager accepts a perpetual license");
     assert_eq!(accepted["expiresAt"], "");
+}
+
+#[test]
+fn a_month_an_older_license_covered_stays_covered() {
+    let conn = db();
+    seed(&conn);
+    // v1 parity (Benedict's ModSubscription IsMonthCovered): every
+    // subscription row counts, so a month an older license paid for stays
+    // open after a newer license begins, and months before any license
+    // stay shut.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-old', 'MS2:accounting:2026-11-30:old', 'accounting', '2026-11-30', '2026-10-31T00:00:00Z', 'manager', '2026-11-01T09:00:00Z', 0)", []).unwrap();
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-new', 'MS2:restaurant,accounting:2027-12-31:new', 'restaurant,accounting', '2027-12-31', '2026-11-30T00:00:00Z', 'manager', '2026-12-01T09:00:00Z', 1)", []).unwrap();
+    assert!(accounting_month_covered(&conn, "2026-11"), "November is covered by the older license");
+    assert!(accounting_month_covered(&conn, "2026-12"), "December is covered by the current license");
+    assert!(!accounting_month_covered(&conn, "2026-10"), "October predates every license");
 }

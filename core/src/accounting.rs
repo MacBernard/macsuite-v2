@@ -79,11 +79,14 @@ fn month_param(payload: &Value) -> String {
 
 
 /// ---- The accounting subscription gate (Benedict's correction item 2,
-/// Dec 16 2026): month-level licensing. The newest accepted license naming
-/// `accounting` is the hotel's subscription; its period runs from the day
-/// it was accepted (Lagos) to its expiry, empty meaning perpetual. A month
-/// is covered while that license is active and its period includes the
-/// month, so a November before the subscription started stays locked. ----
+/// Dec 16 2026): month-level licensing, aligned to v1's ModSubscription
+/// (Benedict's VBA, read Dec 16 2026). A license's period runs from the
+/// day it was accepted (Lagos) to its expiry, empty meaning perpetual.
+/// The section gate follows v1's IsModuleActive: only the current active
+/// subscription opens Accounting. Month coverage follows v1's
+/// IsMonthCovered: ANY accepted license naming `accounting` whose period
+/// overlaps the month covers it, so a month an older license paid for
+/// stays open after a newer one begins. ----
 
 /// The accounting subscription as (start day, expiry or empty), read off
 /// the newest accepted license whose modules name `accounting`. None when
@@ -118,27 +121,39 @@ pub fn accounting_subscription_active(conn: &Connection) -> bool {
         .unwrap_or(false)
 }
 
-/// Is a YYYY-MM month covered: the subscription is active and its period
-/// includes that month.
+/// Is a YYYY-MM month covered: the subscription is active and ANY accepted
+/// accounting license's period overlaps that month (v1's IsMonthCovered
+/// reads every subscription row, past and current, not just the newest).
 pub fn accounting_month_covered(conn: &Connection, month: &str) -> bool {
     if !accounting_subscription_active(conn) {
         return false;
     }
-    let Some((start, expiry)) = accounting_subscription(conn) else { return false; };
     let Ok(first) = chrono::NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d") else { return false; };
     let (y, m) = (chrono::Datelike::year(&first), chrono::Datelike::month(&first));
     let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
     let Some(last) = chrono::NaiveDate::from_ymd_opt(ny, nm, 1).and_then(|d| d.pred_opt()) else { return false; };
-    let Ok(start) = chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d") else { return false; };
-    if start > last {
-        return false;
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT accepted_at, expires_at FROM licenses WHERE (',' || modules || ',') LIKE '%,accounting,%'",
+    ) else { return false; };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }) else { return false; };
+    for row in rows {
+        let Ok((accepted_at, expiry)) = row else { continue };
+        let Ok(start) = chrono::NaiveDate::parse_from_str(&lagos_day_of(&accepted_at), "%Y-%m-%d") else { continue };
+        if start > last {
+            continue;
+        }
+        if expiry.is_empty() {
+            return true;
+        }
+        if let Ok(e) = chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d") {
+            if e >= first {
+                return true;
+            }
+        }
     }
-    if expiry.is_empty() {
-        return true;
-    }
-    chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d")
-        .map(|e| e >= first)
-        .unwrap_or(false)
+    false
 }
 
 /// The gate read the frontend works from: whether the accounting
