@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
+import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO, accountingGate } from "./api";
 import { applyTheme, type Mode } from "./theme";
 import { canOpen } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
@@ -156,6 +156,28 @@ export default function App() {
     if (phase === "app" && role && !canOpen(role, nav)) setNav("rack");
   }, [phase, role, nav]);
 
+  // Benedict's correction item 2 (Dec 16 2026): the Accounting section is
+  // not clickable when no accounting subscription is active. The gate is
+  // re-read on every screen change, so accepting a license in
+  // Administration unlocks Accounting on the way back.
+  const [accountingLock, setAccountingLock] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (phase !== "app") return;
+    let alive = true;
+    (async () => {
+      try {
+        const g = (await accountingGate()) as { active?: boolean };
+        if (alive) setAccountingLock(!(g.active ?? false));
+      } catch {
+        if (alive) setAccountingLock(true);
+      }
+    })();
+    return () => { alive = false; };
+  }, [phase, role, nav]);
+  useEffect(() => {
+    if (accountingLock === true && nav === "accounting") setNav("rack");
+  }, [accountingLock, nav]);
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const go = (k: NavKey) => () => setNav(k);
     const items: PaletteItem[] = [
@@ -179,8 +201,12 @@ export default function App() {
     // Administration is the manager's screen; the desk does not see it.
     // Benedict's privilege map: the palette opens only what the role opens.
     // Actions ("a-...") are the signed-in user's own desk work.
-    return items.filter(i => !i.id.startsWith("n-") || canOpen(role, i.id.slice(2)));
-  }, [features.smartDoors, role]);
+    return items.filter(i => {
+      if (!i.id.startsWith("n-")) return true;
+      if (i.id === "n-accounting" && accountingLock !== false) return false;
+      return canOpen(role, i.id.slice(2));
+    });
+  }, [features.smartDoors, role, accountingLock]);
 
   if (phase === "loading") {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
@@ -194,7 +220,7 @@ export default function App() {
     <div className="flex h-screen overflow-hidden bg-bg">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
         onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features}
-        mode={mode} onMode={setMode} role={role} />
+        mode={mode} onMode={setMode} role={role} accountingLocked={accountingLock === true} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-4 border-b border-border bg-surface-2 px-6 py-3">

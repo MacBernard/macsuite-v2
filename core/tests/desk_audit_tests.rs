@@ -17,10 +17,20 @@ use rusqlite::{params, Connection};
 use serde_json::json;
 
 fn db() -> Connection {
-    open_in_memory().expect("test database opens")
+    let conn = open_in_memory().expect("test database opens");
+    // The subscription gate (correction item 2) must not block the audit
+    // tests, which exercise the books on months before and after today:
+    // every test database carries an accounting license accepted long ago,
+    // perpetual.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
+    conn
 }
 
 fn seed(conn: &Connection) {
+    // The subscription gate (correction item 2) must not block the audit
+    // tests, which exercise the books on months before and after today:
+    // an accounting license accepted long ago, perpetual, covers them.
+    conn.execute("INSERT OR IGNORE INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
     conn.execute("INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES ('t1','Standard',19250,'2026-12-14T00:00:00Z','node1')", []).unwrap();
     for (rid, num) in [("r101", "101"), ("r102", "102"), ("r201", "201")] {
         conn.execute("INSERT INTO rooms (id, number, type_id, state, updated_at, origin_node) VALUES (?1, ?2, 't1', 'ready', '2026-12-14T00:00:00Z', 'node1')", params![rid, num]).unwrap();

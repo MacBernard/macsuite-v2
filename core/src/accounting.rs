@@ -77,6 +77,107 @@ fn month_param(payload: &Value) -> String {
     lagos_today().chars().take(7).collect()
 }
 
+
+/// ---- The accounting subscription gate (Benedict's correction item 2,
+/// Dec 16 2026): month-level licensing. The newest accepted license naming
+/// `accounting` is the hotel's subscription; its period runs from the day
+/// it was accepted (Lagos) to its expiry, empty meaning perpetual. A month
+/// is covered while that license is active and its period includes the
+/// month, so a November before the subscription started stays locked. ----
+
+/// The accounting subscription as (start day, expiry or empty), read off
+/// the newest accepted license whose modules name `accounting`. None when
+/// the hotel has never accepted one.
+fn accounting_subscription(conn: &Connection) -> Option<(String, String)> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT accepted_at, expires_at FROM licenses WHERE active = 1 AND (',' || modules || ',') LIKE '%,accounting,%' ORDER BY accepted_at DESC, id DESC LIMIT 1",
+        [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .map(|(accepted_at, expires_at)| (lagos_day_of(&accepted_at), expires_at))
+}
+
+/// Is the subscription active today: accepted on or before today and not
+/// past its expiry.
+pub fn accounting_subscription_active(conn: &Connection) -> bool {
+    let Some((start, expiry)) = accounting_subscription(conn) else { return false; };
+    let Ok(start) = chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d") else { return false; };
+    let Ok(today) = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d") else { return false; };
+    if start > today {
+        return false;
+    }
+    if expiry.is_empty() {
+        return true;
+    }
+    chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d")
+        .map(|e| e >= today)
+        .unwrap_or(false)
+}
+
+/// Is a YYYY-MM month covered: the subscription is active and its period
+/// includes that month.
+pub fn accounting_month_covered(conn: &Connection, month: &str) -> bool {
+    if !accounting_subscription_active(conn) {
+        return false;
+    }
+    let Some((start, expiry)) = accounting_subscription(conn) else { return false; };
+    let Ok(first) = chrono::NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d") else { return false; };
+    let (y, m) = (chrono::Datelike::year(&first), chrono::Datelike::month(&first));
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    let Some(last) = chrono::NaiveDate::from_ymd_opt(ny, nm, 1).and_then(|d| d.pred_opt()) else { return false; };
+    let Ok(start) = chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d") else { return false; };
+    if start > last {
+        return false;
+    }
+    if expiry.is_empty() {
+        return true;
+    }
+    chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d")
+        .map(|e| e >= first)
+        .unwrap_or(false)
+}
+
+/// The gate read the frontend works from: whether the accounting
+/// subscription is active, which months of the month's year it covers, and
+/// whether the current month is covered (the New expenditure rule).
+pub fn accounting_gate_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    require_session(conn, &token, &VIEW_ROLES)?;
+    let month = month_param(&payload);
+    if month.is_empty() {
+        return Err("Month must be YYYY-MM".into());
+    }
+    let year: String = month.chars().take(4).collect();
+    let active = accounting_subscription_active(conn);
+    let mut months: Vec<String> = Vec::new();
+    if active {
+        for m in 1..=12 {
+            let mm = format!("{}-{:02}", year, m);
+            if accounting_month_covered(conn, &mm) {
+                months.push(mm);
+            }
+        }
+    }
+    let current = lagos_today().chars().take(7).collect::<String>();
+    Ok(json!({
+        "active": active,
+        "month": month,
+        "covered": months.contains(&month),
+        "year": year,
+        "months": months,
+        "currentMonth": current,
+        "currentCovered": accounting_month_covered(conn, &current)
+    }))
+}
+
+/// The refusal every gated command carries, Benedict's own warning wording.
+fn subscription_error() -> String {
+    "The subscription does not cover that month.".to_string()
+}
+
 /// Post one expenditure entry with its line items. The subtotal of every
 /// line and the entry total are computed here, in integer kobo, so the
 /// client can never post an arithmetic that disagrees with the books.
@@ -90,6 +191,12 @@ pub fn expenditure_add_impl(conn: &mut Connection, payload: Value, token: String
             .map_err(|_| "Date posted must be YYYY-MM-DD".to_string())?;
         d
     };
+    // Correction item 2: a new expenditure posts only into a month the
+    // subscription covers.
+    let day_month: String = day.chars().take(7).collect();
+    if !accounting_month_covered(conn, &day_month) {
+        return Err(subscription_error());
+    }
     // The incurred date (audit stage 5, Benedict's decision Dec 16 2026):
     // the month the cost belongs to. Empty means incurred the day it was
     // posted, which is v1's behaviour, so existing screens keep working.
@@ -267,6 +374,12 @@ pub fn credit_sale_add_impl(conn: &mut Connection, payload: Value, token: String
             .map_err(|_| "Date must be YYYY-MM-DD".to_string())?;
         d
     };
+    // Correction item 2: a credit sale posts only into a month the
+    // subscription covers.
+    let day_month: String = day.chars().take(7).collect();
+    if !accounting_month_covered(conn, &day_month) {
+        return Err(subscription_error());
+    }
     let id = uuid_v7();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     tx.execute(
@@ -406,6 +519,18 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
     if month.is_empty() {
         return Err("Month must be YYYY-MM".into());
     }
+    // Correction item 2: the statement opens only for months the
+    // subscription covers; an uncovered month shows the warning instead.
+    if !accounting_month_covered(conn, &month) {
+        return Err(subscription_error());
+    }
+    pnl_statement_impl(conn, &month)
+}
+
+/// The statement body without the subscription gate: the year view builds
+/// every month's card from it, so the gate lives on the public command
+/// only.
+fn pnl_statement_impl(conn: &Connection, month: &str) -> crate::db::CmdResult<Value> {
     let like = format!("{}-%", month);
 
     // Room revenue: every night a paying stay held a room this month,
@@ -596,7 +721,7 @@ pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: Strin
     let mut months: Vec<Value> = Vec::new();
     for m in 1..=12 {
         let month = format!("{}-{:02}", year, m);
-        let statement = profit_and_loss_impl(conn, json!({ "month": month }), token.clone())?;
+        let statement = pnl_statement_impl(conn, &month)?;
         let deposits_total = statement["deposits"]["totalKobo"].as_i64().unwrap_or(0);
         let payouts = statement["payoutsKobo"].as_i64().unwrap_or(0);
         months.push(json!({
@@ -996,6 +1121,11 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     if !day.is_empty() && chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_err() {
         return Err("Day must be YYYY-MM-DD".into());
     }
+    // Correction item 2: the sales analysis opens, posts and reviews only
+    // for months the subscription covers.
+    if !accounting_month_covered(conn, &month) {
+        return Err(subscription_error());
+    }
     let month_like = format!("{}-%", month);
 
     // ---- The month's active days for the day list: every day that sold a
@@ -1357,4 +1487,153 @@ fn day_charges_month(conn: &Connection, _month: &str, day: &str) -> Result<i64, 
         }
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod subscription_tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    /// A Manager session the tests can call the gated commands through.
+    fn manager_session(conn: &Connection) -> String {
+        conn.execute(
+            "INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('st-sub', 'Subscription Manager', 'sub-manager', 'Manager', 'x', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let token = "sub-test-token".to_string();
+        conn.execute(
+            "INSERT INTO sessions (token, username, created_at, expires_at) VALUES (?1, 'sub-manager', '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
+            params![token],
+        )
+        .unwrap();
+        token
+    }
+
+    /// A license accepted right now, so its period starts today (Lagos).
+    fn add_license(conn: &Connection, modules: &str, expires_at: &str) {
+        conn.execute(
+            "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-sub', 'MS2:test', ?1, ?2, ?3, 'sub-manager', ?3, 1)",
+            params![modules, expires_at, now_utc()],
+        )
+        .unwrap();
+    }
+
+    fn current_month() -> String {
+        lagos_today().chars().take(7).collect()
+    }
+
+    fn prev_month() -> String {
+        use chrono::Datelike;
+        let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap();
+        let (y, m) = (today.year(), today.month());
+        let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+        format!("{}-{:02}", py, pm)
+    }
+
+    #[test]
+    fn no_license_locks_the_books() {
+        let mut conn = open_in_memory().unwrap();
+        let token = manager_session(&conn);
+        let gate = accounting_gate_impl(&conn, json!({}), token.clone()).unwrap();
+        assert_eq!(gate["active"], json!(false));
+        assert_eq!(gate["months"], json!([]));
+        assert_eq!(gate["currentCovered"], json!(false));
+        let err = sales_analysis_impl(&conn, json!({ "month": current_month() }), token.clone()).unwrap_err();
+        assert_eq!(err, "The subscription does not cover that month.");
+        // A license for the other modules does not open accounting either.
+        add_license(&conn, "restaurant,bar", "2099-12-31");
+        let gate = accounting_gate_impl(&conn, json!({}), token).unwrap();
+        assert_eq!(gate["active"], json!(false));
+        let _ = &mut conn;
+    }
+
+    #[test]
+    fn active_license_covers_from_acceptance_on() {
+        let mut conn = open_in_memory().unwrap();
+        let token = manager_session(&conn);
+        add_license(&conn, "accounting", "2099-12-31");
+        let gate = accounting_gate_impl(&conn, json!({}), token.clone()).unwrap();
+        assert_eq!(gate["active"], json!(true));
+        assert_eq!(gate["covered"], json!(true));
+        assert!(gate["months"].as_array().unwrap().contains(&json!(current_month())));
+        assert!(!gate["months"].as_array().unwrap().contains(&json!(prev_month())));
+        // The current month opens; the month before the subscription does not.
+        assert!(sales_analysis_impl(&conn, json!({ "month": current_month() }), token.clone()).is_ok());
+        let err = sales_analysis_impl(&conn, json!({ "month": prev_month() }), token.clone()).unwrap_err();
+        assert_eq!(err, "The subscription does not cover that month.");
+        let err = profit_and_loss_impl(&conn, json!({ "month": prev_month() }), token.clone()).unwrap_err();
+        assert_eq!(err, "The subscription does not cover that month.");
+        // The year view still builds every month's card: the gate sits on
+        // opening a month's statement, not on the year summary.
+        let year = profit_and_loss_year_impl(
+            &conn,
+            json!({ "year": current_month()[..4].to_string() }),
+            token.clone(),
+        )
+        .unwrap();
+        assert_eq!(year["months"].as_array().map(|a| a.len()), Some(12));
+        // Posting into an uncovered month is refused; posting today goes through.
+        let exp = json!({
+            "day": format!("{}-15", prev_month()),
+            "department": "Maintenance",
+            "category": "Fuel Expense",
+            "description": "test",
+            "items": [{ "description": "Fuel", "unit": "Litre", "qty": 2, "unitCostKobo": 1000 }]
+        });
+        let err = expenditure_add_impl(&mut conn, exp, token.clone()).unwrap_err();
+        assert_eq!(err, "The subscription does not cover that month.");
+        let ok = expenditure_add_impl(
+            &mut conn,
+            json!({
+                "department": "Maintenance",
+                "category": "Fuel Expense",
+                "description": "test",
+                "items": [{ "description": "Fuel", "unit": "Litre", "qty": 2, "unitCostKobo": 1000 }]
+            }),
+            token.clone(),
+        )
+        .unwrap();
+        assert_eq!(ok["ok"], json!(true));
+        let err = credit_sale_add_impl(
+            &mut conn,
+            json!({ "organisation": "Sunny Motors", "amountKobo": 5000, "day": format!("{}-15", prev_month()) }),
+            token.clone(),
+        )
+        .unwrap_err();
+        assert_eq!(err, "The subscription does not cover that month.");
+        let ok = credit_sale_add_impl(
+            &mut conn,
+            json!({ "organisation": "Sunny Motors", "amountKobo": 5000 }),
+            token,
+        )
+        .unwrap();
+        assert_eq!(ok["ok"], json!(true));
+    }
+
+    #[test]
+    fn expired_license_locks_the_books() {
+        let conn = open_in_memory().unwrap();
+        let token = manager_session(&conn);
+        let yesterday = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d")
+            .unwrap()
+            .pred_opt()
+            .unwrap()
+            .to_string();
+        add_license(&conn, "accounting", &yesterday);
+        let gate = accounting_gate_impl(&conn, json!({}), token).unwrap();
+        assert_eq!(gate["active"], json!(false));
+        assert_eq!(gate["currentCovered"], json!(false));
+    }
+
+    #[test]
+    fn perpetual_license_covers_forward_only() {
+        let conn = open_in_memory().unwrap();
+        let token = manager_session(&conn);
+        add_license(&conn, "accounting", "");
+        let gate = accounting_gate_impl(&conn, json!({}), token).unwrap();
+        assert_eq!(gate["active"], json!(true));
+        assert!(gate["months"].as_array().unwrap().contains(&json!(current_month())));
+        assert!(!gate["months"].as_array().unwrap().contains(&json!(prev_month())));
+    }
 }

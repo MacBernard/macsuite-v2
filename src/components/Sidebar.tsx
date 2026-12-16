@@ -32,9 +32,9 @@ const SERVICES: { key: NavKey; label: string; icon: LucideIcon }[] = [
 
 
 export function Sidebar({
-  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, role
+  hotelName, user, nav, onNav, onSearch, onExit, features, mode, onMode, role, accountingLocked
 }: {
-  hotelName: string; user: string; role?: string;
+  hotelName: string; user: string; role?: string; accountingLocked?: boolean;
   nav: NavKey; onNav: (k: NavKey) => void;
   onSearch: () => void; onExit: () => void;
   features: Record<string, boolean>;
@@ -63,19 +63,27 @@ export function Sidebar({
 
       <nav className="flex-1 overflow-y-auto px-3">
         <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-widest text-brand-ink/40">Front desk</div>
-        {live.map(x => (
-          <button
-            key={x.key}
-            onClick={() => onNav(x.key)}
-            className={cn(
-              "mb-0.5 flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm",
-              nav === x.key ? "bg-surface-2 font-semibold text-brand-text" : "text-brand-ink/85 hover:bg-surface/10"
-            )}
-          >
-            <x.icon size={16} className={nav === x.key ? "text-brand-text" : "text-brand-ink/70"} />
-            {x.label}
-          </button>
-        ))}
+        {live.map(x => {
+          // Correction item 2: Accounting is visible but not clickable
+          // while no accounting subscription is active.
+          const locked = accountingLocked && x.key === "accounting";
+          return (
+            <button
+              key={x.key}
+              onClick={() => { if (!locked) onNav(x.key); }}
+              disabled={locked}
+              title={locked ? "Accounting needs an active subscription" : undefined}
+              className={cn(
+                "mb-0.5 flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-sm",
+                nav === x.key ? "bg-surface-2 font-semibold text-brand-text" : "text-brand-ink/85 hover:bg-surface/10",
+                locked && "cursor-not-allowed opacity-40"
+              )}
+            >
+              <x.icon size={16} className={nav === x.key ? "text-brand-text" : "text-brand-ink/70"} />
+              {x.label}
+            </button>
+          );
+        })}
 
         {services.length > 0 ? (
           <>

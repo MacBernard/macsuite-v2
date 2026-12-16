@@ -83,6 +83,7 @@ pub fn run() {
             accounting::accounting_kpis,
             accounting::accounting_reports,
             accounting::sales_analysis,
+            accounting::accounting_gate,
             accounting::accounting_reconciliation,
             accounting::credit_sale_add,
             accounting::credit_sale_list,

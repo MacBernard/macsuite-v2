@@ -68,3 +68,9 @@ pub fn sales_analysis(db: tauri::State<Db>, payload: Value, token: String) -> cr
     let conn = db.0.lock().unwrap();
     sales_analysis_impl(&conn, payload, token)
 }
+
+#[tauri::command]
+pub fn accounting_gate(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    accounting_gate_impl(&conn, payload, token)
+}

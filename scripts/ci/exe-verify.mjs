@@ -110,8 +110,14 @@ await waitCdp();
 const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 // A real license code, generated with the same HMAC scheme the backend
 // verifies (key macsuite-v2-license-key-2026, payload
+// MS2:restaurant,bar,laundry,accounting:2027-12-31; the signature is the
+// HMAC-SHA256 of that payload, first 16 bytes hexed). Accounting rides
+// along so the books are open for the current month (correction item 2),
+// and because the license is accepted during this run, the month before
+// this one is always uncovered for the gating step.
+// payload
 // MS2:restaurant,bar,laundry:2027-12-31). Valid until end of 2027.
-const LICENSE_CODE = "MS2:restaurant,bar,laundry:2027-12-31:e0abbe13bee9e43f0f4f3865548968a8";
+const LICENSE_CODE = "MS2:restaurant,bar,laundry,accounting:2027-12-31:afa369641d4a0745c44a68d8c36893e8";
 const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
 
 const browser = await chromium.connectOverCDP(CDP);
@@ -835,6 +841,34 @@ await step("profit and loss", async () => {
   if (!/Net revenue/i.test(pnlStmt) || !/Profit/i.test(pnlStmt)) throw new Error("the statement must show net revenue and profit");
   if (!/Cash received/i.test(pnlStmt)) throw new Error("the statement must carry the money the desk received");
   await page.getByRole("button", { name: "Close" }).first().click();
+  await page.waitForTimeout(500);
+});
+
+// ---- Subscription gating (correction item 2): the accounting books open
+// only for months the subscription covers. The license is accepted during
+// this run, so last year's months are all uncovered; clicking one of
+// those cards shows the warning instead of the statement. ----
+await step("subscription gating", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Profit & loss" }).first().click();
+  await page.waitForTimeout(1200);
+  const lastYear = String(new Date().getFullYear() - 1);
+  await page.getByRole("button", { name: `${lastYear} ‹` }).first().click();
+  await page.waitForTimeout(1200);
+  const pnlMonth = new Date().toLocaleString("en-GB", { month: "long" });
+  await page.locator("button", { hasText: pnlMonth }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("pnl-uncovered-month");
+  const gatingBody = await page.locator("body").innerText();
+  if (!/subscription does not cover that month/i.test(gatingBody))
+    throw new Error("clicking an uncovered month's card did not show the subscription warning");
+  if (/Net revenue/i.test(gatingBody))
+    throw new Error("the uncovered month's statement opened; it must stay closed");
+  await page.getByRole("button", { name: "Close" }).first().click().catch(() => {});
   await page.waitForTimeout(500);
 });
 

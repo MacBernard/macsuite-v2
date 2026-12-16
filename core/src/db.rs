@@ -1242,7 +1242,7 @@ pub fn charges_summary_impl(conn: &Connection, payload: Value, token: String) ->
 // code is refused offline, with no server round-trip. ----
 
 const LICENSE_SIGNING_KEY: &[u8] = b"macsuite-v2-license-key-2026";
-const LICENSE_MODULES: [&str; 4] = ["restaurant", "bar", "laundry", "smartDoors"];
+const LICENSE_MODULES: [&str; 5] = ["restaurant", "bar", "laundry", "smartDoors", "accounting"];
 
 /// HMAC-SHA256 over the code's readable payload, first 16 bytes hexed. The
 /// key lives in the binary; this stops typos and casual forgeries, which is
@@ -1294,7 +1294,7 @@ pub fn license_generate_impl(conn: &Connection, payload: Value, token: String) -
         return Err("Pick at least one module to license.".into());
     }
     if modules.iter().any(|m| !LICENSE_MODULES.contains(&m.as_str())) {
-        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors).".into());
+        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors, accounting).".into());
     }
     // Deduplicate while keeping the picked order.
     let mut seen = std::collections::HashSet::new();

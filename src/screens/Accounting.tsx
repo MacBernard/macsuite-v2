@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingKpis, accountingReconciliation, accountingReports, creditCollectionAdd, creditSaleAdd, creditSaleList, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingGate, accountingKpis, accountingReconciliation, accountingReports, creditCollectionAdd, creditSaleAdd, creditSaleList, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -229,6 +229,12 @@ type ItemDraft = { description: string; unit: string; qty: string; unitCost: str
 
 const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", unitCost: "0" });
 
+// Benedict's correction item 2 (Dec 16 2026): the accounting subscription
+// gate. active says the section opens at all; months lists the months of
+// the read's year the subscription covers; currentCovered drives the
+// New expenditure / New credit sale rule.
+type GateData = { active: boolean; month: string; covered: boolean; year: string; months: string[]; currentMonth: string; currentCovered: boolean };
+
 export default function Accounting() {
   const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("reports");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
@@ -260,6 +266,8 @@ export default function Accounting() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  // The subscription gate (correction item 2), refreshed with every load.
+  const [gate, setGate] = useState<GateData | null>(null);
 
   const [openNew, setOpenNew] = useState(false);
   const [formDay, setFormDay] = useState(todayStr());
@@ -282,14 +290,19 @@ export default function Accounting() {
     setError("");
     setNotice("");
     try {
-      const [e, p, d] = await Promise.all([
+      // The subscription gate comes first (correction item 2): an
+      // uncovered month keeps the ledger views open but the P&L statement
+      // closed, so the books never render a month the subscription does
+      // not cover.
+      const g = (await accountingGate({ month: m })) as unknown as GateData;
+      setGate(g);
+      const [e, d] = await Promise.all([
         expenditureList({ month: m }) as unknown as Promise<ExpenditureData>,
-        profitAndLoss({ month: m }) as unknown as Promise<PnlData>,
         dashboardStats() as unknown as Promise<DashData>
       ]);
       setExp(e);
-      setPnl(p);
       setDash(d);
+      setPnl(g.covered ? ((await profitAndLoss({ month: m })) as unknown as PnlData) : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -321,6 +334,15 @@ export default function Accounting() {
   useEffect(() => {
     if (view !== "sales") return;
     let alive = true;
+    // Correction item 2: the month's sales open only while the
+    // subscription covers it. Until the gate for the month's year is in,
+    // nothing fetches and nothing locks.
+    const gateKnown = gate !== null && gate.year === month.slice(0, 4);
+    if (gateKnown && !gate.months.includes(month)) {
+      if (alive) setSales(null);
+      return () => { alive = false; };
+    }
+    if (!gateKnown) return () => { alive = false; };
     (async () => {
       try {
         const d = (await salesAnalysis({ month, ...(salesDay ? { day: salesDay } : {}) })) as unknown as SalesData;
@@ -330,7 +352,7 @@ export default function Accounting() {
       }
     })();
     return () => { alive = false; };
-  }, [view, month, salesDay]);
+  }, [view, month, salesDay, gate]);
 
   // The credit ledger reads on its own: opening the tab or moving the
   // month refetches the month's credit sales and collections.
@@ -398,6 +420,19 @@ export default function Accounting() {
 
   const openPnlStatement = async (m: string) => {
     try {
+      // Correction item 2: an uncovered month shows the warning and opens
+      // nothing.
+      let covered: boolean | null = null;
+      if (gate && gate.year === m.slice(0, 4)) covered = gate.months.includes(m);
+      if (covered === null) {
+        const g = (await accountingGate({ month: m })) as unknown as GateData;
+        setGate(g);
+        covered = g.months.includes(m);
+      }
+      if (!covered) {
+        setNotice("The subscription does not cover that month.");
+        return;
+      }
       const st = (await profitAndLoss({ month: m })) as unknown as PnlData;
       setPnlStatement(st);
     } catch (err) {
@@ -605,8 +640,8 @@ export default function Accounting() {
           <Button variant="ghost" size="sm" onClick={() => setMonth(m => shiftMonth(m, -1))} aria-label="Previous month">‹</Button>
           <span className="min-w-36 text-center text-sm font-medium">{monthLabel(month)}</span>
           <Button variant="ghost" size="sm" disabled={month >= thisMonth()} onClick={() => setMonth(m => shiftMonth(m, 1))} aria-label="Next month">›</Button>
-          {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)}>New expenditure</Button> : null}
-          {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)}>New credit sale</Button> : null}
+          {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)} disabled={gate ? !gate.currentCovered : false}>New expenditure</Button> : null}
+          {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)} disabled={gate ? !gate.currentCovered : false}>New credit sale</Button> : null}
         </div>
       </div>
 
@@ -817,7 +852,11 @@ export default function Accounting() {
         <>
           {/* v1's Daily Sales Analysis: the month's days as cards; each one
               opens the full document, the way the desk walked v1's day list. */}
-          {sales ? (
+          {gate && gate.year === month.slice(0, 4) && !gate.months.includes(month) ? (
+            <div className="border border-border bg-surface px-4 py-10 text-center text-sm text-muted">
+              The subscription does not cover that month. Sales for {monthLabel(month)} open once the accounting subscription covers it.
+            </div>
+          ) : sales ? (
             sales.days.length === 0 ? (
               <div className="border border-border bg-surface px-4 py-10 text-center text-sm text-muted">
                 No business recorded for {monthLabel(month)}. The day the desk sold or spent, it appears here.
@@ -863,10 +902,13 @@ export default function Accounting() {
                 and the money the desk received net of refunds. A card opens
                 that month's statement. */}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {pnlCards.months.map((c) => (
+              {pnlCards.months.map((c) => {
+                const covered = gate && gate.year === pnlCards.year ? gate.months.includes(c.month) : null;
+                return (
                 <button key={c.month} type="button" onClick={() => openPnlStatement(c.month)}
                   className="relative overflow-hidden border border-border bg-surface px-4 py-3 text-left transition hover:border-brand">
                   <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                  {covered === false ? <div className="absolute right-2 top-2 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted">Locked</div> : null}
                   <div className="text-sm font-semibold text-text">{monthLabel(c.month)}</div>
                   <div className="mt-1 flex items-baseline gap-3 text-xs text-muted">
                     <span>{c.nightsSold} {c.nightsSold === 1 ? "night" : "nights"} spent</span>
@@ -883,7 +925,8 @@ export default function Accounting() {
                     <span>Deposits {naira(c.depositsKobo)} · Refunds {naira(c.refundsKobo)}</span>
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           </>
         ) : (
@@ -1023,6 +1066,10 @@ export default function Accounting() {
                     </div>
                   );
                 })}
+              </div>
+            ) : gate && !gate.covered ? (
+              <div className="border border-border bg-surface p-4 text-sm text-muted">
+                The subscription does not cover that month. Revenue by division opens once it does.
               </div>
             ) : null}
             {exp ? (
