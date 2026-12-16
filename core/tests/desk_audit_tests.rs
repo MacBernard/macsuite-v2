@@ -637,6 +637,22 @@ fn accounting_expenditures_and_profit_and_loss() {
     assert_eq!(pnl["expenses"]["totalKobo"].as_i64(), Some(7_000));
     assert_eq!(pnl["profitKobo"].as_i64(), Some(rate + 3_000 - 7_000), "profit is net revenue less expenditure, exact in kobo");
 
+    // The year reads as v1's twelve month cards, and the card for this
+    // month agrees with the statement it opens, with the money the desk
+    // received carried as deposits less refunds.
+    let pnl_year = macsuite_core::accounting::profit_and_loss_year_impl(&conn, json!({}), token.clone())
+        .expect("the P&L year reads");
+    let cards = pnl_year["months"].as_array().expect("the year carries month cards");
+    assert_eq!(cards.len(), 12, "the year reads as twelve month cards");
+    let card = cards.iter().find(|c| c["profitKobo"].as_i64() == Some(rate + 3_000 - 7_000))
+        .expect("this month's card carries the month's profit");
+    assert_eq!(card["nightsSold"].as_i64(), Some(1), "the card's nights agree with the statement");
+    assert_eq!(card["grossKobo"].as_i64(), Some(rate + 3_000), "the card's gross is the statement's net revenue");
+    assert_eq!(card["expenditureKobo"].as_i64(), Some(7_000), "the card's expenditure agrees with the statement");
+    let dep_total = pnl["deposits"]["totalKobo"].as_i64().unwrap_or(0);
+    let payouts = pnl["payoutsKobo"].as_i64().unwrap_or(0);
+    assert_eq!(card["totalReceivedKobo"].as_i64(), Some(dep_total - payouts), "total received is deposits less refunds");
+
     // An empty month reads as honest zeros, never a fabricated figure.
     let quiet = macsuite_core::accounting::profit_and_loss_impl(&conn, json!({ "month": "2030-01" }), token)
         .expect("the P&L reads a quiet month");

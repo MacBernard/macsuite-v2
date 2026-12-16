@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingReports, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -51,6 +51,11 @@ type PnlData = {
   deposits: { cashKobo: number; posKobo: number; transferKobo: number; totalKobo: number };
   payoutsKobo: number;
 };
+// v1's P&L screen: the year as month cards, each carrying the nights spent,
+// the month's revenue (gross), expenditure, profit and the money the desk
+// received net of refunds.
+type PnlCard = { month: string; nightsSold: number; grossKobo: number; expenditureKobo: number; profitKobo: number; depositsKobo: number; refundsKobo: number; totalReceivedKobo: number };
+type PnlYearData = { year: string; months: PnlCard[] };
 type DashData = { total: number; occupied: number; available: number; ooo: number; checkingOut: number; arrival: number };
 // v1's Daily, Monthly and Yearly reports: one card per Lagos day, month or
 // year, each with its own Deposit, Payout and Balance totals.
@@ -121,6 +126,9 @@ export default function Accounting() {
   const [sales, setSales] = useState<SalesData | null>(null);
   const [salesDay, setSalesDay] = useState("");
   const [salesDoc, setSalesDoc] = useState(false);
+  const [pnlYear, setPnlYear] = useState(thisMonth().slice(0, 4));
+  const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
+  const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);
   const [month, setMonth] = useState(thisMonth);
   const [exp, setExp] = useState<ExpenditureData | null>(null);
   const [pnl, setPnl] = useState<PnlData | null>(null);
@@ -198,6 +206,31 @@ export default function Accounting() {
     })();
     return () => { alive = false; };
   }, [view, month, salesDay]);
+
+  // The P&L reads on its own: opening the tab or moving the year refetches
+  // the year of month cards; opening a card fetches that month's statement.
+  useEffect(() => {
+    if (view !== "pnl") return;
+    let alive = true;
+    (async () => {
+      try {
+        const y = (await profitAndLossYear({ year: pnlYear })) as unknown as PnlYearData;
+        if (alive) setPnlCards(y);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, pnlYear]);
+
+  const openPnlStatement = async (m: string) => {
+    try {
+      const st = (await profitAndLoss({ month: m })) as unknown as PnlData;
+      setPnlStatement(st);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   // The letterhead every report card and print sheet carries, straight from
   // the hotel profile.
@@ -347,7 +380,6 @@ export default function Accounting() {
   };
 
   const rev = pnl?.revenue;
-  const dep = pnl?.deposits;
 
   return (
     <div className="space-y-4">
@@ -567,54 +599,99 @@ export default function Accounting() {
         </>
       ) : null}
 
-      {view === "pnl" && pnl && rev && dep ? (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="border border-border bg-surface p-4">
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">Revenue · {monthLabel(pnl.month)}</div>
-            <Row label="Room" kobo={rev.roomKobo} />
-            {pnl.revenue.restaurantKobo > 0 || pnl.revenue.barKobo > 0 || pnl.revenue.laundryKobo > 0 || pnl.revenue.otherChargesKobo > 0 ? (
-              <>
-                {rev.restaurantKobo > 0 ? <Row label="Restaurant" kobo={rev.restaurantKobo} /> : null}
-                {rev.barKobo > 0 ? <Row label="Bar" kobo={rev.barKobo} /> : null}
-                {rev.laundryKobo > 0 ? <Row label="Laundry" kobo={rev.laundryKobo} /> : null}
-                {rev.otherChargesKobo > 0 ? <Row label="Other charges" kobo={rev.otherChargesKobo} /> : null}
-              </>
-            ) : null}
-            <Row label="Income from other sources" kobo={rev.otherIncomeKobo} />
-            <Row label="Less credit sales" kobo={-rev.creditSalesKobo} />
+      {view === "pnl" ? (
+        pnlCards ? (
+          <>
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Profit &amp; loss · {pnlCards.year}</div>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => setPnlYear(String(Number(pnlCards.year) - 1))}>{String(Number(pnlCards.year) - 1)} ‹</Button>
+                <Button variant="ghost" onClick={() => setPnlYear(String(Number(pnlCards.year) + 1))}>{String(Number(pnlCards.year) + 1)} ›</Button>
+              </div>
+            </div>
+            {/* v1's P&L screen: the year as month cards, each carrying the
+                nights spent, the month's revenue (gross), expenditure, profit
+                and the money the desk received net of refunds. A card opens
+                that month's statement. */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {pnlCards.months.map((c) => (
+                <button key={c.month} type="button" onClick={() => openPnlStatement(c.month)}
+                  className="relative overflow-hidden border border-border bg-surface px-4 py-3 text-left transition hover:border-brand">
+                  <div className="absolute inset-x-0 top-0 h-0.5 bg-brand" />
+                  <div className="text-sm font-semibold text-text">{monthLabel(c.month)}</div>
+                  <div className="mt-1 flex items-baseline gap-3 text-xs text-muted">
+                    <span>{c.nightsSold} {c.nightsSold === 1 ? "night" : "nights"} spent</span>
+                    <span>Gross {naira(c.grossKobo)}</span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted">Expenditure {naira(c.expenditureKobo)}</div>
+                  <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted">Profit</span>
+                    <span className={`text-sm font-semibold ${c.profitKobo < 0 ? "text-red-600" : "text-text"}`}>{naira(c.profitKobo)}</span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-xs text-muted">
+                    <span>Received {naira(c.totalReceivedKobo)}</span>
+                    <span>Deposits {naira(c.depositsKobo)} · Refunds {naira(c.refundsKobo)}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="text-sm text-muted">Loading the profit and loss…</div>
+        )
+      ) : null}
+
+      {/* The statement a month card opens: the same books as the card, laid
+          out as v1's monthly P&L statement, with the money the desk received
+          netted the way the card footer carries it. */}
+      {pnlStatement ? (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-surface-2/85 p-4 backdrop-blur-sm">
+          <div className="mx-auto mb-4 flex max-w-[900px] items-center justify-end gap-2 py-3">
+            <Button variant="ghost" onClick={() => setPnlStatement(null)}>Close</Button>
+          </div>
+          <div className="mx-auto mb-10 max-w-[900px] border border-border bg-surface p-6">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Profit &amp; loss statement</div>
+            <div className="mb-3 text-lg font-semibold text-text">{monthLabel(pnlStatement.month)}</div>
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">Revenue</div>
+            <Row label="Room" kobo={pnlStatement.revenue.roomKobo} />
+            {pnlStatement.revenue.restaurantKobo > 0 ? <Row label="Restaurant" kobo={pnlStatement.revenue.restaurantKobo} /> : null}
+            {pnlStatement.revenue.barKobo > 0 ? <Row label="Bar" kobo={pnlStatement.revenue.barKobo} /> : null}
+            {pnlStatement.revenue.laundryKobo > 0 ? <Row label="Laundry" kobo={pnlStatement.revenue.laundryKobo} /> : null}
+            {pnlStatement.revenue.otherChargesKobo > 0 ? <Row label="Other charges" kobo={pnlStatement.revenue.otherChargesKobo} /> : null}
+            <Row label="Income from other sources" kobo={pnlStatement.revenue.otherIncomeKobo} />
+            <Row label="Less credit sales" kobo={-pnlStatement.revenue.creditSalesKobo} />
             <div className="mt-2 border-t-2 border-border pt-2">
-              <Row label="Net revenue" kobo={rev.netKobo} strong />
+              <Row label="Net revenue" kobo={pnlStatement.revenue.netKobo} strong />
             </div>
             <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Departmental expenses</div>
-            {pnl.expenses.byDepartment.map(d => <Row key={d.department} label={d.department} kobo={d.kobo} />)}
-            {pnl.expenses.byDepartment.length === 0 ? <div className="py-1.5 text-sm text-muted">Nothing posted</div> : null}
+            {pnlStatement.expenses.byDepartment.map(d => <Row key={d.department} label={d.department} kobo={d.kobo} />)}
+            {pnlStatement.expenses.byDepartment.length === 0 ? <div className="py-1.5 text-sm text-muted">Nothing posted</div> : null}
             <div className="mt-2 border-t-2 border-border pt-2">
-              <Row label="Total expenditure" kobo={pnl.expenses.totalKobo} strong />
+              <Row label="Total expenditure" kobo={pnlStatement.expenses.totalKobo} strong />
             </div>
             <div className="mt-4 border-t-2 border-border pt-2">
-              <Row label="Profit" kobo={pnl.profitKobo} strong />
+              <Row label="Profit" kobo={pnlStatement.profitKobo} strong />
             </div>
-          </div>
-          <div className="space-y-4">
-            <div className="border border-border bg-surface p-4">
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">Money the desk received · {monthLabel(pnl.month)}</div>
-              <Row label="Cash" kobo={dep.cashKobo} />
-              <Row label="Transfer" kobo={dep.transferKobo} />
-              <Row label="Point of Sale" kobo={dep.posKobo} />
-              <div className="mt-2 border-t-2 border-border pt-2">
-                <Row label="Total deposits" kobo={dep.totalKobo} strong />
-              </div>
-              <Row label="Payouts" kobo={pnl.payoutsKobo} />
+            <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Money the desk received</div>
+            <Row label="Cash" kobo={pnlStatement.deposits.cashKobo} />
+            <Row label="Transfer" kobo={pnlStatement.deposits.transferKobo} />
+            <Row label="Point of Sale" kobo={pnlStatement.deposits.posKobo} />
+            <div className="mt-2 border-t-2 border-border pt-2">
+              <Row label="Total deposits" kobo={pnlStatement.deposits.totalKobo} strong />
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Tile label="Room nights sold" value={String(pnl.nightsSold)} sub="this month" />
-              <Tile label="Average daily rate" value={naira(pnl.adrKobo)} sub="room revenue ÷ nights sold" />
+            <Row label="Payouts / refunds" kobo={pnlStatement.payoutsKobo} />
+            <div className="mt-2 border-t-2 border-border pt-2">
+              <Row label="Total received" kobo={pnlStatement.deposits.totalKobo - pnlStatement.payoutsKobo} strong />
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <Tile label="Room nights sold" value={String(pnlStatement.nightsSold)} sub="this month" />
+              <Tile label="Average daily rate" value={naira(pnlStatement.adrKobo)} sub="room revenue ÷ nights sold" />
             </div>
           </div>
         </div>
       ) : null}
 
-      {view === "kpis" && dash ? (
+            {view === "kpis" && dash ? (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-4">
             <Tile label="Occupancy tonight" value={`${dash.total > 0 ? Math.round((dash.occupied / dash.total) * 100) : 0}%`} sub={`${dash.occupied} of ${dash.total} rooms`} />

@@ -369,6 +369,45 @@ pub fn profit_and_loss_impl(conn: &Connection, payload: Value, token: String) ->
 /// never in the client. The grouping runs in Lagos time, matching how the
 /// desk lives.
 
+
+/// The year's profit-and-loss in v1's shape: one summary card per Lagos
+/// month, each carrying the nights sold, the month's revenue (gross),
+/// expenditure, profit, and the money the desk received net of refunds.
+/// Every card reads the same books as its monthly statement, so a card and
+/// the statement it opens can never disagree. Total received is deposits
+/// less refunds, the same arithmetic the daily sales analysis uses.
+
+pub fn profit_and_loss_year_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    require_session(&conn, &token, &VIEW_ROLES)?;
+    let year = payload["year"].as_str().map(|s| s.trim().to_string()).unwrap_or_default();
+    let year = if year.is_empty() {
+        lagos_today().chars().take(4).collect::<String>()
+    } else {
+        year
+    };
+    if chrono::NaiveDate::parse_from_str(&format!("{}-01-01", year), "%Y-%m-%d").is_err() {
+        return Err("Year must be YYYY".into());
+    }
+    let mut months: Vec<Value> = Vec::new();
+    for m in 1..=12 {
+        let month = format!("{}-{:02}", year, m);
+        let statement = profit_and_loss_impl(conn, json!({ "month": month }), token.clone())?;
+        let deposits_total = statement["deposits"]["totalKobo"].as_i64().unwrap_or(0);
+        let payouts = statement["payoutsKobo"].as_i64().unwrap_or(0);
+        months.push(json!({
+            "month": month,
+            "nightsSold": statement["nightsSold"].as_i64().unwrap_or(0),
+            "grossKobo": statement["revenue"]["netKobo"].as_i64().unwrap_or(0),
+            "expenditureKobo": statement["expenses"]["totalKobo"].as_i64().unwrap_or(0),
+            "profitKobo": statement["profitKobo"].as_i64().unwrap_or(0),
+            "depositsKobo": deposits_total,
+            "refundsKobo": payouts,
+            "totalReceivedKobo": deposits_total - payouts
+        }));
+    }
+    Ok(json!({ "year": year, "months": months }))
+}
+
 pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
     let _actor = require_session(&conn, &token, &VIEW_ROLES)?;
     let period = payload["period"].as_str().unwrap_or("daily").trim().to_string();

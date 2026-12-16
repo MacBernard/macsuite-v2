@@ -23,6 +23,12 @@ pub fn profit_and_loss(db: tauri::State<Db>, payload: Value, token: String) -> c
 }
 
 #[tauri::command]
+pub fn profit_and_loss_year(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    profit_and_loss_year_impl(&conn, payload, token)
+}
+
+#[tauri::command]
 pub fn accounting_reports(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     reports_impl(&conn, payload, token)

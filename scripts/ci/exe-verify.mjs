@@ -582,10 +582,21 @@ await step("accounting expenditure", async () => {
   if (!/\u20a67,000\.00/.test(body)) throw new Error("the month total must show 2 buckets at \u20a63,500");
   await page.getByRole("button", { name: "Profit & loss" }).first().click();
   await page.waitForTimeout(1200);
+  await shot("accounting-pnl-year");
+  const pnlYearBody = await page.locator("body").innerText();
+  if (!/Total received/i.test(pnlYearBody)) throw new Error("the P&L year must show a card per month with the money the desk received");
+  if (!/\u20a67,000\.00/.test(pnlYearBody)) throw new Error("the P&L cards must carry the month's expenditure");
+  // v1's month card opens that month's statement; the current month's card
+  // carries the expenditure just posted.
+  const pnlMonthName = new Date().toLocaleString("en-GB", { month: "long" });
+  await page.locator("button", { hasText: pnlMonthName }).first().click();
+  await page.waitForTimeout(1200);
   await shot("accounting-pnl");
   const pnlBody = await page.locator("body").innerText();
   if (!/Net revenue/i.test(pnlBody) || !/Profit/i.test(pnlBody)) throw new Error("the P&L statement must show net revenue and profit");
   if (!/\u20a67,000\.00/.test(pnlBody)) throw new Error("the P&L must carry the month's expenditure");
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await page.waitForTimeout(500);
 });
 
 // ---- Sales analysis: the Accounting tab's Sales analysis sub-tab lists
@@ -642,6 +653,32 @@ await step("accounting reports", async () => {
   await shot("accounting-reports-yearly");
   const yearly = await page.locator("body").innerText();
   if (!/CI Guest/.test(yearly) || !/\u20a610,000\.00/.test(yearly)) throw new Error("the yearly report must carry the year's deposits");
+});
+
+// ---- Profit & loss: v1's P&L screen reads the year as month cards; the
+// current month's card opens the statement, carrying the recorded deposits
+// and the money the desk received net of refunds. ----
+await step("profit and loss", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Profit & loss" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("pnl-year");
+  const pnlCardsBody = await page.locator("body").innerText();
+  if (!/Total received/i.test(pnlCardsBody)) throw new Error("the year must read as month cards with the money the desk received");
+  if (!/\u20a610,000\.00/.test(pnlCardsBody)) throw new Error("the cards must carry the recorded deposits");
+  const pnlMonth = new Date().toLocaleString("en-GB", { month: "long" });
+  await page.locator("button", { hasText: pnlMonth }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("pnl-statement");
+  const pnlStmt = await page.locator("body").innerText();
+  if (!/Net revenue/i.test(pnlStmt) || !/Profit/i.test(pnlStmt)) throw new Error("the statement must show net revenue and profit");
+  if (!/Total received/i.test(pnlStmt)) throw new Error("the statement must carry the money the desk received");
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await page.waitForTimeout(500);
 });
 
 // ---- Administrator: the manager creates a staff account on the real exe

@@ -14,7 +14,7 @@ use macsuite_core::desk::{
     housekeeping_set_status_impl, keycard_deactivate_impl, keycards_list_impl, payment_record_impl, payments_list_impl,
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
-use macsuite_core::accounting::{expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl};
+use macsuite_core::accounting::{expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
 use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
@@ -206,6 +206,10 @@ fn sweep(conn: &mut Connection) {
     }), tok.clone()).expect("expenditure posts on a migrated database");
     assert!(expenditure_list_impl(conn, json!({}), tok.clone()).unwrap()["entries"].as_array().unwrap().len() >= 1);
     assert!(profit_and_loss_impl(conn, json!({}), tok.clone()).unwrap().is_object(), "the P&L reads on a migrated database");
+    assert!(
+        profit_and_loss_year_impl(conn, json!({}), tok.clone()).unwrap()["months"].as_array().map(|a| a.len() == 12).unwrap_or(false),
+        "the P&L year reads twelve cards on a migrated database"
+    );
     let new_staff = staff_add_impl(conn, json!({
         "fullName": "Coverage Staff", "username": "coverage_staff", "role": "Reception", "password": "secret1"
     }), tok.clone()).expect("staff_add runs on a migrated database");
