@@ -693,6 +693,15 @@ await step("accounting expenditure", async () => {
   await shot("accounting-landing");
   await page.getByRole("button", { name: "Expenditures" }).first().click();
   await page.waitForTimeout(1000);
+  // Correction list #2 item 5: the month navigator and the New expenditure
+  // button share the tabs' visual row at any window width; the tab strip
+  // scrolls inside itself instead of wrapping them onto a band below.
+  const tabsBox = await page.getByRole("button", { name: "Expenditures" }).first().boundingBox();
+  const monthBox = await page.locator('[aria-label="Next month"]').boundingBox();
+  const newExpBox = await page.getByRole("button", { name: "New expenditure" }).first().boundingBox();
+  if (!tabsBox || !monthBox || !newExpBox) throw new Error("accounting tab row boxes not found");
+  if (Math.abs(tabsBox.y - monthBox.y) > 6 || Math.abs(tabsBox.y - newExpBox.y) > 6)
+    throw new Error(`the month navigator and New expenditure button must sit on the tabs' row (tabs y=${Math.round(tabsBox.y)}, month y=${Math.round(monthBox.y)}, button y=${Math.round(newExpBox.y)})`);
   await page.getByRole("button", { name: "New expenditure" }).first().click();
   await page.getByText("Line items").first().waitFor({ state: "visible", timeout: 8000 });
   await fillField("Item", "Detergent");

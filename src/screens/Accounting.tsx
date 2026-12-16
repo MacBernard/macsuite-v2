@@ -651,16 +651,20 @@ export default function Accounting() {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1 rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
+      {/* Correction list #2 item 5: the month navigator and the section's
+          action button stay on the tabs' own visual row at any window width;
+          the tab strip scrolls inside itself when the window is narrow
+          instead of wrapping them onto a band below. */}
+      <div className="flex items-center gap-2">
+        <div className="no-scrollbar flex min-w-0 gap-1 overflow-x-auto rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
           {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["credit", "Credit sales"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
-              className={`rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
+              className={`shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
             </button>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => setMonth(m => shiftMonth(m, -1))} aria-label="Previous month">‹</Button>
           <span className="min-w-36 text-center text-sm font-medium">{monthLabel(month)}</span>
           <Button variant="ghost" size="sm" disabled={month >= thisMonth()} onClick={() => setMonth(m => shiftMonth(m, 1))} aria-label="Next month">›</Button>
@@ -689,7 +693,7 @@ export default function Accounting() {
             <div className="flex min-w-64 flex-1 items-center gap-2">
               <Input value={searchDraft} onChange={(ev) => setSearchDraft(ev.target.value)}
                 onKeyDown={(ev) => { if (ev.key === "Enter") setSearchQ(searchDraft); }}
-                placeholder="Search item, category, department, description\u2026" />
+                placeholder="Search item, category, department, description…" />
               <Button variant="ghost" onClick={() => setSearchQ(searchDraft)}>Search</Button>
             </div>
             <Button variant="ghost" onClick={exportExpendituresCsv}>Export</Button>

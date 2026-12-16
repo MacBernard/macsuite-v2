@@ -102,6 +102,11 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 }
 
 
+/* Correction list #2 item 5: the accounting tab strip scrolls horizontally
+   without a visible scrollbar. */
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* Printing: when a letterhead document is open, only its white sheet goes to
    the printer; the app chrome around it never does. */
 @media print {
