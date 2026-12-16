@@ -1,7 +1,7 @@
 import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
-import { canOpen } from "../lib/roles";
+import { canOpen, isServiceRole } from "../lib/roles";
 
 export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos";
 
@@ -45,6 +45,9 @@ export function Sidebar({
   // the backend enforces the same map on every command).
   const live = LIVE.filter(x => x.key !== "keycards" || features.smartDoors).filter(x => canOpen(role ?? "", x.key));
   const services = SERVICES.filter(x => canOpen(role ?? "", x.key));
+  // A service role's session is its station (correction list #4 item 3):
+  // the search affordance goes with the rest of the desk.
+  const station = isServiceRole(role ?? "");
   return (
     <aside className="flex h-screen w-60 shrink-0 flex-col bg-brand-hover text-brand-ink">
       <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
@@ -55,12 +58,14 @@ export function Sidebar({
         </div>
       </div>
 
-      <button
-        onClick={onSearch}
-        className="mx-4 mb-4 flex items-center gap-2 rounded-[var(--radius-control)] border border-brand-ink/20 bg-surface/5 px-3 py-2 text-xs text-brand-ink/70 hover:bg-surface/10"
-      >
-        <Search size={13} /> Search <kbd className="ml-auto rounded bg-surface/10 px-1.5 py-0.5 text-[10px]">Ctrl K</kbd>
-      </button>
+      {!station && (
+        <button
+          onClick={onSearch}
+          className="mx-4 mb-4 flex items-center gap-2 rounded-[var(--radius-control)] border border-brand-ink/20 bg-surface/5 px-3 py-2 text-xs text-brand-ink/70 hover:bg-surface/10"
+        >
+          <Search size={13} /> Search <kbd className="ml-auto rounded bg-surface/10 px-1.5 py-0.5 text-[10px]">Ctrl K</kbd>
+        </button>
+      )}
 
       <nav className="no-scrollbar flex-1 overflow-y-auto px-3">
         <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-widest text-brand-ink/40">Front desk</div>

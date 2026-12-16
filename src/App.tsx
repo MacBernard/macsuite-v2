@@ -216,7 +216,9 @@ export default function App() {
     // Benedict's privilege map: the palette opens only what the role opens.
     // Actions ("a-...") are the signed-in user's own desk work.
     return items.filter(i => {
-      if (!i.id.startsWith("n-")) return true;
+      // A service role's palette has no desk actions (correction list #4
+      // item 3): everything outside the station is removed, not hidden.
+      if (!i.id.startsWith("n-")) return !isServiceRole(role);
       if (i.id === "n-accounting" && accountingLock !== false) return false;
       return canOpen(role, i.id.slice(2));
     });
@@ -226,7 +228,10 @@ export default function App() {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
   }
   if (phase === "setup") return <SetupWizard onDone={() => setPhase("login")} />;
-  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setPhase("app"); }} />;
+  // A service role (correction list #4 item 3) starts at its station: the
+    // point of sale is the opening screen, set before the first paint so the
+    // desk never mounts under the service account.
+  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setNav(isServiceRole(r) ? "pos" : nav); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];
 
@@ -243,7 +248,9 @@ export default function App() {
             <p className="truncate text-xs text-muted">{subtitle}</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>
+            {/* The New booking button is desk work; a service role's session
+                (correction list #4 item 3) does not show it. */}
+            {!isServiceRole(role) && <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>}
             <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{VERSION_LABEL}</span>
           </div>
         </header>
@@ -282,13 +289,17 @@ export default function App() {
 
       <ErrorBanner />
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />
+      {/* The command palette is a desk surface (correction list #4 item 3):
+          not mounted at all for a service role, so Ctrl+K is dead there. */}
+      {!isServiceRole(role) && <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={paletteItems} />}
 
       {detailsOpen && profile && (
         <HotelDetails profile={profile} onSaved={(p) => { setProfile(p); setHotelName(p.hotelName); }} onClose={() => setDetailsOpen(false)} />
       )}
 
-      {quickBook && (
+      {/* The booking drawer never mounts under a service role (correction
+          list #4 item 3), however it is triggered. */}
+      {quickBook && !isServiceRole(role) && (
         <NewBooking prefill={bookingPrefill} onClose={() => { setQuickBook(false); setBookingPrefill(null); }}
           onSaved={async (id: string, status?: string) => {
             setQuickBook(false);

@@ -1437,6 +1437,11 @@ await step("service roles: bartender signs in on the POS, bar outlet only", asyn
   if (!/\bbar\b/i.test(body)) throw new Error("the bartender's POS must show the Bar outlet label");
   const restaurantSwitch = await page.getByRole("button", { name: "restaurant" }).count();
   if (restaurantSwitch !== 0) throw new Error("a bartender must have no restaurant switch on the POS");
+  // Item 3: the session is the station — no desk surfaces anywhere.
+  if (await page.getByRole("button", { name: "New booking", exact: true }).count() !== 0)
+    throw new Error("a bartender must not see the New booking button");
+  if (await page.getByRole("button", { name: /Search/ }).count() !== 0)
+    throw new Error("a bartender must not see the search button in the sidebar");
   // Sign the manager back in; the following steps read from the desk.
   await page.locator('button[title="Exit"]').first().click();
   await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
