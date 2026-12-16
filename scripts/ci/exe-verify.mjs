@@ -286,6 +286,39 @@ await step("new booking", async () => {
 }, 30000);
 
 // ---- Check in on the real exe ----
+// ---- Benedict's rack review, correction 5: a room reads RESERVED only
+// when the arrival is today. A booking that starts tomorrow must leave the
+// room Available with the next guest still named on the card, while a room
+// whose guest arrives today reads Reserved. ----
+await step("rooms: future booking does not reserve the room", async () => {
+  const lagosTomorrow = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
+  const lagosPlus3 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 3 * 86400000).toISOString().slice(0, 10);
+  await page.getByText("Bookings", { exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "CI Future");
+  await fillField("Phone", "08033334444");
+  await fillField("Check in", lagosTomorrow);
+  await fillField("Check out", lagosPlus3);
+  await page.getByRole("button", { name: /103 \u00b7/ }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+  await page.waitForTimeout(900);
+  const cardOf = (num) => page.locator("main .grid > div").filter({ has: page.getByText(num, { exact: true }) }).first();
+  const t103 = (await cardOf("103").innerText()).replace(/\s+/g, " ");
+  if (!/available/i.test(t103)) throw new Error(`room 103 reads "${t103.slice(0, 60)}" with a booking arriving tomorrow; it must stay Available until the day comes (screenshot rooms-future-booking)`);
+  if (!/next: ci future/i.test(t103)) throw new Error(`room 103 lost its next-guest line: "${t103.slice(0, 80)}" (screenshot rooms-future-booking)`);
+  const t101 = (await cardOf("101").innerText()).replace(/\s+/g, " ");
+  if (!/reserved/i.test(t101)) throw new Error(`room 101 reads "${t101.slice(0, 60)}" with a guest arriving today; it must read Reserved (screenshot rooms-future-booking)`);
+  await shot("rooms-future-booking");
+});
+
 await step("check in", async () => {
   await page.getByRole("button", { name: "Check in", exact: true }).first().click();
   await page.waitForTimeout(1500);

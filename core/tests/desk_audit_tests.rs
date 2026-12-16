@@ -454,6 +454,38 @@ fn stage1_rooms_board_status_follows_the_status_order() {
     assert_eq!(state_101, "ready", "housekeeping state is untouched by the status colour");
     let _ = ooo_booking;
 }
+// ---- Benedict's rack review, correction 5: a room reads RESERVED only
+// when the arrival is today. A booking that starts tomorrow must leave the
+// room available (the rack timeline still shows the future stay), and the
+// stats tiles must agree with the chips. ----
+
+#[test]
+fn rooms_board_reserved_only_when_arrival_is_today() {
+    let mut conn = db();
+    seed(&conn);
+    let _tomorrow = make_booking(&mut conn, "r102", &day(1), &day(3));
+    let _today = make_booking(&mut conn, "r101", &day(0), &day(2));
+    let status_of = |conn: &Connection, rid: &str| -> String {
+        let board = rooms_board_impl(conn).unwrap();
+        board.as_array().unwrap().iter()
+            .find(|r| r["id"] == rid).unwrap()["status"].as_str().unwrap().to_string()
+    };
+    assert_eq!(status_of(&conn, "r102"), "available",
+        "a room held by a booking arriving tomorrow stays available until the day comes");
+    assert_eq!(status_of(&conn, "r101"), "reserved",
+        "a room whose guest arrives today reads reserved");
+    let stats = macsuite_core::db::dashboard_stats_impl(&conn).expect("stats");
+    assert_eq!(stats["available"].as_i64(), Some(2),
+        "the available tile excludes the room held from today, agreeing with the chips");
+    assert_eq!(stats["arrival"].as_i64(), Some(1),
+        "arrivals today counts the reservation arriving today");
+    assert_eq!(stats["reservedToday"].as_i64(), Some(1));
+    let by_type = stats["byType"].as_array().unwrap();
+    assert_eq!(by_type[0]["available"].as_i64(), Some(2),
+        "the per-type available count agrees with the chips too");
+}
+
+
 // ---- AUD-13: booking_row reads its columns in SELECT order ----
 // The detail query used to read the guest fields one column early: the
 // desk saw "Invalid column type Integer at index: 12, name: adults" on

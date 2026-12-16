@@ -1346,9 +1346,12 @@ pub fn room_set_state_impl(conn: &mut Connection, room_id: String, state: String
 /// The status a room card shows, derived from the database so the UI can
 /// never invent availability: out_of_order first (a broken room is out no
 /// matter what the calendar says), then an in-house guest (occupied), then
-/// a room held by a reservation covering today or arriving later
-/// (reserved), otherwise available. Housekeeping stays on the room's own
-/// state field, shown beside the status, never instead of it.
+/// a room held by a reservation covering today (reserved), otherwise
+/// available. A future arrival does NOT turn the room reserved: until its
+/// day comes the room is still sellable (Benedict's rack review,
+/// correction 5), and the next guest still shows on the card.
+/// Housekeeping stays on the room's own state field, shown beside the
+/// status, never instead of it.
 pub fn rooms_board_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
@@ -1383,7 +1386,7 @@ pub fn rooms_board_impl(conn: &Connection) -> CmdResult<Value> {
                 "out_of_order"
             } else if occ.as_deref() == Some("occupied") {
                 "occupied"
-            } else if occ.as_deref() == Some("reserved") || next.is_some() {
+            } else if occ.as_deref() == Some("reserved") {
                 "reserved"
             } else {
                 "available"

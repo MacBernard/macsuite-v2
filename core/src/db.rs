@@ -750,7 +750,25 @@ pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let available = (total - occupied - ooo).max(0);
+    // A room a reservation holds from today is not sellable tonight, so the
+    // available tile excludes it the same way the room chip does: reserved
+    // only when the arrival is today (Benedict's rack review, correction 5).
+    let reserved_today: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+             JOIN bookings b ON b.id = br.booking_id
+             WHERE b.deleted_at IS NULL AND br.deleted_at IS NULL AND b.status = 'reserved'
+               AND b.check_in <= ?1 AND b.check_out > ?1
+               AND br.room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL AND state != 'out_of_order')
+               AND br.room_id NOT IN (SELECT br2.room_id FROM booking_rooms br2
+                     JOIN bookings b2 ON b2.id = br2.booking_id
+                     WHERE br2.deleted_at IS NULL AND b2.deleted_at IS NULL AND b2.status = 'checked_in'
+                       AND b2.check_in <= ?1 AND b2.check_out > ?1)",
+            params![today],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let available = (total - occupied - reserved_today - ooo).max(0);
     let mut by_type = Vec::new();
     let mut stmt = conn
         .prepare(
@@ -764,7 +782,17 @@ pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
                     (SELECT COUNT(*) FROM booking_rooms br
                        JOIN bookings b ON b.id = br.booking_id
                        JOIN rooms r2 ON r2.id = br.room_id
-                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL AND br.deleted_at IS NULL)
+                       WHERE r2.type_id = t.id AND b.status = 'checked_in' AND b.check_out = ?1 AND b.deleted_at IS NULL AND br.deleted_at IS NULL),
+                    (SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+                       JOIN bookings b ON b.id = br.booking_id
+                       JOIN rooms r2 ON r2.id = br.room_id
+                       WHERE r2.type_id = t.id AND br.deleted_at IS NULL AND b.deleted_at IS NULL
+                         AND b.status = 'reserved' AND b.check_in <= ?1 AND b.check_out > ?1
+                         AND r2.state != 'out_of_order'
+                         AND br.room_id NOT IN (SELECT br2.room_id FROM booking_rooms br2
+                               JOIN bookings b2 ON b2.id = br2.booking_id
+                               WHERE br2.deleted_at IS NULL AND b2.deleted_at IS NULL AND b2.status = 'checked_in'
+                                 AND b2.check_in <= ?1 AND b2.check_out > ?1))
              FROM room_types t LEFT JOIN rooms r ON r.type_id = t.id AND r.deleted_at IS NULL
              WHERE t.deleted_at IS NULL
              GROUP BY t.id ORDER BY t.id",
@@ -774,15 +802,17 @@ pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
         .query_map(params![today], |r| {
             let occ = r.get::<_, i64>(3)?;
             let ooo = r.get::<_, i64>(4)?;
+            let reserved = r.get::<_, i64>(6)?;
             let total = r.get::<_, i64>(2)?;
             Ok(json!({
                 "name": r.get::<_, String>(0)?,
                 "rate": r.get::<_, i64>(1)?,
                 "total": total,
                 "occupied": occ,
-                "available": (total - occ - ooo).max(0),
+                "available": (total - occ - reserved - ooo).max(0),
                 "outOfOrder": ooo,
-                "checkingOut": r.get::<_, i64>(5)?
+                "checkingOut": r.get::<_, i64>(5)?,
+                "reservedToday": reserved
             }))
         })
         .map_err(|e| e.to_string())?;
@@ -792,6 +822,7 @@ pub fn dashboard_stats_impl(conn: &Connection) -> CmdResult<Value> {
     Ok(json!({
         "totalRooms": total, "occupied": occupied, "available": available,
         "checkingOut": checking_out, "arrival": arrival, "outOfOrder": ooo,
+        "reservedToday": reserved_today,
         "byType": by_type
     }))
 }
