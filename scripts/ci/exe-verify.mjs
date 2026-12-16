@@ -668,7 +668,7 @@ await step("profit and loss", async () => {
   await page.waitForTimeout(1200);
   await shot("pnl-year");
   const pnlCardsBody = await page.locator("body").innerText();
-  if (!/Total received/i.test(pnlCardsBody)) throw new Error("the year must read as month cards with the money the desk received");
+  if (!/Cash received/i.test(pnlCardsBody)) throw new Error("the year must read as month cards with the money the desk received");
   if (!/\u20a610,000\.00/.test(pnlCardsBody)) throw new Error("the cards must carry the recorded deposits");
   const pnlMonth = new Date().toLocaleString("en-GB", { month: "long" });
   await page.locator("button", { hasText: pnlMonth }).first().click();
@@ -676,7 +676,7 @@ await step("profit and loss", async () => {
   await shot("pnl-statement");
   const pnlStmt = await page.locator("body").innerText();
   if (!/Net revenue/i.test(pnlStmt) || !/Profit/i.test(pnlStmt)) throw new Error("the statement must show net revenue and profit");
-  if (!/Total received/i.test(pnlStmt)) throw new Error("the statement must carry the money the desk received");
+  if (!/Cash received/i.test(pnlStmt)) throw new Error("the statement must carry the money the desk received");
   await page.getByRole("button", { name: "Close" }).first().click();
   await page.waitForTimeout(500);
 });

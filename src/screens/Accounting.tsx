@@ -751,6 +751,7 @@ export default function Accounting() {
                 <Button variant="ghost" onClick={() => setPnlYear(String(Number(pnlCards.year) + 1))}>{String(Number(pnlCards.year) + 1)} ›</Button>
               </div>
             </div>
+            <div className="mb-2 text-xs text-muted">Cash received can carry deposits taken for future stays; it is not profit. Profit earned is the month's net revenue less expenditure.</div>
             {/* v1's P&L screen: the year as month cards, each carrying the
                 nights spent, the month's revenue (gross), expenditure, profit
                 and the money the desk received net of refunds. A card opens
@@ -767,11 +768,11 @@ export default function Accounting() {
                   </div>
                   <div className="mt-0.5 text-xs text-muted">Expenditure {naira(c.expenditureKobo)}</div>
                   <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted">Profit</span>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted">Profit earned</span>
                     <span className={`text-sm font-semibold ${c.profitKobo < 0 ? "text-red-600" : "text-text"}`}>{naira(c.profitKobo)}</span>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-xs text-muted">
-                    <span>Received {naira(c.totalReceivedKobo)}</span>
+                    <span>Cash received {naira(c.totalReceivedKobo)}</span>
                     <span>Deposits {naira(c.depositsKobo)} · Refunds {naira(c.refundsKobo)}</span>
                   </div>
                 </button>
@@ -812,7 +813,7 @@ export default function Accounting() {
               <Row label="Total expenditure" kobo={pnlStatement.expenses.totalKobo} strong />
             </div>
             <div className="mt-4 border-t-2 border-border pt-2">
-              <Row label="Profit" kobo={pnlStatement.profitKobo} strong />
+              <Row label="Profit earned" kobo={pnlStatement.profitKobo} strong />
             </div>
             <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Money the desk received</div>
             <Row label="Cash" kobo={pnlStatement.deposits.cashKobo} />
@@ -823,7 +824,7 @@ export default function Accounting() {
             </div>
             <Row label="Payouts / refunds" kobo={pnlStatement.payoutsKobo} />
             <div className="mt-2 border-t-2 border-border pt-2">
-              <Row label="Total received" kobo={pnlStatement.deposits.totalKobo - pnlStatement.payoutsKobo} strong />
+              <Row label="Cash received (deposits less refunds)" kobo={pnlStatement.deposits.totalKobo - pnlStatement.payoutsKobo} strong />
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <Tile label="Room nights sold" value={String(pnlStatement.nightsSold)} sub="this month" />
