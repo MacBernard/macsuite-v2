@@ -722,6 +722,13 @@ await step("accounting expenditure", async () => {
   const pnlYearBody = await page.locator("body").innerText();
   if (!/Cash received/i.test(pnlYearBody)) throw new Error("the P&L year must show a card per month with the money the desk received");
   if (!/\u20a67,000\.00/.test(pnlYearBody)) throw new Error("the P&L cards must carry the month's expenditure");
+  // Correction list #2 item 6: the year navigation sits beside the month
+  // navigator in the tab row; the 'PROFIT & LOSS - 2026' heading row is gone.
+  if (/LOSS\s*\u00b7\s*\d{4}/.test(pnlYearBody)) throw new Error("the P&L heading row must be gone; the year navigation now sits beside the month navigator in the tab row");
+  const yearNextBox = await page.locator('[aria-label="Next year"]').boundingBox();
+  const monthNextBox = await page.locator('[aria-label="Next month"]').boundingBox();
+  if (!yearNextBox || !monthNextBox) throw new Error("the P&L year navigator must be visible beside the month navigator in the tab row");
+  if (Math.abs(yearNextBox.y - monthNextBox.y) > 6) throw new Error(`the year navigator must share the month navigator's row (year y=${Math.round(yearNextBox.y)}, month y=${Math.round(monthNextBox.y)})`);
   // v1's month card opens that month's statement; the current month's card
   // carries the expenditure just posted.
   const pnlMonthName = new Date().toLocaleString("en-GB", { month: "long" });

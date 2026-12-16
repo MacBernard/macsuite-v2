@@ -668,6 +668,13 @@ export default function Accounting() {
           <Button variant="ghost" size="sm" onClick={() => setMonth(m => shiftMonth(m, -1))} aria-label="Previous month">‹</Button>
           <span className="min-w-36 text-center text-sm font-medium">{monthLabel(month)}</span>
           <Button variant="ghost" size="sm" disabled={month >= thisMonth()} onClick={() => setMonth(m => shiftMonth(m, 1))} aria-label="Next month">›</Button>
+          {view === "pnl" ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setPnlYear(String(Number(pnlYear) - 1))} aria-label="Previous year">‹</Button>
+              <span className="min-w-16 text-center text-sm font-medium">{pnlYear}</span>
+              <Button variant="ghost" size="sm" onClick={() => setPnlYear(String(Number(pnlYear) + 1))} aria-label="Next year">›</Button>
+            </>
+          ) : null}
           {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)} disabled={gate ? !gate.currentCovered : false}>New expenditure</Button> : null}
           {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)} disabled={gate ? !gate.currentCovered : false}>New credit sale</Button> : null}
         </div>
@@ -917,13 +924,6 @@ export default function Accounting() {
       {view === "pnl" ? (
         pnlCards ? (
           <>
-            <div className="mb-3 flex items-center justify-between">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">Profit &amp; loss · {pnlCards.year}</div>
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={() => setPnlYear(String(Number(pnlCards.year) - 1))}>{String(Number(pnlCards.year) - 1)} ‹</Button>
-                <Button variant="ghost" onClick={() => setPnlYear(String(Number(pnlCards.year) + 1))}>{String(Number(pnlCards.year) + 1)} ›</Button>
-              </div>
-            </div>
             <div className="mb-2 text-xs text-muted">Cash received can carry deposits taken for future stays; it is not profit. Profit earned is the month's net revenue less expenditure.</div>
             {/* v1's P&L screen: the year as month cards, each carrying the
                 nights spent, the month's revenue net of VAT, expenditure, profit
