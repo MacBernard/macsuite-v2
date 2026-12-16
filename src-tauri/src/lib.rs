@@ -81,6 +81,7 @@ pub fn run() {
             accounting::profit_and_loss,
             accounting::profit_and_loss_year,
             accounting::accounting_kpis,
+            accounting::accounting_kpis_occupancy_days,
             accounting::accounting_reports,
             accounting::sales_analysis,
             accounting::accounting_gate,

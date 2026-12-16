@@ -335,9 +335,9 @@ pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
 pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
     conn.query_row(
         "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo, b.notes, b.created_by, b.created_at, b.guest_id,
-                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country, b.adults, b.organisation_id, o.name
+                g.full_name, g.phone, g.email, g.address, g.id_type, g.id_number, g.gender, g.state, g.country, b.adults, b.organisation_id, o.name, b.vat_exempt
          FROM bookings b LEFT JOIN guests g ON g.id = b.guest_id
-                LEFT JOIN orgs o ON o.id = b.organisation_id, b.vat_exempt
+                LEFT JOIN orgs o ON o.id = b.organisation_id
          WHERE (b.id = ?1 OR b.code = ?1) AND b.deleted_at IS NULL",
         params![id],
         |r| {

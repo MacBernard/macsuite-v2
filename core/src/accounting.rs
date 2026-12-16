@@ -977,6 +977,44 @@ pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: 
 /// the year. Every figure comes from the same ledgers the reports read;
 /// nothing here is estimated.
 
+// Benedict's correction item 7 (Dec 16 2026): the KPIs occupancy bar becomes
+// a vertical column chart of the DAILY occupancy rate over the last 30 days.
+// Each day reads the same definition the Occupancy tonight tile uses: a room
+// is occupied that night when a checked-in stay holds it, over the hotel's
+// rooms, in integer basis points. Nothing is estimated: a day with no stays
+// reads 0, and today's column equals the tile.
+pub fn accounting_kpis_occupancy_days_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let _ = payload;
+    require_session(&conn, &token, &VIEW_ROLES)?;
+    let total_rooms: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM rooms WHERE deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let today = chrono::NaiveDate::parse_from_str(&crate::db::lagos_today(), "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    let mut days: Vec<Value> = Vec::new();
+    for offset in (0..30).rev() {
+        let day = (today - chrono::Duration::days(offset)).format("%Y-%m-%d").to_string();
+        let occupied: i64 = conn
+            .query_row(
+                "SELECT COUNT(DISTINCT br.room_id) FROM booking_rooms br
+                 JOIN bookings b ON b.id = br.booking_id
+                 WHERE b.deleted_at IS NULL AND b.status = 'checked_in'
+                   AND b.check_in <= ?1 AND b.check_out > ?1
+                   AND br.room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL)",
+                params![day],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let rate_bp = if total_rooms > 0 { occupied * 10_000 / total_rooms } else { 0 };
+        days.push(json!({ "day": day, "occupied": occupied, "totalRooms": total_rooms, "rateBp": rate_bp }));
+    }
+    Ok(json!({ "days": days }))
+}
+
 pub fn accounting_kpis_impl(conn: &Connection, payload: Value, token: String) -> crate::db::CmdResult<Value> {
     require_session(&conn, &token, &VIEW_ROLES)?;
     let month = month_param(&payload);
@@ -1823,10 +1861,12 @@ mod sales_vat_tests {
         assert_eq!(out["revenue"]["roomKobo"], json!(18_605 + 10_000));
         // The VAT line counts only the tax inside the non-exempt charges.
         assert_eq!(out["revenue"]["vatKobo"], json!(crate::billing::vat_extract_kobo(10_000).0));
-        // Net income keeps the exempt charge whole.
+        // Net income keeps the exempt charge whole, then the month's credit
+        // sales come off it: money the hotel has not yet received is not net
+        // income (the reviewed "net of credit sales" line).
         assert_eq!(
             out["revenue"]["netKobo"],
-            json!(10_000 - crate::billing::vat_extract_kobo(10_000).0 + 18_605)
+            json!(10_000 - crate::billing::vat_extract_kobo(10_000).0 + 18_605 - 30_000)
         );
         let guests = out["guests"].as_array().unwrap();
         let imrana = guests.iter().find(|g| g["guest"] == json!("Imrana")).unwrap();
@@ -1840,5 +1880,31 @@ mod sales_vat_tests {
         assert_eq!(imrana["balanceKobo"], json!(2 * 18_605));
         // Rule 3: the day's credit collection lands in the payments block.
         assert_eq!(out["payments"]["rows"][0]["receivedKobo"], json!(40_000 + 5_000));
+    }
+
+    #[test]
+    fn daily_occupancy_reads_the_tonight_rule_per_day() {
+        let conn = open_in_memory().unwrap();
+        let token = seed_house(&conn);
+        // A third stay that checked out this morning: its checkout day is not
+        // an occupied night, but yesterday was.
+        conn.execute(
+            "INSERT INTO bookings (id, code, guest_id, status, check_in, check_out, nights, discount_per_night_kobo, vat_exempt, created_at)
+             VALUES ('b-3', 'BK-LEFT', 'g-1', 'checked_in', ?1, ?2, 1, 0, 0, '2026-01-01T00:00:00Z')",
+            params![next_day(-1), lagos_today()],
+        ).unwrap();
+        conn.execute("INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo) VALUES ('br-3', 'b-3', 'r-101', 15000)", []).unwrap();
+        let out = accounting_kpis_occupancy_days_impl(&conn, json!({}), token).unwrap();
+        let days = out["days"].as_array().unwrap();
+        assert_eq!(days.len(), 30, "the chart reads the last 30 days, oldest first");
+        // seed_house holds two rooms; both current stays checked in tonight.
+        assert_eq!(days.last().unwrap()["day"], json!(lagos_today()));
+        assert_eq!(days.last().unwrap()["occupied"], json!(2));
+        assert_eq!(days.last().unwrap()["rateBp"], json!(10_000));
+        // Yesterday the house held only the stay that has since checked out.
+        let yesterday_out = days.iter().rev().find(|d| d["day"] == json!(next_day(-1))).unwrap();
+        assert_eq!(yesterday_out["occupied"], json!(1));
+        // Before any stay began, the house read empty.
+        assert_eq!(days.first().unwrap()["occupied"], json!(0));
     }
 }

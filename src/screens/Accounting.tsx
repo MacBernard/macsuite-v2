@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { accountingGate, accountingKpis, accountingReconciliation, accountingReports, creditCollectionAdd, creditSaleAdd, creditSaleList, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
+import { accountingGate, accountingKpis, accountingKpisOccupancyDays, accountingReconciliation, accountingReports, creditCollectionAdd, creditSaleAdd, creditSaleList, dashboardStats, expenditureAdd, expenditureList, profitAndLoss, profitAndLossYear, profileGet, salesAnalysis, sessionUser } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -216,6 +216,43 @@ function AdrLine({ points }: { points: { month: string; adrKobo: number }[] }) {
   );
 }
 
+// Benedict's correction item 7 (Dec 16 2026): the KPIs occupancy bar became
+// a vertical column chart of the daily occupancy rate over the last 30 days,
+// drawn in the same visual language as the ADR line. The rate comes down as
+// the server's integer basis points and is never recomputed as a float.
+function OccColumns({ days }: { days: OccDay[] }) {
+  const w = 560, h = 170, padL = 38, padR = 12, padT = 20, padB = 26;
+  const n = Math.max(1, days.length);
+  const stepX = (w - padL - padR) / n;
+  const bw = Math.max(5, Math.min(16, stepX * 0.6));
+  const baseY = h - padB;
+  const y = (bp: number) => padT + (1 - bp / 10_000) * (baseY - padT);
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-44 w-full" role="img" aria-label="Daily occupancy rate, last 30 days">
+      {[0, 25, 50, 75, 100].map((g) => (
+        <g key={g}>
+          <line x1={padL} x2={w - padR} y1={y(g * 100)} y2={y(g * 100)} stroke="#E5E7EB" strokeWidth="1" />
+          <text x={padL - 6} y={y(g * 100) + 3} textAnchor="end" style={{ fontSize: 9, fill: "#6B7280" }}>{g}%</text>
+        </g>
+      ))}
+      {days.map((d, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const top = y(d.rateBp);
+        return (
+          <g key={d.day}>
+            <rect x={cx - bw / 2} y={top} width={bw} height={Math.max(0.5, baseY - top)} fill="#1E5B3F">
+              <title>{`${dayLabel(d.day)} · ${Math.round(d.rateBp / 100)}% · ${d.occupied} of ${d.totalRooms} rooms`}</title>
+            </rect>
+            {i % 5 === 4 || i === n - 1 ? (
+              <text x={cx} y={h - 8} textAnchor="middle" style={{ fontSize: 9, fill: "#6B7280" }}>{dayLabel(d.day)}</text>
+            ) : null}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 function Row({ label, kobo, strong }: { label: string; kobo: number; strong?: boolean }) {
   return (
     <div className={`flex items-center justify-between border-b border-border/60 py-1.5 text-sm ${strong ? "font-semibold text-text" : "text-text/90"}`}>
@@ -224,6 +261,10 @@ function Row({ label, kobo, strong }: { label: string; kobo: number; strong?: bo
     </div>
   );
 }
+
+// Benedict's correction item 7 (Dec 16 2026): one day of the KPIs daily
+// occupancy chart, the server's integer basis points.
+type OccDay = { day: string; occupied: number; totalRooms: number; rateBp: number };
 
 type ItemDraft = { description: string; unit: string; qty: string; unitCost: string };
 
@@ -260,6 +301,7 @@ export default function Accounting() {
   const [pnlCards, setPnlCards] = useState<PnlYearData | null>(null);
   const [pnlStatement, setPnlStatement] = useState<PnlData | null>(null);
   const [kpis, setKpis] = useState<KpisData | null>(null);
+  const [occDays, setOccDays] = useState<OccDay[] | null>(null);
   const [credit, setCredit] = useState<CreditData | null>(null);
   const [openCredit, setOpenCredit] = useState(false);
   const [csOrg, setCsOrg] = useState("");
@@ -414,6 +456,8 @@ export default function Accounting() {
       try {
         const k = (await accountingKpis({ month })) as unknown as KpisData;
         if (alive) setKpis(k);
+        const od = (await accountingKpisOccupancyDays({})) as unknown as { days: OccDay[] };
+        if (alive) setOccDays(od.days ?? []);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : String(err));
       }
@@ -1025,24 +1069,25 @@ export default function Accounting() {
               <Tile label="Due out today" value={String(dash?.checkingOut ?? 0)} sub="in-house stays closing" />
             </div>
 
-            {/* v1's KPIs charts: the house tonight as an occupancy bar and a
-                room-status pie, the month's bookings as a source donut with
-                its average per day, the month's stat figures, and the ADR
-                line month by month across the year. Every figure is read
-                from the ledgers; nothing here is estimated. */}
+            {/* v1's KPIs charts: the house tonight as a room-status pie, the
+                month's bookings as a source donut with its average per day,
+                the month's stat figures, and the ADR line month by month
+                across the year. Every figure is read from the ledgers;
+                nothing here is estimated. Benedict's correction item 7
+                (Dec 16 2026): the horizontal occupancy bar became a vertical
+                column chart of the DAILY occupancy rate over the last 30
+                days, so the bar no longer repeats the donut. */}
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="border border-border bg-surface p-4">
-                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Occupancy bar · {monthLabel(kpis.month)}</div>
-                <div className="flex h-3 overflow-hidden rounded-full bg-surface-2">
-                  <div className="h-3" style={{ width: `${pct(kpis.rooms.occupied, kpis.rooms.totalRooms)}%`, background: "#1E5B3F" }} />
-                  <div className="h-3" style={{ width: `${pct(kpis.rooms.vacant, kpis.rooms.totalRooms)}%`, background: "#B8892B" }} />
-                  <div className="h-3" style={{ width: `${pct(kpis.rooms.outOfOrder, kpis.rooms.totalRooms)}%`, background: "#9CA3AF" }} />
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
-                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#1E5B3F" }} />Occupied {kpis.rooms.occupied}</span>
-                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#B8892B" }} />Vacant {kpis.rooms.vacant}</span>
-                  <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: "#9CA3AF" }} />Out of order {kpis.rooms.outOfOrder}</span>
-                </div>
+                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Daily occupancy · last 30 days</div>
+                {occDays ? (
+                  <>
+                    <OccColumns days={occDays} />
+                    <div className="mt-3 text-xs text-muted">Rate = rooms occupied that night over the hotel's rooms. Today's column is the Occupancy tonight figure.</div>
+                  </>
+                ) : (
+                  <div className="text-sm text-muted">Loading the occupancy trend…</div>
+                )}
               </div>
               <Donut
                 title="Room status"

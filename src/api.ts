@@ -140,6 +140,9 @@ export const salesAnalysis = (payload: Record<string, unknown> = {}) => call("sa
 // gate. The frontend reads it before opening the section or a month.
 export const accountingGate = (payload: Record<string, unknown> = {}) => call("accounting_gate", { payload });
 export const accountingKpis = (payload: Record<string, unknown> = {}) => call("accounting_kpis", { payload });
+// Benedict's correction item 7 (Dec 16 2026): the KPIs occupancy bar became
+// a vertical column chart of the daily occupancy rate over the last 30 days.
+export const accountingKpisOccupancyDays = (payload: Record<string, unknown> = {}) => call("accounting_kpis_occupancy_days", { payload });
 export const keycardsList = () => call("keycards_list");
 export const keycardDeactivate = (id: string) => call("keycard_deactivate", { id });
 export const chargeAdd = (payload: Record<string, unknown>) => call("charge_add", { payload });

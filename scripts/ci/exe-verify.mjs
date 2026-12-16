@@ -933,9 +933,10 @@ await step("subscription gating", async () => {
   await page.waitForTimeout(500);
 });
 
-// ---- KPIs: v1's KPIs screen, read from the ledgers: the occupancy bar and
-// room-status pie, the month's bookings donut, the stat figures, and the
-// ADR line across the year. ----
+// ---- KPIs: v1's KPIs screen, read from the ledgers: the daily occupancy
+// column chart (correction list #2 item 7) beside the room-status pie, the
+// month's bookings donut, the stat figures, and the ADR line across the
+// year. ----
 await step("kpis", async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
@@ -946,7 +947,12 @@ await step("kpis", async () => {
   await page.waitForTimeout(1200);
   await shot("kpis");
   const kpisBody = await page.locator("body").innerText();
-  if (!/Occupancy bar/i.test(kpisBody)) throw new Error("the KPIs must show the occupancy bar");
+  // Correction list #2 item 7: the horizontal occupancy bar became a vertical
+  // column chart of the daily occupancy rate over the last 30 days.
+  if (!/Daily occupancy/i.test(kpisBody)) throw new Error("the KPIs must show the daily occupancy column chart");
+  if (/Occupancy bar/i.test(kpisBody)) throw new Error("the old horizontal occupancy bar must be gone (item 7)");
+  const occCols = await page.locator('svg[aria-label="Daily occupancy rate, last 30 days"] rect').count();
+  if (occCols !== 30) throw new Error(`the daily occupancy chart must draw 30 day columns, found ${occCols}`);
   if (!/Room status/i.test(kpisBody)) throw new Error("the KPIs must show the room-status pie");
   if (!/Bookings by source/i.test(kpisBody)) throw new Error("the KPIs must show the month's bookings donut");
   if (!/Transactions/i.test(kpisBody)) throw new Error("the KPIs must show the month's transactions");

@@ -47,6 +47,12 @@ pub fn accounting_kpis(db: tauri::State<Db>, payload: Value, token: String) -> c
 }
 
 #[tauri::command]
+pub fn accounting_kpis_occupancy_days(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    accounting_kpis_occupancy_days_impl(&conn, payload, token)
+}
+
+#[tauri::command]
 pub fn profit_and_loss_year(db: tauri::State<Db>, payload: Value, token: String) -> crate::db::CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     profit_and_loss_year_impl(&conn, payload, token)
