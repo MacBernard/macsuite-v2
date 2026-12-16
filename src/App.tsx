@@ -161,6 +161,10 @@ export default function App() {
   // re-read on every screen change, so accepting a license in
   // Administration unlocks Accounting on the way back.
   const [accountingLock, setAccountingLock] = useState<boolean | null>(null);
+  // Accepting a license changes the books, not the screen, so the gate is
+  // also re-read on this counter: the very click that activates a license
+  // re-opens Accounting without the user having to leave the screen.
+  const [licenseVersion, setLicenseVersion] = useState(0);
   useEffect(() => {
     if (phase !== "app") return;
     let alive = true;
@@ -173,7 +177,7 @@ export default function App() {
       }
     })();
     return () => { alive = false; };
-  }, [phase, role, nav]);
+  }, [phase, role, nav, licenseVersion]);
   useEffect(() => {
     if (accountingLock === true && nav === "accounting") setNav("rack");
   }, [accountingLock, nav]);
@@ -248,7 +252,7 @@ export default function App() {
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}
           {nav === "accounting" && <Accounting />}
-          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
+          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} onLicensesChanged={() => setLicenseVersion((v) => v + 1)} />}
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}

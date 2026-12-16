@@ -32,9 +32,10 @@ const emptyForm = (): { fullName: string; username: string; role: string; passwo
   fullName: "", username: "", role: "Reception", password: ""
 });
 
-export default function Administrator({ role, onOpenHotelDetails }: {
+export default function Administrator({ role, onOpenHotelDetails, onLicensesChanged }: {
   role: string;
   onOpenHotelDetails: () => void;
+  onLicensesChanged?: () => void;
 }) {
   const [rows, setRows] = useState<StaffRow[]>([]);
   const [error, setError] = useState("");
@@ -295,6 +296,9 @@ export default function Administrator({ role, onOpenHotelDetails }: {
       setNotice(`License activated: ${(res.modules ?? []).join(", ")}`);
       setAcceptCode("");
       await loadLicenses();
+      // The Accounting gate reads the licenses table; tell the shell to
+      // re-read it now that a license landed.
+      onLicensesChanged?.();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   };
 
