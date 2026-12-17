@@ -568,6 +568,37 @@ await step("record payment", async () => {
   await shot("payment-recorded");
 });
 
+// ---- The payment inbox: the demo feed's credit matches and posts ----
+await step("payment inbox: demo feed matches and posts", async () => {
+  await page.getByRole("button", { name: "Payment inbox" }).first().click();
+  await page.waitForTimeout(800);
+  await shot("inbox-open");
+  // Point the feed at the demo provider from the inbox itself.
+  await page.getByRole("button", { name: "Feed settings" }).first().click();
+  await page.waitForTimeout(400);
+  await page.locator("select").first().selectOption("mock");
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: "Save", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  // Poll: the demo credit arrives carrying the booking's code, so the
+  // auto-suggest matches it before anyone touches it.
+  await page.getByRole("button", { name: "Poll now" }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("inbox-credit");
+  let body = await page.locator("body").innerText();
+  if (!/Demo credit/.test(body)) throw new Error("the demo feed's credit never arrived in the inbox");
+  if (!/matched/.test(body)) throw new Error("the demo credit arrived without its auto-match suggestion");
+  // A person still has to press the button: the suggestion posts nothing.
+  await page.getByRole("button", { name: "Post", exact: true }).first().click();
+  await page.waitForTimeout(400);
+  await shot("inbox-match-panel");
+  await page.getByRole("button", { name: "Post payment" }).first().click();
+  await page.waitForTimeout(1500);
+  await shot("inbox-posted");
+  body = await page.locator("body").innerText();
+  if (!/posted/i.test(body)) throw new Error("the credit never shows as posted after the person pressed Post payment");
+});
+
 // ---- The guest documents render from real data ----
 for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
   await step(`document: ${doc}`, async () => {

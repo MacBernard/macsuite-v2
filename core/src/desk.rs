@@ -2569,3 +2569,380 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
         "dates": dates
     }))
 }
+
+
+// ---- The payment inbox (Benedict, Dec 17 2026) ------------------------------
+// Credits a bank or provider reports that no desk hand recorded: transfers
+// to the hotel's account and POS settlements. A poll normalizes the
+// provider's rows, dedupes on the provider's own transaction id, and
+// auto-suggests the booking whose code the narration carries. Nothing
+// posts to a folio until a person confirms: the inbox suggests, the desk
+// decides.
+
+/// Who saves the feed configuration: the Developer (every install's own
+/// superuser), the Administrator, or the Manager. require_session already
+/// waves the Developer and the Administrator through every list.
+const FEED_SAVE_ROLES: [&str; 1] = ["Manager"];
+
+/// Save the feed configuration. Two keys open this door, like the
+/// deployment settings: a Manager-or-above session (Administration after
+/// setup), or the Developer master password (the setup wizard, which runs
+/// before any account signs in).
+pub fn feed_config_save_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = if !token.trim().is_empty() {
+        require_session(&conn, &token, &FEED_SAVE_ROLES)?
+    } else {
+        crate::feed::wizard_actor(&conn, payload["masterPassword"].as_str().unwrap_or(""))?
+    };
+    let cfg = crate::feed::feed_config_normalize(&payload)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('feed_config', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+        params![cfg.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "feed.config",
+        "feed",
+        "feed_config",
+        &format!("payment feed provider set to {}", cfg["provider"].as_str().unwrap_or("")),
+        None,
+        Some(&cfg),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "config": cfg }))
+}
+
+/// Read the feed configuration and the last poll's outcome.
+pub fn feed_config_get_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    require_session(conn, &token, &FEED_SAVE_ROLES)?;
+    let cfg = crate::feed::feed_config_read(conn);
+    let last: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'feed_last_poll'", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let last_poll = last.and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or(Value::Null);
+    Ok(json!({ "ok": true, "config": cfg, "lastPoll": last_poll }))
+}
+
+/// Store one poll's rows. The shell fetches from the provider (or the demo
+/// generator) and hands the raw rows over; the inbox normalizes, dedupes,
+/// and auto-suggests bookings whose code a narration carries. The poll
+/// never posts: every credit waits for a person.
+pub fn feed_poll_impl(conn: &mut Connection, token: String, payload: Value) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &FEED_SAVE_ROLES)?;
+    let provider = payload["provider"].as_str().unwrap_or("").to_string();
+    if provider.is_empty() {
+        return Err("Feed provider is required".into());
+    }
+    let rows = payload["rows"]
+        .as_array()
+        .ok_or("Feed rows are required")?;
+    let mut tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut fresh = 0usize;
+    let mut duplicates = 0usize;
+    let mut auto_matched = 0usize;
+    let mut skipped = 0usize;
+    for row in rows {
+        let norm = match crate::feed::normalize_row(&provider, row) {
+            Ok(Some(n)) => n,
+            Ok(None) => {
+                skipped += 1;
+                continue;
+            }
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        let txn = norm["txnId"].as_str().unwrap_or("").to_string();
+        if txn.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO inbox_payments
+                   (id, provider, source, provider_txn_id, amount_kobo, occurred_at, narration, raw_json, status, updated_at, origin_node)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?10)",
+                params![
+                    uuid_v7(),
+                    provider,
+                    norm["source"].as_str().unwrap_or("transfer"),
+                    txn,
+                    norm["amountKobo"].as_i64().unwrap_or(0),
+                    norm["occurredAt"].as_str().unwrap_or(""),
+                    norm["narration"].as_str().unwrap_or(""),
+                    norm["raw"].to_string(),
+                    now_utc(),
+                    node_id(&tx)
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if inserted == 0 {
+            duplicates += 1;
+            continue;
+        }
+        fresh += 1;
+        // A narration that carries a booking code suggests that booking;
+        // the desk still confirms the post.
+        if let Some(code) = crate::feed::booking_code_in(norm["narration"].as_str().unwrap_or("")) {
+            let bid: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM bookings WHERE code = ?1 AND deleted_at IS NULL",
+                    params![code],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(bid) = bid {
+                let changed = tx
+                    .execute(
+                        "UPDATE inbox_payments SET status = 'matched', matched_booking_id = ?1, matched_by = 'auto', updated_at = ?2, rev = rev + 1
+                         WHERE provider_txn_id = ?3 AND provider = ?4 AND status = 'new'",
+                        params![bid, now_utc(), txn, provider],
+                    )
+                    .map_err(|e| e.to_string())?;
+                if changed == 1 {
+                    auto_matched += 1;
+                }
+            }
+        }
+    }
+    let summary = json!({
+        "provider": provider,
+        "new": fresh,
+        "duplicates": duplicates,
+        "autoMatched": auto_matched,
+        "skipped": skipped
+    });
+    audit(&tx, &actor, "feed.poll", "inbox", "feed", "", None, Some(&summary))
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('feed_last_poll', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+        params![json!({ "at": now_utc(), "by": actor, "result": summary }).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({
+        "ok": true,
+        "provider": provider,
+        "new": fresh,
+        "duplicates": duplicates,
+        "autoMatched": auto_matched,
+        "skipped": skipped
+    }))
+}
+
+/// The inbox the desk works: every credit line with its booking suggestion
+/// resolved to a code and a guest name, and the working totals.
+pub fn inbox_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    require_session(conn, &token, &DESK_ROLES)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT i.id, i.provider, i.source, i.provider_txn_id, i.amount_kobo, i.occurred_at, i.narration,
+                    i.status, i.matched_booking_id, i.matched_by, i.posted_payment_id, i.ignored_reason,
+                    i.updated_at, b.code, g.full_name
+             FROM inbox_payments i
+             LEFT JOIN bookings b ON b.id = i.matched_booking_id
+             LEFT JOIN guests g ON g.id = b.guest_id
+             WHERE i.deleted_at IS NULL
+             ORDER BY i.occurred_at DESC, i.updated_at DESC
+             LIMIT 300",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows: Vec<Value> = Vec::new();
+    let mut names = stmt
+        .query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "provider": r.get::<_, String>(1)?,
+                "source": r.get::<_, String>(2)?,
+                "txnId": r.get::<_, String>(3)?,
+                "amountKobo": r.get::<_, i64>(4)?,
+                "occurredAt": r.get::<_, String>(5)?,
+                "narration": r.get::<_, String>(6)?,
+                "status": r.get::<_, String>(7)?,
+                "matchedBookingId": r.get::<_, String>(8)?,
+                "matchedBy": r.get::<_, String>(9)?,
+                "postedPaymentId": r.get::<_, String>(10)?,
+                "ignoredReason": r.get::<_, String>(11)?,
+                "updatedAt": r.get::<_, String>(12)?,
+                "bookingCode": r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                "guestName": r.get::<_, Option<String>>(14)?.unwrap_or_default()
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    while let Some(row) = names.next() {
+        rows.push(row.map_err(|e| e.to_string())?);
+    }
+    let mut counts = json!({ "new": 0, "matched": 0, "posted": 0, "ignored": 0 });
+    let mut pending_kobo = 0i64;
+    for row in &rows {
+        let status = row["status"].as_str().unwrap_or("");
+        if let Some(c) = counts.get_mut(status) {
+            if let Some(n) = c.as_i64() {
+                *c = json!(n + 1);
+            }
+        }
+        if status == "new" || status == "matched" {
+            pending_kobo += row["amountKobo"].as_i64().unwrap_or(0);
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "rows": rows,
+        "summary": { "counts": counts, "pendingKobo": pending_kobo },
+        "config": crate::feed::feed_config_read(conn),
+        "lastPoll": conn.query_row("SELECT value FROM meta WHERE key = 'feed_last_poll'", [], |r| r.get::<_, String>(0))
+            .ok()
+            .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .unwrap_or(Value::Null)
+    }))
+}
+
+/// Post an inbox credit to a stay's folio. This is the one place the inbox
+/// writes money, and it walks the same payments row the desk's own
+/// "record payment" writes, so the folio, invoice and reports read one
+/// ledger. paid_at carries the bank's own timestamp, not the posting time.
+pub fn inbox_match_impl(conn: &mut Connection, token: String, payload: Value) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let inbox_id = payload["id"].as_str().ok_or("Inbox payment is required")?.to_string();
+    let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let (provider, source, txn_id, amount, occurred_at, narration, status): (String, String, String, i64, String, String, String) = tx
+        .query_row(
+            "SELECT provider, source, provider_txn_id, amount_kobo, occurred_at, narration, status
+             FROM inbox_payments WHERE id = ?1 AND deleted_at IS NULL",
+            params![inbox_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("Inbox payment not found")?;
+    if status == "posted" {
+        return Err("This credit is already posted to a folio".into());
+    }
+    if status == "ignored" {
+        return Err("Restore this credit before posting it; it sits in the ignored list".into());
+    }
+    if amount <= 0 {
+        return Err("This credit carries no readable amount".into());
+    }
+    let exists: Option<String> = tx
+        .query_row(
+            "SELECT id FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![booking_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Booking not found".into());
+    }
+    let method = if source == "pos" { "pos" } else { "transfer" };
+    let details = if narration.is_empty() {
+        format!("Payment inbox: {provider} {txn_id}")
+    } else {
+        format!("Payment inbox: {provider} {txn_id} ({narration})")
+    };
+    let pid = uuid_v7();
+    tx.execute(
+        "INSERT INTO payments (id, booking_id, category, method, amount_kobo, details, paid_at, recorded_by, updated_at, origin_node)
+         VALUES (?1, ?2, 'deposit', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![pid, booking_id, method, amount, details, occurred_at, actor, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "payment.record",
+        "payment",
+        &pid,
+        "Posted from the payment inbox",
+        None,
+        Some(&json!({
+            "bookingId": booking_id,
+            "category": "deposit",
+            "method": method,
+            "amountKobo": amount,
+            "details": details,
+            "paidAt": occurred_at,
+            "inboxId": inbox_id
+        })),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE inbox_payments SET status = 'posted', matched_booking_id = ?2, matched_by = ?3, posted_payment_id = ?4, updated_at = ?5, rev = rev + 1
+         WHERE id = ?1",
+        params![inbox_id, booking_id, actor, pid, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "inbox.post",
+        "inbox",
+        &inbox_id,
+        "",
+        Some(&json!({ "status": status })),
+        Some(&json!({ "status": "posted", "bookingId": booking_id, "paymentId": pid })),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "paymentId": pid }))
+}
+
+/// Ignore a credit (or restore one ignored by mistake). Ignoring is a
+/// judgment call that hides money from the working list, so it stays with
+/// the manager and above; restoring is the same door back.
+pub fn inbox_ignore_impl(conn: &mut Connection, token: String, payload: Value) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &FEED_SAVE_ROLES)?;
+    let inbox_id = payload["id"].as_str().ok_or("Inbox payment is required")?.to_string();
+    let restore = payload["restore"].as_bool().unwrap_or(false);
+    let reason = payload["reason"].as_str().unwrap_or("").trim().to_string();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let status: String = tx
+        .query_row(
+            "SELECT status FROM inbox_payments WHERE id = ?1 AND deleted_at IS NULL",
+            params![inbox_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("Inbox payment not found")?;
+    if restore {
+        if status != "ignored" {
+            return Err("Only an ignored credit can be restored".into());
+        }
+        tx.execute(
+            "UPDATE inbox_payments SET status = 'new', ignored_reason = '', matched_booking_id = '', matched_by = '', updated_at = ?2, rev = rev + 1 WHERE id = ?1",
+            params![inbox_id, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+        audit(&tx, &actor, "inbox.restore", "inbox", &inbox_id, "", Some(&json!({ "status": status })), Some(&json!({ "status": "new" })))
+            .map_err(|e| e.to_string())?;
+    } else {
+        if status == "posted" {
+            return Err("A posted credit cannot be ignored; reverse it from the stay's folio".into());
+        }
+        if status == "ignored" {
+            return Err("This credit is already ignored".into());
+        }
+        if reason.is_empty() {
+            return Err("Say why this credit is being ignored".into());
+        }
+        tx.execute(
+            "UPDATE inbox_payments SET status = 'ignored', ignored_reason = ?2, matched_booking_id = '', matched_by = '', updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+            params![inbox_id, reason, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+        audit(&tx, &actor, "inbox.ignore", "inbox", &inbox_id, &reason, Some(&json!({ "status": status })), Some(&json!({ "status": "ignored" })))
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}

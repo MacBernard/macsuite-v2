@@ -181,3 +181,72 @@ pub fn booking_guest_unlink(db: tauri::State<Db>, payload: Value, token: String)
     let mut conn = db.0.lock().unwrap();
     booking_guest_unlink_impl(&mut conn, payload, token)
 }
+// ---- The payment inbox (Benedict, Dec 17 2026) ---------------------------
+#[tauri::command]
+pub fn feed_config_get(db: tauri::State<Db>, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    feed_config_get_impl(&conn, token)
+}
+#[tauri::command]
+pub fn feed_config_save(db: tauri::State<Db>, payload: Value, token: Option<String>) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    feed_config_save_impl(&mut conn, payload, token.unwrap_or_default())
+}
+/// The shell's poll: it reads the stored feed, gathers the rows (today the
+/// demo feed generates its own rows; the live providers arrive with the
+/// next stage) and hands them to the core poll, which normalizes, dedupes
+/// and auto-suggests but never posts.
+#[tauri::command]
+pub fn feed_poll(db: tauri::State<Db>, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    let cfg = macsuite_core::feed::feed_config_read(&conn);
+    let provider = cfg["provider"].as_str().unwrap_or("none").to_string();
+    if provider == "none" {
+        return Err("Configure a payment feed first: press Feed settings".into());
+    }
+    if provider != "mock" {
+        return Err(format!("Live polling for {provider} arrives with the next stage; the demo feed is what polls today."));
+    }
+    let rows = demo_feed_rows(&conn);
+    feed_poll_impl(&mut conn, token, serde_json::json!({ "provider": provider, "rows": rows }))
+}
+/// One demo credit per poll. Its narration carries the newest open booking's
+/// code when there is one, so the auto-suggest and match flow can be walked
+/// end to end on any install; a fresh transaction id keeps the dedupe from
+/// swallowing the next poll.
+fn demo_feed_rows(conn: &rusqlite::Connection) -> Vec<Value> {
+    let code: Option<String> = conn
+        .query_row(
+            "SELECT b.code FROM bookings b WHERE b.deleted_at IS NULL AND b.status != 'cancelled'
+             ORDER BY b.created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let narration = match &code {
+        Some(c) => format!("Demo credit - {c}"),
+        None => "Demo credit".to_string(),
+    };
+    vec![serde_json::json!({
+        "txnId": format!("demo-{}", uuid::Uuid::now_v7()),
+        "source": "transfer",
+        "amountKobo": 250_000i64,
+        "occurredAt": macsuite_core::db::now_utc(),
+        "narration": narration,
+    })]
+}
+#[tauri::command]
+pub fn inbox_list(db: tauri::State<Db>, token: String) -> crate::db::CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    inbox_list_impl(&conn, token)
+}
+#[tauri::command]
+pub fn inbox_match(db: tauri::State<Db>, id: String, booking_id: String, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    inbox_match_impl(&mut conn, token, serde_json::json!({ "id": id, "bookingId": booking_id }))
+}
+#[tauri::command]
+pub fn inbox_ignore(db: tauri::State<Db>, id: String, reason: String, restore: Option<bool>, token: String) -> crate::db::CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    inbox_ignore_impl(&mut conn, token, serde_json::json!({ "id": id, "reason": reason, "restore": restore.unwrap_or(false) }))
+}

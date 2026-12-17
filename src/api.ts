@@ -124,6 +124,16 @@ export const paymentsList = (payload: Record<string, unknown> = {}) => call("pay
 // A deposit forfeits only when the arrival date's 12:00 checkout passed
 // without check-in or cancellation; the desk decides, once, never automatic.
 export const paymentForfeit = (payload: Record<string, unknown>) => call("payment_forfeit", { payload });
+
+// The payment inbox (Benedict, Dec 17 2026): provider feeds, polling and
+// matching. feed_config_get is a read; the rest change state and carry the
+// session token automatically through call().
+export const feedConfigGet = () => call<Record<string, unknown>>("feed_config_get");
+export const feedConfigSave = (payload: Record<string, unknown>) => call("feed_config_save", { payload });
+export const feedPoll = () => call<Record<string, unknown>>("feed_poll");
+export const inboxList = () => call<Record<string, unknown>>("inbox_list");
+export const inboxMatch = (id: string, bookingId: string) => call("inbox_match", { id, bookingId });
+export const inboxIgnore = (id: string, reason: string, restore = false) => call("inbox_ignore", { id, reason, restore });
 // Accounting: the expenditure ledger and the monthly profit-and-loss
 // statement. Money travels as integer kobo; subtotals are server arithmetic.
 export const expenditureAdd = (payload: Record<string, unknown>) => call("expenditure_add", { payload });

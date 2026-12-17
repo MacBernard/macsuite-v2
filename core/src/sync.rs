@@ -38,6 +38,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "housekeeping_tasks",
     "payments",
     "charges",
+    "inbox_payments",
     "menu_items",
     "laundry_items",
     "memos",

@@ -7,6 +7,7 @@ pub mod accounting;
 pub mod billing;
 pub mod db;
 pub mod desk;
+pub mod feed;
 pub mod locks;
 pub mod pos;
 pub mod reports;

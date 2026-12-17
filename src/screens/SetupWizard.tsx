@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BAR_SEED, completeSetup, deploymentSet, deploymentUnlock, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
+import { BAR_SEED, completeSetup, deploymentSet, deploymentUnlock, feedConfigSave, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
@@ -106,6 +106,14 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   // password so only Benedict picks how this install behaves online.
   const [devUnlocked, setDevUnlocked] = useState(false);
   const [devPassword, setDevPassword] = useState("");
+  // The payment feed (Benedict, Dec 17 2026): which provider this install
+  // reads credits from. Saved through the Developer master password while
+  // the wizard runs; Administration can change it after setup.
+  const [feedProvider, setFeedProvider] = useState("none");
+  const [feedApiKey, setFeedApiKey] = useState("");
+  const [feedSecret, setFeedSecret] = useState("");
+  const [feedMerchant, setFeedMerchant] = useState("");
+  const [feedNote, setFeedNote] = useState("");
   const [devMode, setDevMode] = useState<"offline" | "online">("offline");
   const [devHosting, setDevHosting] = useState("vps");
   const [devHostUrl, setDevHostUrl] = useState("");
@@ -505,6 +513,48 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                       </div>
                     )}
                     {devMode === "online" && <p className="text-xs text-muted">The online side stays dormant until this hotel subscribes for the online service.</p>}
+                    <div className="rounded-[var(--radius-control)] border border-border bg-surface p-3 space-y-2">
+                      <p className="text-sm font-semibold text-text">Payment feed</p>
+                      <p className="text-xs text-muted">Which provider reports payments the desk did not record. Money always waits in the payment inbox until a person matches it to a booking.</p>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Provider">
+                          <Select value={feedProvider} onChange={(e) => setFeedProvider(e.target.value)}>
+                            <option value="none">None for now</option>
+                            <option value="mock">Demo feed (walk the flow)</option>
+                            <option value="moniepoint">Moniepoint POS (live polling comes next)</option>
+                            <option value="monnify">Monnify transfers (live polling comes next)</option>
+                          </Select>
+                        </Field>
+                        {feedProvider === "moniepoint" && (
+                          <Field label="Moniepoint merchant reference">
+                            <Input value={feedMerchant} onChange={(e) => setFeedMerchant(e.target.value)} placeholder="e.g. CACTUS-GOMBE" />
+                          </Field>
+                        )}
+                        {(feedProvider === "moniepoint" || feedProvider === "monnify") && (
+                          <Field label="API key">
+                            <Input type="password" value={feedApiKey} onChange={(e) => setFeedApiKey(e.target.value)} />
+                          </Field>
+                        )}
+                        {feedProvider === "monnify" && (
+                          <Field label="Monnify secret key">
+                            <Input type="password" value={feedSecret} onChange={(e) => setFeedSecret(e.target.value)} />
+                          </Field>
+                        )}
+                      </div>
+                      {feedProvider !== "none" && (
+                        <div className="flex items-center gap-2">
+                          <Button variant="ghost" onClick={async () => {
+                            try {
+                              await feedConfigSave({ provider: feedProvider, mode: "manual", apiKey: feedApiKey, secretKey: feedSecret, merchantReference: feedMerchant, masterPassword: devPassword });
+                              setFeedNote("Feed saved. The payment inbox can poll it after setup.");
+                            } catch (e) {
+                              setFeedNote(e instanceof Error ? e.message : String(e));
+                            }
+                          }}>Save feed</Button>
+                          {feedNote && <span className="text-xs text-muted">{feedNote}</span>}
+                        </div>
+                      )}
+                    </div>
                     {devError && <p className="text-xs text-danger">{devError}</p>}
                   </div>
                 )}

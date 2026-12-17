@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "12";
+pub const SCHEMA_VERSION: &str = "13";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -329,6 +329,29 @@ CREATE TABLE IF NOT EXISTS credit_collections (
   created_at TEXT, updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_credit_collections_day ON credit_collections(day);
+-- The payment inbox (Benedict, Dec 17 2026): credits a bank or provider
+-- reports that no desk hand recorded yet. The provider's own transaction id
+-- is unique per provider, so a repeat poll can never double-count a payment.
+-- A row moves one way: new -> matched -> posted, or -> ignored (and back to
+-- new on a restore). Posting writes a normal payments row through the desk's
+-- payment path, so the folio, invoice and reports keep reading one ledger.
+CREATE TABLE IF NOT EXISTS inbox_payments (
+  id TEXT PRIMARY KEY, provider TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'transfer',
+  provider_txn_id TEXT NOT NULL,
+  amount_kobo INTEGER NOT NULL DEFAULT 0,
+  occurred_at TEXT NOT NULL DEFAULT '',
+  narration TEXT NOT NULL DEFAULT '',
+  raw_json TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new',
+  matched_booking_id TEXT NOT NULL DEFAULT '',
+  matched_by TEXT NOT NULL DEFAULT '',
+  posted_payment_id TEXT NOT NULL DEFAULT '',
+  ignored_reason TEXT NOT NULL DEFAULT '',
+  __SYNC
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_inbox_provider_txn ON inbox_payments(provider, provider_txn_id);
+CREATE INDEX IF NOT EXISTS ix_inbox_status ON inbox_payments(status);
 -- Sessions the backend itself issues at login. A state-changing command
 -- resolves who is acting from the token it issued, never from a username
 -- the frontend claims (addendum SEC-3; audit finding AUD-04).
@@ -1745,7 +1768,7 @@ pub fn deployment_get_impl(conn: &Connection, token: String) -> CmdResult<Value>
     }))
 }
 
-fn developer_password_ok(conn: &Connection, password: &str) -> bool {
+pub fn developer_password_ok(conn: &Connection, password: &str) -> bool {
     let stored = conn
         .query_row(
             "SELECT password_hash FROM staff WHERE username = ?1 AND deleted_at IS NULL",

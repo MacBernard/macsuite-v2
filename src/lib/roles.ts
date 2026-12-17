@@ -21,6 +21,9 @@ export const NAV_ROLES: Record<string, string[]> = {
   guests: ALL,
   chart: ALL,
   payments: ALL,
+  // The payment inbox is money coming in: the desk that records payments
+  // and their supervisors see it, not the service roles.
+  inbox: ["Administrator", "Manager", "Developer"],
   accounting: ["Administrator", "Manager", "Accountant", "Developer"],
   administrator: ["Administrator", "Manager", "Developer"],
   organisation: ["Administrator", "Manager", "Accountant", "Developer"],
