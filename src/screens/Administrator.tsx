@@ -16,7 +16,7 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
-type MenuItemRow = { id: string; name: string; category: string; menuCategory?: string; priceKobo: number; reorderLevel?: number; tiers?: { tier: string; priceKobo: number }[] };
+type MenuItemRow = { id: string; name: string; category: string; menuCategory?: string; priceKobo: number; reorderLevel?: number; qty: number; tracked: boolean; tiers?: { tier: string; priceKobo: number }[] };
 type LicenseRow = { id: string; code: string; modules: string; expiresAt: string; acceptedBy: string; acceptedAt: string; active: boolean };
 
 // Benedict's correction item 7 (Dec 16 2026): features are licensed per
