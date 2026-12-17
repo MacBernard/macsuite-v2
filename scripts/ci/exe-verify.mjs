@@ -223,7 +223,7 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b11\\b", "i").test(body)) throw new Error("database schema version is not 11");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b12\\b", "i").test(body)) throw new Error("database schema version is not 12");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
@@ -298,6 +298,49 @@ await step("guest chart: party and detail", async () => {
   if (!/08055556666/.test(chart)) throw new Error("the guest chart row does not carry the guest's contact");
   if (!/Party Companion/.test(chart)) throw new Error("the guest chart row does not carry the stay's party");
   await shot("guest-chart-party");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
+// ---- Scan ID stage A (Benedict, Dec 17 2026): the desk attaches an ID
+// document from a file; the webcam and scanner sources need hardware, so
+// CI verifies the file path end to end: the date fields save, the document
+// attaches, and the stored preview reads back on the guest row. ----
+await step("scan id: file capture on the guest profile", async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const pngPath = `${process.env.TEMP || "/tmp"}/macsuite-scan-id-test.png`;
+  fs.writeFileSync(pngPath, png);
+  await page.getByRole("button", { name: "Guests", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  const row = page.getByRole("row", { name: /Party Lead/ }).first();
+  await row.getByRole("button", { name: "Profile" }).click();
+  await page.getByRole("button", { name: "Scan ID" }).first().waitFor({ state: "visible", timeout: 8000 });
+  // Date of birth and ID expiry (stage A schema bump): edit, save, read back.
+  await page.getByRole("button", { name: "Edit details" }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByLabel("Date of birth", { exact: true }).fill("1992-05-14");
+  await page.getByLabel("ID expiry", { exact: true }).fill("2027-08-31");
+  await page.getByRole("button", { name: "Save profile" }).first().click();
+  await page.waitForTimeout(1200);
+  const body = await page.locator("body").innerText();
+  if (!/1992-05-14/.test(body)) throw new Error("the saved date of birth does not read back on the profile");
+  if (!/2027-08-31/.test(body)) throw new Error("the saved ID expiry does not read back on the profile");
+  // The file capture: pick the file, the preview appears, save it.
+  await page.getByRole("button", { name: "Scan ID" }).first().click();
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "File (PDF or image)" }).first().click();
+  await page.waitForTimeout(400);
+  await page.setInputFiles('input[data-testid="scan-id-file"]', pngPath);
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Use this" }).first().click();
+  await page.locator('img[alt="Guest ID document"]').first().waitFor({ state: "visible", timeout: 10000 });
+  await shot("scan-id-on-profile");
+  // The document is not a one-screen trick: close and reopen the profile.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await row.getByRole("button", { name: "Profile" }).click();
+  await page.locator('img[alt="Guest ID document"]').first().waitFor({ state: "visible", timeout: 10000 });
+  await shot("scan-id-reopened");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
 });

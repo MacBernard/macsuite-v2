@@ -1028,6 +1028,11 @@ case "charge_delete": {
       } as T;
     }
 
+    case "guest_id_image_set": return { ok: true } as T;
+    case "guest_id_image_get": return { mime: "", b64: "" } as T;
+    case "scan_id_scanner_list": return { devices: [] } as T;
+    case "scan_id_scanner_capture": throw "Scanner capture needs a real device; use a file or the camera in dev mode.";
+
     case "guest_update": {
       const g = state.guests.find(x => x.id === p.id);
       if (!g) throw "Guest not found";

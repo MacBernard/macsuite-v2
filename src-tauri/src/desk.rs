@@ -157,6 +157,16 @@ pub fn guest_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdR
     guest_update_impl(&mut conn, payload, token)
 }
 #[tauri::command]
+pub fn guest_id_image_set(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    guest_id_image_set_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn guest_id_image_get(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    guest_id_image_get_impl(&conn, id, token)
+}
+#[tauri::command]
 pub fn guest_match(db: tauri::State<Db>, phone: String, id_number: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     guest_match_impl(&conn, phone, id_number)

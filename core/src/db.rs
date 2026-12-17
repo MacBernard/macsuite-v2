@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "11";
+pub const SCHEMA_VERSION: &str = "12";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -167,6 +167,8 @@ CREATE TABLE IF NOT EXISTS guests (
   id TEXT PRIMARY KEY, full_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL DEFAULT '', id_type TEXT NOT NULL DEFAULT '', id_number TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '', vip INTEGER NOT NULL DEFAULT 0, preferences TEXT NOT NULL DEFAULT '',
+  date_of_birth TEXT NOT NULL DEFAULT '', id_expiry TEXT NOT NULL DEFAULT '',
+  id_image_b64 TEXT NOT NULL DEFAULT '', id_image_mime TEXT NOT NULL DEFAULT '',
   created_at TEXT,
   __SYNC
 );
@@ -443,6 +445,14 @@ impl Db {
         // some databases were created; add them in place when missing.
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN vip INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE guests ADD COLUMN preferences TEXT NOT NULL DEFAULT ''", []);
+        // Scan ID stage A (Benedict, Dec 17 2026): the guest's ID document
+        // travels with the guest record. Date of birth and ID expiry are
+        // plain columns; the captured document itself stores base64 so it
+        // replicates through the same sync rows as every guest column.
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN date_of_birth TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN id_expiry TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN id_image_b64 TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE guests ADD COLUMN id_image_mime TEXT NOT NULL DEFAULT ''", []);
         // Bank details for the printed invoice joined the profile after some
         // dev databases were created; add them in place when missing.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''", []);

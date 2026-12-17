@@ -7,6 +7,8 @@ export type Guest = {
   address: string; idType: string; idNumber: string; notes: string;
   gender?: string; state?: string; country?: string;
   vip?: boolean; preferences?: string;
+  dateOfBirth?: string; idExpiry?: string;
+  hasIdImage?: boolean; idImageMime?: string;
 };
 
 export type HousekeepingTask = {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { guestGet, guestUpdate, bookingGet, paymentRecord, profileGet, sessionUser, bookingExtend } from "../api";
+import { guestGet, guestUpdate, guestIdImageGet, guestIdImageSet, bookingGet, paymentRecord, profileGet, sessionUser, bookingExtend } from "../api";
+import ScanIdDialog from "./ScanIdDialog";
 import { Button } from "./ui/button";
 import { DataTable, Td, Th } from "./ui/table";
 import { Drawer } from "./ui/dialog";
@@ -25,6 +26,7 @@ export type GuestProfileData = {
     id: string; fullName: string; phone: string; email: string; address: string;
     idType: string; idNumber: string; notes: string; gender: string; state: string; country: string;
     vip: boolean; preferences: string;
+    dateOfBirth?: string; idExpiry?: string; hasIdImage?: boolean; idImageMime?: string;
   };
   visits: GuestVisit[];
   totalVisits: number; totalNights: number; totalPaid: number;
@@ -45,10 +47,16 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const [crm, setCrm] = useState({ vip: false, preferences: "", notes: "" });
   const [editing, setEditing] = useState(false);
   const [detailForm, setDetailForm] = useState({
-    fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", gender: "", state: "", country: ""
+    fullName: "", phone: "", email: "", address: "", idType: "", idNumber: "", gender: "", state: "", country: "",
+    dateOfBirth: "", idExpiry: ""
   });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Scan ID stage A (Benedict, Dec 17 2026): the guest's ID document. The
+  // dialog handles capture from the webcam, a file or a scanner; the stored
+  // document previews inline right here.
+  const [scanOpen, setScanOpen] = useState(false);
+  const [idImage, setIdImage] = useState("");
   // Stay actions on this drawer when the caller knows which stay it is
   // (the guest chart passes the booking id; the guest book does not).
   const [stayDoc, setStayDoc] = useState<null | "bill" | "invoice">(null);
@@ -74,6 +82,15 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
       setData(p);
       setCrm({ vip: !!p.guest.vip, preferences: p.guest.preferences, notes: p.guest.notes });
       setEditing(false);
+      setIdImage("");
+      if (p.guest.hasIdImage && p.guest.idImageMime && p.guest.idImageMime !== "application/pdf") {
+        // The preview is best effort: if it fails to load the section still
+        // says a document is on file.
+        try {
+          const doc = (await guestIdImageGet(id)) as unknown as { mime: string; b64: string };
+          if (doc.b64) setIdImage(`data:${doc.mime};base64,${doc.b64}`);
+        } catch { /* best effort */ }
+      }
     } catch (e) { setError(String(e)); }
   };
 
@@ -137,7 +154,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   const startEdit = () => {
     if (!data) return;
     const g = data.guest;
-    setDetailForm({ fullName: g.fullName, phone: g.phone, email: g.email, address: g.address, idType: g.idType, idNumber: g.idNumber, gender: g.gender, state: g.state, country: g.country });
+    setDetailForm({ fullName: g.fullName, phone: g.phone, email: g.email, address: g.address, idType: g.idType, idNumber: g.idNumber, gender: g.gender, state: g.state, country: g.country, dateOfBirth: g.dateOfBirth ?? "", idExpiry: g.idExpiry ?? "" });
     setEditing(true);
   };
 
@@ -150,6 +167,16 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
       await load(data.guest.id);
     } catch (e) { setError(String(e)); }
     setSaving(false);
+  };
+
+  const removeIdImage = async () => {
+    if (!data) return;
+    setError("");
+    try {
+      await guestIdImageSet(data.guest.id, "", "");
+      setIdImage("");
+      await load(data.guest.id);
+    } catch (e) { setError(String(e)); }
   };
 
   // Escape closes the full-window document viewer.
@@ -245,7 +272,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
           </div>
           {editing ? (
             <div className="grid grid-cols-2 gap-3">
-              {([["fullName", "Full name"], ["phone", "Phone"], ["email", "Email"], ["address", "Address"], ["idType", "ID type"], ["idNumber", "ID number"], ["gender", "Gender"], ["state", "State"], ["country", "Country"]] as const).map(k => (
+              {([["fullName", "Full name"], ["phone", "Phone"], ["email", "Email"], ["address", "Address"], ["idType", "ID type"], ["idNumber", "ID number"], ["dateOfBirth", "Date of birth"], ["idExpiry", "ID expiry"], ["gender", "Gender"], ["state", "State"], ["country", "Country"]] as const).map(k => (
                 <Field key={k[0]} label={k[1]}>
                   {k[0] === "gender" ? (
                     <Select value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })}>
@@ -255,6 +282,8 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                     </Select>
                   ) : k[0] === "state" ? (
                     <StateAutocomplete value={detailForm[k[0]]} onChange={v => setDetailForm({ ...detailForm, [k[0]]: v })} />
+                  ) : k[0] === "dateOfBirth" || k[0] === "idExpiry" ? (
+                    <Input type="date" value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })} />
                   ) : (
                     <Input value={detailForm[k[0]]} onChange={e => setDetailForm({ ...detailForm, [k[0]]: e.target.value })} />
                   )}
@@ -270,8 +299,34 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
               <div><span className="text-muted">Gender: </span><span className="text-text">{data.guest.gender || "—"}</span></div>
               <div><span className="text-muted">State: </span><span className="text-text">{data.guest.state || "—"}</span></div>
               <div><span className="text-muted">Country: </span><span className="text-text">{data.guest.country || "—"}</span></div>
+              <div><span className="text-muted">Date of birth: </span><span className="text-text">{data.guest.dateOfBirth || "—"}</span></div>
+              <div><span className="text-muted">ID expiry: </span><span className="text-text">{data.guest.idExpiry || "—"}</span></div>
             </div>
           )}
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">ID document</h3>
+              <Button variant="ghost" size="sm" onClick={() => setScanOpen(true)}>Scan ID</Button>
+            </div>
+            {data.guest.hasIdImage ? (
+              <div className="flex items-start gap-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-3">
+                {data.guest.idImageMime === "application/pdf" ? (
+                  <div className="flex h-24 w-44 items-center justify-center rounded-[var(--radius-card)] border border-border bg-surface text-sm text-muted">PDF document on file</div>
+                ) : idImage ? (
+                  <img src={idImage} alt="Guest ID document" className="h-24 rounded-[var(--radius-card)] border border-border object-cover" />
+                ) : (
+                  <div className="flex h-24 w-44 items-center justify-center rounded-[var(--radius-card)] border border-border bg-surface text-sm text-muted">Loading document…</div>
+                )}
+                <div className="space-y-2">
+                  <div className="text-xs text-muted">{data.guest.idImageMime === "application/pdf" ? "PDF" : data.guest.idImageMime || "document"}</div>
+                  <Button variant="ghost" size="sm" onClick={removeIdImage}>Remove</Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-muted">No ID document on file. Use Scan ID to capture one from the webcam, a file or a scanner.</p>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="relative overflow-hidden border border-border bg-surface-2 px-4 py-3">
@@ -407,6 +462,13 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         </div>
       )}
     </Drawer>
+
+    <ScanIdDialog
+      open={scanOpen}
+      onClose={() => setScanOpen(false)}
+      guestId={data?.guest.id ?? ""}
+      onSaved={() => { if (guestId) load(guestId); }}
+    />
 
     {/* The stay documents open exactly like the booking card's documents:
         the sheet takes the space to the LEFT of the card, the card stays

@@ -195,6 +195,12 @@ export const housekeepingSetStatus = (id: string, status: string) => call("house
 export const housekeepingAssign = (id: string, staffId: string) => call("housekeeping_assign", { id, staffId });
 export const guestGet = (id: string) => call("guest_get", { id });
 export const guestUpdate = (payload: Record<string, unknown>) => call("guest_update", { payload });
+// Scan ID stage A (Benedict, Dec 17 2026): the guest's ID document. The
+// document itself rides base64; the scanner source talks to the WIA layer.
+export const guestIdImageSet = (id: string, mime: string, b64: string) => call("guest_id_image_set", { payload: { id, mime, b64 } });
+export const guestIdImageGet = (id: string) => call("guest_id_image_get", { id });
+export const scanIdScannerList = () => call("scan_id_scanner_list", {});
+export const scanIdScannerCapture = (deviceIndex: number) => call("scan_id_scanner_capture", { deviceIndex });
 // Item 8: the party on a stay. Everyone besides the primary guest is linked
 // onto the booking with their own guest record, so their ID and contact
 // travel with the stay on the chart and the card.

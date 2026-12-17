@@ -291,11 +291,14 @@ pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
                    gender = CASE WHEN gender = '' AND ?6 <> '' THEN ?6 ELSE gender END,
                    state = CASE WHEN state = '' AND ?7 <> '' THEN ?7 ELSE state END,
                    country = CASE WHEN country = '' AND ?8 <> '' THEN ?8 ELSE country END,
-                   updated_at = ?9, rev = rev + 1
-                 WHERE id = ?10",
+                   date_of_birth = CASE WHEN date_of_birth = '' AND ?9 <> '' THEN ?9 ELSE date_of_birth END,
+                   id_expiry = CASE WHEN id_expiry = '' AND ?10 <> '' THEN ?10 ELSE id_expiry END,
+                   updated_at = ?11, rev = rev + 1
+                 WHERE id = ?12",
                 params![name, payload["email"].as_str().unwrap_or(""), payload["address"].as_str().unwrap_or(""),
                         payload["idType"].as_str().unwrap_or(""), id_number, payload["gender"].as_str().unwrap_or(""),
                         payload["state"].as_str().unwrap_or(""), payload["country"].as_str().unwrap_or(""),
+                        payload["dateOfBirth"].as_str().unwrap_or(""), payload["idExpiry"].as_str().unwrap_or(""),
                         now_utc(), gid],
             )
             .map_err(|e| e.to_string())?;
@@ -308,12 +311,13 @@ pub fn guest_add_impl(conn: &mut Connection, payload: Value, token: String) -> C
         None => {
             let nid = uuid_v7();
             tx.execute(
-                "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, gender, state, country, created_at, updated_at, origin_node)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
+                "INSERT INTO guests (id, full_name, phone, email, address, id_type, id_number, notes, gender, state, country, date_of_birth, id_expiry, created_at, updated_at, origin_node)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14,?15)",
                 params![nid, name, phone, payload["email"].as_str().unwrap_or(""),
                         payload["address"].as_str().unwrap_or(""), payload["idType"].as_str().unwrap_or(""),
                         id_number, payload["notes"].as_str().unwrap_or(""), payload["gender"].as_str().unwrap_or(""),
                         payload["state"].as_str().unwrap_or(""), payload["country"].as_str().unwrap_or(""),
+                        payload["dateOfBirth"].as_str().unwrap_or(""), payload["idExpiry"].as_str().unwrap_or(""),
                         now_utc(), node_id(&tx)],
             )
             .map_err(|e| e.to_string())?;
@@ -2002,7 +2006,8 @@ pub fn housekeeping_assign_impl(conn: &mut Connection, id: String, staff_id: Str
 pub fn guest_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     let guest = conn
         .query_row(
-            "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at, gender, state, country
+            "SELECT full_name, phone, email, address, id_type, id_number, notes, vip, preferences, created_at, gender, state, country,
+                    date_of_birth, id_expiry, (id_image_b64 <> '') AS has_id_image, id_image_mime
              FROM guests WHERE id = ?1 AND deleted_at IS NULL",
             params![id],
             |r| {
@@ -2020,7 +2025,11 @@ pub fn guest_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
                     "createdAt": r.get::<_, Option<String>>(9)?,
                     "gender": r.get::<_, String>(10)?,
                     "state": r.get::<_, String>(11)?,
-                    "country": r.get::<_, String>(12)?
+                    "country": r.get::<_, String>(12)?,
+                    "dateOfBirth": r.get::<_, String>(13)?,
+                    "idExpiry": r.get::<_, String>(14)?,
+                    "hasIdImage": r.get::<_, i64>(15)? != 0,
+                    "idImageMime": r.get::<_, String>(16)?
                 }))
             },
         )
@@ -2113,7 +2122,7 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
     }
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let map: [(&str, &str); 12] = [
+    let map: [(&str, &str); 14] = [
         ("fullName", "full_name"),
         ("phone", "phone"),
         ("email", "email"),
@@ -2126,6 +2135,8 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
         ("gender", "gender"),
         ("state", "state"),
         ("country", "country"),
+        ("dateOfBirth", "date_of_birth"),
+        ("idExpiry", "id_expiry"),
     ];
     for (key, column) in map {
         if let Some(v) = payload.get(key) {
@@ -2164,6 +2175,75 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
+// Scan ID stage A (Benedict, Dec 17 2026): the guest's ID document travels
+// with the guest record. The document stores base64 in the row so it
+// replicates through the same sync rows as every other guest column; a
+// webcam capture, a file or a scanner page all arrive here the same way.
+pub const ID_IMAGE_MIMES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+/// About 3 MB of binary; base64 inflates by a third.
+pub const ID_IMAGE_MAX_B64: usize = 4_000_000;
+
+pub fn guest_id_image_set_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let id = payload["id"].as_str().ok_or("Guest is required")?.to_string();
+    let mime = payload["mime"].as_str().unwrap_or("").trim().to_lowercase();
+    let b64 = payload["b64"].as_str().unwrap_or("");
+    if !b64.is_empty() {
+        if !ID_IMAGE_MIMES.contains(&mime.as_str()) {
+            return Err("The ID document must be a JPEG, PNG or WebP image, or a PDF".into());
+        }
+        if b64.len() > ID_IMAGE_MAX_B64 {
+            return Err("The ID document is too large: keep it under 3 MB".into());
+        }
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|_| "The ID document payload is not valid image data".to_string())?;
+    }
+    let exists: Option<String> = conn
+        .query_row("SELECT id FROM guests WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if exists.is_none() {
+        return Err("Guest not found".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE guests SET id_image_b64 = ?1, id_image_mime = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?4 AND deleted_at IS NULL",
+        params![b64, if b64.is_empty() { "" } else { &mime }, now_utc(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        if b64.is_empty() { "guest.id_image.remove" } else { "guest.id_image.set" },
+        "guest",
+        &id,
+        if b64.is_empty() { "" } else { &mime },
+        None,
+        // The audit line names the kind and size, never the document bytes.
+        Some(&json!({ "mime": mime, "b64Chars": b64.len() })),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn guest_id_image_get_impl(conn: &Connection, id: String, token: String) -> CmdResult<Value> {
+    let _ = require_session(&conn, &token, &DESK_ROLES)?;
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT id_image_mime, id_image_b64 FROM guests WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((mime, b64)) = row else {
+        return Err("Guest not found".into());
+    };
+    Ok(json!({ "mime": mime, "b64": b64 }))
+}
+
 /// The desk looks a guest up by phone or ID before typing a fresh record, so
 /// a returning guest's details and history are found instead of duplicated.
 

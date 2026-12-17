@@ -3,6 +3,7 @@ mod accounting;
 mod db;
 pub mod desk;
 mod pos;
+mod scan;
 mod winstate;
 
 pub use db::*;
@@ -120,8 +121,12 @@ pub fn run() {
             desk::housekeeping_assign,
             desk::guest_get,
             desk::guest_update,
+            desk::guest_id_image_set,
+            desk::guest_id_image_get,
             desk::booking_guest_link,
-            desk::booking_guest_unlink
+            desk::booking_guest_unlink,
+            scan::scan_id_scanner_list,
+            scan::scan_id_scanner_capture
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");
