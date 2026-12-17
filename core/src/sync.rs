@@ -33,6 +33,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "bookings",
     "booking_rooms",
     "booking_nights",
+    "booking_guests",
     "keycards",
     "housekeeping_tasks",
     "payments",
