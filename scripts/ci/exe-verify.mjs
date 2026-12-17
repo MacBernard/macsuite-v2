@@ -1305,8 +1305,16 @@ await step("desk memo: live-editable text", async () => {
   await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
   const again = page.getByPlaceholder("Type the desk memo; it saves as you type").first();
   await again.waitFor({ timeout: 15000 });
-  const value = await again.inputValue();
-  if (value !== "CI memo: handover check") throw new Error(`the desk memo did not keep the note across pages; it reads "${value}"`);
+  // The pad loads its text from memo_list after mount; poll until it fills
+  // instead of reading once (the 0c50ae9 run lost that race and read "").
+  const note = "CI memo: handover check";
+  let value = "";
+  for (let i = 0; i < 30; i++) {
+    value = await again.inputValue();
+    if (value === note) break;
+    await page.waitForTimeout(300);
+  }
+  if (value !== note) throw new Error(`the desk memo did not keep the note across pages; it reads "${value}"`);
   await shot("rack-memo-live-edit");
 });
 
