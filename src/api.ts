@@ -101,6 +101,7 @@ export const bookingCreate = (payload: Record<string, unknown>) => call("booking
 export const bookingsList = (status: string, fromDate: string) => call("bookings_list", { status, fromDate });
 export const bookingGet = (id: string) => call("booking_get", { id });
 export const bookingCancel = (id: string) => call("booking_cancel", { id });
+export const bookingNoShow = (id: string) => call("booking_no_show", { id });
 export const bookingCheckIn = (id: string) => call("booking_check_in", { id });
 export const bookingCheckOut = (id: string) => call("booking_check_out", { id });
 export const bookingExtend = (id: string, newCheckOut: string) => call("booking_extend", { id, newCheckOut });

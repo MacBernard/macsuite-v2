@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
+  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingNoShow, bookingExtend, bookingMove, bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser,
   bookingGuestLink, bookingGuestUnlink, guestAdd,
   menuItemsList, menuItemAdd, orgList
@@ -15,6 +15,16 @@ import { StateAutocomplete } from "../components/StateAutocomplete";
 import { Field, Input, Select } from "../components/ui/input";
 import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
+
+// Correction list #5 item 3 (Benedict, Dec 17 2026): the words the status
+// history reads in, one per status the backend records.
+const STATUS_HISTORY_LABEL: Record<string, string> = {
+  reserved: "Booked",
+  checked_in: "Checked in",
+  cancelled: "Cancelled",
+  no_show: "Did not turn up",
+  checked_out: "Checked out",
+};
 import type { BillLine, BookingCharge, BookingDetail, BookingDetailKeycard, BookingDetailPayment, BookingDetailRoom, BookingRow, Guest, Ok, Profile, RoomBoardRow } from "../lib/types";
 
 type MenuItem = { id: string; name: string; category: string; priceKobo: number };
@@ -291,6 +301,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const [newCheckIn, setNewCheckIn] = useState(b.checkIn);
   // Cancelling a reservation asks once, Yes or No, before the ledger moves.
   const [cancelConfirm, setCancelConfirm] = useState(false);
+  const [noShowConfirm, setNoShowConfirm] = useState(false);
   // A receipt for ONE payment (from the payments table) vs the stay-wide receipt.
   const [receiptPaymentId, setReceiptPaymentId] = useState<string | null>(null);
   // The full-screen side panel: a document, the charges form or the payment
@@ -555,6 +566,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           <>
             <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
             <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel reservation</Button>
+            {b.checkIn <= todayStr() ? (
+              <Button size="sm" variant="ghost" className="min-w-32" title="The reserved guest did not turn up: frees the rooms and records the history" onClick={() => setNoShowConfirm(true)} disabled={busy}>Mark no-show</Button>
+            ) : null}
           </>
         )}
         {b.status === "checked_in" && (
@@ -569,6 +583,20 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           </>
         )}
       </div>
+
+      {b.history && b.history.length > 0 ? (
+        <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Reservation history</h3>
+          <ul className="mt-2 space-y-1.5">
+            {b.history.map((h, i) => (
+              <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+                <span className="font-medium text-text">{STATUS_HISTORY_LABEL[h.status] ?? h.status}</span>
+                <span className="text-muted">{h.recordedBy || "—"} · {fmtDateTime(h.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
@@ -911,6 +939,21 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setCancelConfirm(false)}>No</Button>
               <Button onClick={async () => { setCancelConfirm(false); await act(() => bookingCancel(b.id)); }} disabled={busy}>Yes, cancel it</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {noShowConfirm && (
+        <div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-[var(--radius-card)] border border-border bg-surface p-5 shadow-lg">
+            <h3 className="text-base font-semibold text-text">Mark this guest a no-show</h3>
+            <p className="mt-2 text-sm text-muted">
+              Mark reservation <span className="font-semibold text-text">{b.code}</span> for {b.guestName} as a no-show? The rooms free up immediately and the reservation history records it.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setNoShowConfirm(false)}>No</Button>
+              <Button onClick={async () => { setNoShowConfirm(false); await act(() => bookingNoShow(b.id)); }} disabled={busy}>Yes, mark no-show</Button>
             </div>
           </div>
         </div>

@@ -809,10 +809,47 @@ async function bookDueOutGuest(room) {
 // services on the Administrator screen. The CI desk login is a Manager, so
 // these steps prove the widened gate on the real exe: before Dec 16 only an
 // Administrator could add a menu item. ----
+// ---- Correction list #5 item 3: the reservation status history. A fresh
+// reservation opens its history with Booked; marking the guest a no-show
+// appends "Did not turn up" and frees the room's nights like a cancellation.
+await step("reservation history: booked then no-show", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByText("Bookings", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "No-show CI");
+  await fillField("Phone", "08033334444");
+  await page.getByRole("button", { name: /103 ·/ }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(2000);
+  // The save opens the booking's card; the history already reads Booked.
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  let body = await page.locator("body").innerText();
+  if (!/Reservation history/.test(body)) throw new Error("the booking card does not show the reservation history");
+  if (!/Booked/.test(body)) throw new Error("the fresh booking's history does not read Booked");
+  if (!(await page.getByRole("button", { name: "Mark no-show" }).count()))
+    throw new Error("the reserved card does not offer the Mark no-show button");
+  await page.getByRole("button", { name: "Mark no-show" }).first().click();
+  await page.waitForTimeout(400);
+  await shot("no-show-confirm");
+  await page.getByRole("button", { name: "Yes, mark no-show" }).first().click();
+  await page.waitForTimeout(1200);
+  body = await page.locator("body").innerText();
+  if (!/Did not turn up/.test(body)) throw new Error("the history does not record the no-show");
+  await shot("no-show-history");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+}, 30000);
+
 await step("menu prices control", async () => {
   await page.getByText("Administrator", { exact: true }).first().click();
   await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
   await fillField("Item", "Jollof rice CI");
+  await fillField("Menu category", "Main dish");
   await fillField("Price (naira)", "3500");
   await shot("menu-prices");
   await page.getByRole("button", { name: "Add item" }).first().click();
@@ -1778,6 +1815,34 @@ await step("POS: walk-in docket opens with an automatic number", async () => {
   }
   if (!/POS-\d{4}-\d{3}/.test(body)) throw new Error("the automatic docket number POS-YYMM-NNN did not appear");
   await shot("pos-walkin-docket");
+});
+
+// ---- Correction list #5 item 6: the categorized order picker. Category
+// chips filter the menu, the search box searches every item, and Products
+// lists everything regardless of category. ----
+await step("POS: the picker groups by menu category and searches", async () => {
+  if (!(await page.getByRole("button", { name: "Products", exact: true }).count()))
+    throw new Error("the POS picker does not show the Products chip");
+  if (!(await page.getByRole("button", { name: "Main dish", exact: true }).count()))
+    throw new Error("the POS picker does not show the Main dish category set on the menu");
+  await page.getByRole("button", { name: "Main dish", exact: true }).first().click();
+  await page.waitForTimeout(300);
+  if (!(await page.getByRole("button", { name: /Jollof rice/ }).count()))
+    throw new Error("the Main dish category does not list the Jollof rice item");
+  await page.getByRole("button", { name: "Products", exact: true }).first().click();
+  await page.waitForTimeout(300);
+  const search = page.getByLabel("Search menu items");
+  await search.fill("zzzz");
+  await page.waitForTimeout(400);
+  let body = await page.locator("body").innerText();
+  if (!/No items match/.test(body)) throw new Error("a nonsense search did not empty the grid");
+  await search.fill("Jollof");
+  await page.waitForTimeout(400);
+  if (!(await page.getByRole("button", { name: /Jollof rice/ }).count()))
+    throw new Error("searching Jollof did not surface the item");
+  await search.fill("");
+  await page.waitForTimeout(300);
+  await shot("pos-picker");
 });
 
 await step("POS: items merge, the discount derives, the save confirms", async () => {

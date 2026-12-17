@@ -78,7 +78,26 @@ fn manager_and_above_manage_the_menu() {
     .expect("the manager edits the item");
     let list = menu_items_list_impl(&conn, tok.clone()).expect("menu lists");
     assert_eq!(list[0]["name"], "Jollof Rice Special");
-    assert_eq!(list[0]["priceKobo"], 400_000);
+    // Correction list #5 item 6: the item carries its menu category for the
+    // POS picker; a reprice that leaves the category out keeps what is stored.
+    let item_id = saved["id"].as_str().unwrap().to_string();
+    menu_item_update_impl(
+        &mut conn,
+        json!({ "id": item_id, "name": "Jollof Rice Special", "category": "restaurant", "menuCategory": "Main dish", "priceKobo": 400_000 }),
+        tok.clone(),
+    )
+    .expect("the manager sets the menu category");
+    let list = menu_items_list_impl(&conn, tok.clone()).expect("menu lists");
+    assert_eq!(list[0]["menuCategory"], "Main dish");
+    menu_item_update_impl(
+        &mut conn,
+        json!({ "id": item_id, "name": "Jollof Rice Special", "category": "restaurant", "priceKobo": 420_000 }),
+        tok.clone(),
+    )
+    .expect("reprice without a category");
+    let list = menu_items_list_impl(&conn, tok.clone()).expect("menu lists");
+    assert_eq!(list[0]["menuCategory"], "Main dish", "a reprice that leaves the category out keeps it");
+    assert_eq!(list[0]["priceKobo"], 420_000);
 
     // Remove.
     menu_item_delete_impl(&mut conn, saved["id"].as_str().unwrap().to_string(), tok.clone())

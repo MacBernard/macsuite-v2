@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS laundry_items (
 CREATE TABLE IF NOT EXISTS menu_items (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'restaurant', price_kobo INTEGER NOT NULL DEFAULT 0,
   reorder_level INTEGER NOT NULL DEFAULT 0,
+  -- Correction list #5 item 6 (Benedict, Dec 17 2026): the picker's menu
+  -- category (main dish, bitters, soft drinks, ...). Empty items surface
+  -- under Products only.
+  menu_category TEXT NOT NULL DEFAULT '',
   __SYNC
 );
 -- Tier prices (item 11): an item can carry per-tier prices with
@@ -201,6 +205,13 @@ CREATE TABLE IF NOT EXISTS booking_guests (
   __SYNC
 );
 CREATE INDEX IF NOT EXISTS ix_booking_guests_booking ON booking_guests(booking_id);
+CREATE TABLE IF NOT EXISTS booking_status_history (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  status TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_booking_status_history_booking ON booking_status_history(booking_id);
 CREATE TABLE IF NOT EXISTS keycards (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,
@@ -495,6 +506,7 @@ impl Db {
         // gain a reorder level; existing dockets gain the table or service
         // point text the sales analysis prints.
         let _ = conn.execute("ALTER TABLE menu_items ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE menu_items ADD COLUMN menu_category TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE pos_dockets ADD COLUMN service_point TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
@@ -1096,7 +1108,7 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
         _ => (String::new(), String::new()),
     };
     let mut stmt = conn
-        .prepare("SELECT id, name, category, price_kobo, COALESCE(reorder_level, 0) FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
+        .prepare("SELECT id, name, category, price_kobo, COALESCE(reorder_level, 0), COALESCE(menu_category, '') FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
         .map_err(|e| e.to_string())?;
     let mut items: Vec<Value> = stmt
         .query_map(params![cat_a, cat_b], |r| {
@@ -1106,6 +1118,7 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
                 "category": r.get::<_, String>(2)?,
                 "priceKobo": r.get::<_, i64>(3)?,
                 "reorderLevel": r.get::<_, i64>(4)?,
+                "menuCategory": r.get::<_, String>(5)?,
             }))
         })
         .map_err(|e| e.to_string())?
@@ -1165,6 +1178,9 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
     let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let name = payload["name"].as_str().unwrap_or("").trim().to_string();
     let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
+    // Correction list #5 item 6: the picker's menu category. Empty stays
+    // empty; Products still lists the item.
+    let menu_category = payload["menuCategory"].as_str().unwrap_or("").trim().to_string();
     let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
     if name.is_empty() {
         return Err("The item name is required.".into());
@@ -1186,8 +1202,8 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
     let id = match existing {
         Some(id) => {
             tx.execute(
-                "UPDATE menu_items SET price_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
-                params![id, price_kobo, now],
+                "UPDATE menu_items SET price_kobo = ?2, menu_category = CASE WHEN ?3 = '' THEN menu_category ELSE ?3 END, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+                params![id, price_kobo, menu_category, now],
             )
             .map_err(|e| e.to_string())?;
             id
@@ -1195,8 +1211,8 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
         None => {
             let id = uuid_v7();
             tx.execute(
-                "INSERT INTO menu_items (id, name, category, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, name, category, price_kobo, now, node_id(&tx)],
+                "INSERT INTO menu_items (id, name, category, menu_category, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, name, category, menu_category, price_kobo, now, node_id(&tx)],
             )
             .map_err(|e| e.to_string())?;
             id
@@ -1215,9 +1231,9 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
             .map_err(|e| e.to_string())?;
     }
     audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
-        None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
+        None, Some(&json!({ "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
+    Ok(json!({ "id": id, "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo }))
 }
 
 
@@ -1229,6 +1245,7 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
     let id = payload["id"].as_str().unwrap_or("").to_string();
     let name = payload["name"].as_str().unwrap_or("").trim().to_string();
     let category = payload["category"].as_str().unwrap_or("restaurant").to_string();
+    let menu_category = payload["menuCategory"].as_str().unwrap_or("").trim().to_string();
     let price_kobo = payload["priceKobo"].as_i64().unwrap_or(0);
     if id.is_empty() { return Err("Menu item not found".into()); }
     if name.is_empty() {
@@ -1255,8 +1272,8 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
         return Err("Another item already carries this name in this category.".into());
     }
     tx.execute(
-        "UPDATE menu_items SET name = ?2, category = ?3, price_kobo = ?4, updated_at = ?5, rev = rev + 1 WHERE id = ?1",
-        params![id, name, category, price_kobo, now_utc()],
+        "UPDATE menu_items SET name = ?2, category = ?3, price_kobo = ?4, menu_category = CASE WHEN ?5 = '' THEN menu_category ELSE ?5 END, updated_at = ?6, rev = rev + 1 WHERE id = ?1",
+        params![id, name, category, price_kobo, menu_category, now_utc()],
     )
     .map_err(|e| e.to_string())?;
     // Tier prices and the reorder level (item 11), when the payload
@@ -1272,9 +1289,9 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
         tx.execute("UPDATE menu_items SET reorder_level = ?2 WHERE id = ?1", params![id, rl])
             .map_err(|e| e.to_string())?;
     }
-    audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
+    audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
+    Ok(json!({ "id": id, "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo }))
 }
 
 
@@ -2255,7 +2272,7 @@ pub fn memo_save_impl(conn: &Connection, token: String, body: String) -> CmdResu
 
 pub fn memo_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
-        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 50")
+        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC, id DESC LIMIT 50")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {

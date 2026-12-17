@@ -430,12 +430,12 @@ fn a_database_without_a_manager_gets_its_oldest_account_promoted() {
     assert_eq!(kept, "Reception", "a database with a manager needs no promotion");
 }
 
-/// Correction list #4 item 6 (Benedict, Dec 16 2026): the desk memo on the
-/// rack's right column is one live-editable pad, not a read-only list. A
-/// save rewrites the latest memo in place (or creates the first), the
-/// author comes from the signed-in session, and only desk roles write it.
+/// Correction list #4 item 6 (Benedict, Dec 16 2026), restated by list #5
+/// item 2: the desk memo is a list of published entries, newest first. A
+/// save appends, the author comes from the signed-in session, and only desk
+/// roles write it.
 #[test]
-fn desk_memo_is_one_live_editable_pad() {
+fn desk_memo_records_its_entries_and_gates_its_roles() {
     let conn = open_in_memory().expect("test database opens");
     seed(&conn);
     let mgr = issue_session(&conn, "manager", 1).unwrap();
@@ -444,13 +444,14 @@ fn desk_memo_is_one_live_editable_pad() {
     assert_eq!(first.as_array().unwrap().len(), 1);
     assert_eq!(first[0]["body"], json!("handover: run the generator"));
     assert_eq!(first[0]["author"], json!("Manager One"));
-    // A second save rewrites the same pad instead of adding a row.
+    // A second save appends its own entry, newest first.
     let rec = issue_session(&conn, "reception", 1).unwrap();
     memo_save_impl(&conn, rec, "handover: generator fixed".into()).unwrap();
     let second = memo_list_impl(&conn).unwrap();
-    assert_eq!(second.as_array().unwrap().len(), 1);
+    assert_eq!(second.as_array().unwrap().len(), 2);
     assert_eq!(second[0]["body"], json!("handover: generator fixed"));
     assert_eq!(second[0]["author"], json!("Reception One"));
+    assert_eq!(second[1]["body"], json!("handover: run the generator"));
     // Housekeeping and the service roles cannot write the desk memo:
     // the housekeeper's rack access is view-only and the service roles
     // never reach the rack.
@@ -458,9 +459,9 @@ fn desk_memo_is_one_live_editable_pad() {
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('bt1','Bartender One','bartender','Bartender','x','2026-12-14T00:00:00Z')", []).unwrap();
     assert!(memo_save_impl(&conn, issue_session(&conn, "housekeeper", 1).unwrap(), "x".into()).is_err());
     assert!(memo_save_impl(&conn, issue_session(&conn, "bartender", 1).unwrap(), "x".into()).is_err());
-    // The refused writes left the pad untouched.
+    // The refused writes left the list untouched.
     let kept = memo_list_impl(&conn).unwrap();
-    assert_eq!(kept.as_array().unwrap().len(), 1);
+    assert_eq!(kept.as_array().unwrap().len(), 2);
     assert_eq!(kept[0]["body"], json!("handover: generator fixed"));
 }
 

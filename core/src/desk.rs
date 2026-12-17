@@ -194,6 +194,7 @@ pub fn checkout_in_tx(
         params![id, new_check_out, nights, now],
     )
     .map_err(|e| e.to_string())?;
+    status_history_add(tx, id, "checked_out", actor)?;
     tx.execute(
         "UPDATE rooms SET state='dirty', updated_at=?2, rev=rev+1 WHERE id IN (SELECT room_id FROM booking_rooms WHERE booking_id=?1 AND deleted_at IS NULL) AND state != 'out_of_order'",
         params![id, now],
@@ -563,6 +564,26 @@ fn issue_cards(tx: &rusqlite::Transaction, booking_id: &str) -> Result<(), Strin
 // ---- Bookings ---------------------------------------------------------------
 
 
+/// Correction list #5 item 3 (Benedict, Dec 17 2026 ~11:47 AM WAT): every
+/// status a reservation passes through is recorded on the reservation itself.
+/// Booked, checked in, cancelled, no-show and checked out each land as one
+/// row, so the booking record can replay the stay without touching the bill.
+fn status_history_add(
+    tx: &rusqlite::Transaction,
+    booking_id: &str,
+    status: &str,
+    actor: &str,
+) -> Result<(), String> {
+    tx.execute(
+        "INSERT INTO booking_status_history (id, booking_id, status, recorded_by, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        params![uuid_v7(), booking_id, status, actor, now_utc(), node_id(tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
 pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     // Correction Dec 17 (item 7): the license gates bookings too. No
@@ -751,6 +772,9 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     let seq: i64 = tx.query_row("SELECT COUNT(*) FROM bookings", [], |r| r.get::<_, i64>(0)).unwrap_or(1);
     let code = format!("MS-{}-{:05}", terminal_code(&tx), seq + 10000);
     tx.execute("UPDATE bookings SET code = ?1, updated_at = ?3, rev = rev + 1 WHERE id = ?2", params![code, bid, now_utc()]).map_err(|e| e.to_string())?;
+    // The history opens with the birth status; a walk-in that checks in on
+    // save records its check-in as its first entry.
+    status_history_add(&tx, &bid, if check_in_now { "checked_in" } else { "reserved" }, &actor)?;
     let room_numbers: Vec<String> = room_rows.iter().map(|x| x.1.clone()).collect();
     audit(
         &tx,
@@ -820,6 +844,19 @@ pub fn booking_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     b["payments"] = pays;
     b["charges"] = charges;
     b["companions"] = companions_for(&conn, &id)?;
+    // Correction list #5 item 3: the reservation's status history, newest
+    // first, so the booking record replays the stay.
+    let mut stmt = conn
+        .prepare("SELECT status, recorded_by, created_at FROM booking_status_history WHERE booking_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 100")
+        .map_err(|e| e.to_string())?;
+    let history: Vec<Value> = stmt
+        .query_map(params![id], |r| {
+            Ok(json!({ "status": r.get::<_, String>(0)?, "recordedBy": r.get::<_, String>(1)?, "createdAt": r.get::<_, String>(2)? }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<Value>, _>>()
+        .map_err(|e| e.to_string())?;
+    b["history"] = Value::Array(history);
     Ok(b)
 }
 
@@ -838,6 +875,7 @@ pub fn booking_cancel_impl(conn: &mut Connection, id: String, token: String) -> 
     let now = now_utc();
     tx.execute("UPDATE bookings SET status='cancelled', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
         .map_err(|e| e.to_string())?;
+    status_history_add(&tx, &id, "cancelled", &actor)?;
     tx.execute("UPDATE booking_rooms SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
         .map_err(|e| e.to_string())?;
     // Nights tombstone out of the live index, freeing the rooms' calendar.
@@ -850,6 +888,45 @@ pub fn booking_cancel_impl(conn: &mut Connection, id: String, token: String) -> 
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
+
+/// Correction list #5 item 3: a reserved guest who did not turn up is marked
+/// a no-show. The stay's nights leave the live calendar exactly like a
+/// cancellation, which frees the rooms, and the reservation history records
+/// it like every other status change. Only a reserved booking whose arrival
+/// date has arrived can be marked: the guest may yet show up before then.
+pub fn booking_no_show_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let (status, check_in, code): (String, String, String) = conn
+        .query_row(
+            "SELECT status, check_in, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "Booking not found".to_string())?;
+    if status != "reserved" {
+        return Err("Only a reserved booking can be marked as a no-show".into());
+    }
+    let today = crate::db::lagos_today();
+    if today < check_in {
+        return Err("The stay has not started yet; mark a no-show on or after the arrival date".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let now = now_utc();
+    tx.execute("UPDATE bookings SET status='no_show', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
+        .map_err(|e| e.to_string())?;
+    tx.execute("UPDATE booking_rooms SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
+        .map_err(|e| e.to_string())?;
+    tx.execute("UPDATE booking_nights SET deleted_at=?2, updated_at=?2, rev=rev+1 WHERE booking_id=?1 AND deleted_at IS NULL", params![id, now])
+        .map_err(|e| e.to_string())?;
+    status_history_add(&tx, &id, "no_show", &actor)?;
+    audit(
+        &tx, &actor, "booking.no_show", "booking", &id, &code,
+        Some(&json!({ "status": status })), Some(&json!({ "status": "no_show" })),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
 
 pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
@@ -867,6 +944,7 @@ pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -
     checkin_guards(&tx, &id, &today)?;
     tx.execute("UPDATE bookings SET status='checked_in', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
         .map_err(|e| e.to_string())?;
+    status_history_add(&tx, &id, "checked_in", &actor)?;
     // Room state is derived from the booking calendar; nothing to write here.
     if profile_smart_cards(&tx) {
         issue_cards(&tx, &id)?;
@@ -2539,17 +2617,18 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
     for row in mapped {
         raw.push(row.map_err(|e| e.to_string())?);
     }
-    if scoped {
-        // The outlet's own POS collections read on the same ledger view: each
-        // payment lands as a row the outlet recognizes, the docket number in
-        // the booking column and the guest (or the room, or "Walk-in") in
-        // the guest column.
+    // The outlet's own POS collections read on the same ledger view: each
+    // payment lands as a row the reader recognizes, the docket number in
+    // the booking column and the guest (or the room, or "Walk-in") in
+    // the guest column. The desk reads every outlet; a service role reads
+    // only its own, so the predicates stay empty for the desk.
+    {
         let mut pos_stmt = conn
             .prepare(
                 "SELECT pm.id, d.docket_no, d.division, d.guest_name, d.room_number, pm.method, pm.amount_kobo, pm.details, pm.received_by, pm.received_at
                  FROM pos_payments pm
                  JOIN pos_dockets d ON d.id = pm.docket_id
-                 WHERE d.voided_at IS NULL AND pm.deleted_at IS NULL AND (d.division = ?1 OR (?2 <> '' AND d.division = ?2))
+                 WHERE d.voided_at IS NULL AND pm.deleted_at IS NULL AND ((?1 = '' OR d.division = ?1) AND (?2 = '' OR d.division = ?2))
                  ORDER BY pm.received_at DESC, pm.id DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -2587,7 +2666,7 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
                  FROM charges c
                  JOIN bookings b ON b.id = c.booking_id AND b.deleted_at IS NULL
                  JOIN guests g ON g.id = b.guest_id
-                 WHERE c.deleted_at IS NULL AND (c.category = ?1 OR (?2 <> '' AND c.category = ?2))
+                 WHERE c.deleted_at IS NULL AND ((?1 = '' OR c.category = ?1) AND (?2 = '' OR c.category = ?2))
                  ORDER BY c.created_at DESC, c.id DESC",
             )
             .map_err(|e| e.to_string())?;

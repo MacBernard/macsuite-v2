@@ -15,7 +15,7 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
-type MenuItemRow = { id: string; name: string; category: string; priceKobo: number; reorderLevel?: number; tiers?: { tier: string; priceKobo: number }[] };
+type MenuItemRow = { id: string; name: string; category: string; menuCategory?: string; priceKobo: number; reorderLevel?: number; tiers?: { tier: string; priceKobo: number }[] };
 type LicenseRow = { id: string; code: string; modules: string; expiresAt: string; acceptedBy: string; acceptedAt: string; active: boolean };
 
 // Benedict's correction item 7 (Dec 16 2026): features are licensed per
@@ -226,6 +226,9 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [menuItems, setMenuItems] = useState<MenuItemRow[]>([]);
   const [menuName, setMenuName] = useState("");
   const [menuCat, setMenuCat] = useState("restaurant");
+  // Correction list #5 item 6: the menu category the POS picker groups by
+  // (main dish, desserts, bitters, soft drinks, ...); empty = Products only.
+  const [menuGroup, setMenuGroup] = useState("");
   const [menuPrice, setMenuPrice] = useState("");
   // Item 11: the reorder level behind the stock analysis and the optional
   // per-tier prices (Majestic's Club / Lounge / Joint), both managed here
@@ -262,20 +265,21 @@ export default function Administrator({ role, onOpenHotelDetails }: {
     if (tiers.some((t) => !(t.priceKobo > 0))) { setError("Every tier needs a price in naira"); return; }
     const reorderLevel = Math.max(0, Math.round(Number(menuReorder.replace(/[^0-9]/g, "")) || 0));
     try {
+      const group = menuGroup.trim();
       if (editingMenuId) {
-        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
+        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
         setNotice("Menu item updated");
       } else {
-        await menuItemAdd({ name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
+        await menuItemAdd({ name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
         setNotice(`${menuName.trim()} added to the menu`);
       }
-      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]);
+      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]);
       await loadMenu();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   };
 
   const openMenuEdit = (r: MenuItemRow) => {
-    setEditingMenuId(r.id); setMenuName(r.name); setMenuCat(r.category); setMenuPrice(String(r.priceKobo / 100));
+    setEditingMenuId(r.id); setMenuName(r.name); setMenuCat(r.category); setMenuGroup(r.menuCategory ?? ""); setMenuPrice(String(r.priceKobo / 100));
     setMenuReorder(r.reorderLevel ? String(r.reorderLevel) : "");
     setMenuTiers((r.tiers ?? []).map((t) => ({ tier: t.tier, price: String(t.priceKobo / 100) })));
     setNotice(""); setError("");
@@ -467,7 +471,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           <tbody>
             {menuItems.map((r) => (
               <tr key={r.id}>
-                <Td>{r.name}</Td>
+                <Td>{r.name}{r.menuCategory ? <div className="text-[11px] text-muted">{r.menuCategory}</div> : null}</Td>
                 <Td>{r.category === "bar" ? "Bar" : "Restaurant"}</Td>
                 <Td>
                   ₦{(r.priceKobo / 100).toLocaleString()}
@@ -498,12 +502,20 @@ export default function Administrator({ role, onOpenHotelDetails }: {
               <option value="bar">Bar</option>
             </Select>
           </Field>
+          <Field label="Menu category">
+            <Input value={menuGroup} onChange={(e) => setMenuGroup(e.target.value)} list="menu-category-options" placeholder="e.g. Main dish" className="w-36" />
+            <datalist id="menu-category-options">
+              {[...new Set(menuItems.filter((i) => i.category === menuCat && (i.menuCategory ?? "").trim()).map((i) => (i.menuCategory ?? "").trim()))].map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </Field>
           <Field label="Price (naira)"><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
           <Field label="Reorder level"><Input value={menuReorder} onChange={(e) => setMenuReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
           {editingMenuId ? (
             <>
               <Button variant="primary" onClick={saveMenuItem}>Save changes</Button>
-              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]); }}>Cancel edit</Button>
+              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]); }}>Cancel edit</Button>
             </>
           ) : (
             <Button variant="primary" onClick={saveMenuItem}>Add item</Button>

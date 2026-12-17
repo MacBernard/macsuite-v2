@@ -73,6 +73,7 @@ pub fn run() {
             desk::desk_autoclose,
             desk::booking_get,
             desk::booking_cancel,
+            desk::booking_no_show,
             desk::booking_check_in,
             desk::booking_check_out,
             desk::booking_extend,

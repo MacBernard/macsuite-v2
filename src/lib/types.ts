@@ -74,7 +74,11 @@ export type BookingDetail = {
   charges?: BookingCharge[];
   // Item 8: everyone on the stay besides the primary guest.
   companions?: BookingCompanion[];
+  // Correction list #5 item 3: the reservation's status history, newest first.
+  history?: BookingStatusHistoryEntry[];
 };
+
+export type BookingStatusHistoryEntry = { status: string; recordedBy: string; createdAt: string };
 
 export type BookingCompanion = {
   linkId: string; guestId: string; fullName: string; phone: string;

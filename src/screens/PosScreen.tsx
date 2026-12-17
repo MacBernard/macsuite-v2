@@ -49,7 +49,7 @@ type Docket = {
 type ListRow = Omit<Docket, "items" | "payments"> & { itemCount: number };
 type PaymentRow = { id: string; docketId: string; docketNo: string; division: string; method: string; amountKobo: number; details: string; receivedBy: string; receivedAt: string };
 type ServicePoint = { bookingId: string; code: string; guestName: string; roomId: string; roomNumber: string };
-type MenuItem = { id: string; name: string; category?: string; priceKobo: number };
+type MenuItem = { id: string; name: string; category?: string; menuCategory?: string; priceKobo: number };
 
 // The service roles' outlets inside the POS (correction list #4 item 2): a
 // waiter works the restaurant, the bartender the bar, the laundry attendant
@@ -106,6 +106,13 @@ export default function PosScreen({ role }: { role: string }) {
 
   // Discount.
   const [discountPct, setDiscountPct] = useState("");
+
+  // The categorized order picker (correction list #5 item 6, Benedict's V1
+  // bar demo Dec 17 2026): category tiles, a search box, and a Products view
+  // that lists every item regardless of category. Tapping an item adds it
+  // straight onto the open docket, as before.
+  const [pickerCat, setPickerCat] = useState("all");
+  const [pickerQuery, setPickerQuery] = useState("");
 
   // Payment drawer.
   const [payOpen, setPayOpen] = useState(false);
@@ -179,6 +186,22 @@ export default function PosScreen({ role }: { role: string }) {
   );
   const divisionMenu = useMemo(() => menu.filter((m) => m.category === division), [menu, division]);
 
+  const pickerCats = useMemo(
+    () => [...new Set(divisionMenu.map((m) => (m.menuCategory ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [divisionMenu],
+  );
+  const hasUncategorised = useMemo(() => divisionMenu.some((m) => !(m.menuCategory ?? "").trim()), [divisionMenu]);
+  const pickerItems = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    return divisionMenu.filter((m) => {
+      const cat = (m.menuCategory ?? "").trim();
+      const catOk = pickerCat === "all" || (pickerCat === "other" ? cat === "" : cat === pickerCat);
+      const qOk = !q || m.name.toLowerCase().includes(q);
+      return catOk && qOk;
+    });
+  }, [divisionMenu, pickerCat, pickerQuery]);
+  const resetPicker = () => { setPickerCat("all"); setPickerQuery(""); };
+
   const openDocket = async (id: string) => {
     try {
       const d = (await posDocketGet(id)) as unknown as Docket;
@@ -187,6 +210,7 @@ export default function PosScreen({ role }: { role: string }) {
       setFlash("");
       setError("");
       setTab("order");
+      resetPicker();
     } catch (e) {
       setError(errText(e));
     }
@@ -209,6 +233,7 @@ export default function PosScreen({ role }: { role: string }) {
       setFlash(`Docket ${d.docketNo} opened.`);
       setNewGuest("");
       setNewPoint("");
+      resetPicker();
       await loadDockets();
     } catch (e) {
       setError(errText(e));
@@ -487,12 +512,37 @@ export default function PosScreen({ role }: { role: string }) {
       </div>
 
       <div className="mt-4 border-t border-border pt-4">
-        <div className="text-xs font-semibold uppercase tracking-wider text-muted">Menu</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted">Menu</div>
+          <Input
+            value={pickerQuery}
+            onChange={(e) => setPickerQuery(e.target.value)}
+            placeholder="Search items…"
+            className="w-44"
+            aria-label="Search menu items"
+          />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {[{ key: "all", label: "Products" }, ...pickerCats.map((c) => ({ key: c, label: c })), ...(hasUncategorised ? [{ key: "other", label: "Other" }] : [])].map((c) => (
+            <button
+              key={c.key}
+              onClick={() => setPickerCat(c.key)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-[11px] font-medium",
+                pickerCat === c.key ? "border-brand bg-brand-soft text-brand-text" : "border-border text-muted hover:bg-surface-2",
+              )}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
           {divisionMenu.length === 0 ? (
             <p className="col-span-full py-3 text-xs text-muted">No {division} menu items yet. Add them on the {division} dashboard.</p>
+          ) : pickerItems.length === 0 ? (
+            <p className="col-span-full py-3 text-xs text-muted">No items match “{pickerQuery.trim() || pickerCat}”.</p>
           ) : (
-            divisionMenu.map((m) => (
+            pickerItems.map((m) => (
               <button
                 key={m.id}
                 disabled={current.status !== "open"}
