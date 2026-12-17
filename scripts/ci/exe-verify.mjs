@@ -117,6 +117,22 @@ async function fillField(label, value) {
   throw new Error(`no input found for label "${label}"`);
 }
 
+
+// A write lands in SQLite and the screen reloads its list afterwards, so a
+// fixed wait races the refresh (the Dec 17 14:55 WAT run: the row already
+// showed 20 in the fail screenshot one second after the assert). Poll for
+// the value instead.
+async function waitRowContains(row, pattern, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  let text = "";
+  while (Date.now() < deadline) {
+    text = await row.innerText();
+    if (pattern.test(text)) return text;
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`the row never showed ${pattern} within ${timeoutMs}ms (last read: ${text.slice(0, 140)})`);
+}
+
 await waitCdp();
 const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 // A real license code, generated with the same HMAC scheme the backend
@@ -895,10 +911,7 @@ await step("stock: quantities, stock in and issue out", async () => {
   await row.getByRole("button", { name: "Stock in" }).first().click();
   await fillField("Quantity", "20");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
-  await page.waitForTimeout(1200);
-  const rowText = await row.innerText();
-  if (!/\b20\b/.test(rowText))
-    throw new Error("adding 20 units on the menu page did not put 20 in the In stock column");
+  await waitRowContains(row, /\b20\b/);
   await page.getByRole("button", { name: "Stock", exact: true }).first().click();
   await page.getByRole("heading", { name: "Stock", exact: true }).first().waitFor({ timeout: 8000 });
   await page.waitForTimeout(800);
@@ -910,10 +923,7 @@ await step("stock: quantities, stock in and issue out", async () => {
   await stockRow.getByRole("button", { name: "Issue out" }).first().click();
   await fillField("Quantity", "5");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
-  await page.waitForTimeout(1200);
-  const afterText = await stockRow.innerText();
-  if (!/\b15\b/.test(afterText))
-    throw new Error("issuing 5 units out did not drop the count to 15");
+  await waitRowContains(stockRow, /\b15\b/);
   const body = await page.locator("body").innerText();
   if (!body.includes("Issued out") || !body.includes("New stock"))
     throw new Error("the movement history does not show the stock in and the issue out");
