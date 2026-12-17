@@ -1408,6 +1408,10 @@ await step("housekeeping role: task list and room marks, everything else view-on
 // lands straight on the POS with only the POS tab, scoped to the Bar. ----
 await step("service roles: bartender signs in on the POS, bar outlet only", async () => {
   try {
+    // The housekeeping step's restore leaves the manager on the room rack;
+    // Add staff lives on the Administrator screen.
+    await page.getByRole("button", { name: "Administrator" }).first().click();
+    await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
     await page.getByRole("button", { name: "Add staff" }).first().click();
     await fillField("Full name", "Test Waiter");
     await fillField("Username", "waiter1");
@@ -1480,8 +1484,13 @@ await step("subscription grace notice", async () => {
   await page.waitForTimeout(400);
   await fillField("License code", graceCode);
   await page.getByRole("button", { name: "Activate license" }).first().click();
-  await page.waitForTimeout(1200);
-  if (!/License activated/i.test(await page.locator("body").innerText()))
+  let activated = "";
+  for (let i = 0; i < 16; i++) {
+    await page.waitForTimeout(500);
+    activated = await page.locator("body").innerText();
+    if (/License activated/i.test(activated)) break;
+  }
+  if (!/License activated/i.test(activated))
     throw new Error("the last-day license code was not accepted");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
@@ -1512,15 +1521,25 @@ await step("POS: opens with the new-order form", async () => {
 
 await step("POS: walk-in docket opens with an automatic number", async () => {
   await page.getByRole("button", { name: "Open docket" }).first().click();
-  await page.waitForTimeout(900);
-  const body = await page.locator("body").innerText();
+  let body = "";
+  for (let i = 0; i < 16; i++) {
+    await page.waitForTimeout(500);
+    body = await page.locator("body").innerText();
+    if (/POS-\d{4}-\d{3}/.test(body)) break;
+  }
   if (!/POS-\d{4}-\d{3}/.test(body)) throw new Error("the automatic docket number POS-YYMM-NNN did not appear");
   await shot("pos-walkin-docket");
 });
 
 await step("POS: items merge, the discount derives, the save confirms", async () => {
+  let chips = 0;
+  for (let i = 0; i < 16; i++) {
+    await page.waitForTimeout(500);
+    chips = await page.getByRole("button", { name: /Jollof rice/ }).count();
+    if (chips) break;
+  }
+  if (!chips) throw new Error("the POS menu does not show the Jollof rice item added earlier");
   const chip = page.getByRole("button", { name: /Jollof rice/ }).first();
-  if (!(await chip.count())) throw new Error("the POS menu does not show the Jollof rice item added earlier");
   await chip.click();
   await page.waitForTimeout(500);
   await chip.click();
@@ -1542,20 +1561,33 @@ await step("POS: items merge, the discount derives, the save confirms", async ()
 });
 
 await step("POS: payment settles the docket", async () => {
-  await page.getByRole("button", { name: "Payment", exact: true }).first().click();
-  await page.waitForTimeout(600);
-  const amt = await page.locator('input[type="number"]').last().inputValue();
-  if (amt !== "7200.00") throw new Error(`the payment drawer should prefill the ₦7,200.00 due; it shows "${amt}"`);
-  await page.locator("select").last().selectOption("pos"); // Method: Point of Sale
-  await shot("pos-payment-drawer");
-  await page.getByRole("button", { name: "Record payment" }).first().click();
-  await page.waitForTimeout(1000);
-  const body = await page.locator("body").innerText();
-  if (!/fully paid/.test(body)) throw new Error("the docket did not report fully paid after the payment");
-  await shot("pos-paid");
+  try {
+    await page.getByRole("button", { name: "Payment", exact: true }).first().click();
+    await page.waitForTimeout(600);
+    const amt = await page.locator('input[type="number"]').last().inputValue();
+    if (amt !== "7200.00") throw new Error(`the payment drawer should prefill the ₦7,200.00 due; it shows "${amt}"`);
+    await page.locator("select").last().selectOption("pos"); // Method: Point of Sale
+    await shot("pos-payment-drawer");
+    await page.getByRole("button", { name: "Record payment" }).first().click();
+    await page.waitForTimeout(1000);
+    const body = await page.locator("body").innerText();
+    if (!/fully paid/.test(body)) throw new Error("the docket did not report fully paid after the payment");
+    await shot("pos-paid");
+  } finally {
+    // Leave the take-payment drawer closed even when the step fails, so one
+    // failure does not block every later step's first click.
+    try {
+      const cancel = page.getByRole("button", { name: "Cancel", exact: true }).first();
+      if (await cancel.count()) await cancel.click({ timeout: 2000 });
+    } catch { /* best effort */ }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+  }
 });
 
 await step("POS: the receipt sheet carries the receipt number", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
   await page.getByRole("button", { name: "Receipt", exact: true }).first().click();
   await page.waitForTimeout(800);
   const body = await page.locator("body").innerText();
@@ -1568,6 +1600,8 @@ await step("POS: the receipt sheet carries the receipt number", async () => {
 });
 
 await step("POS: a room-service docket posts to the guest's bill", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
   await page.getByRole("button", { name: "In-house guest" }).first().click();
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "Room service" }).first().click();
@@ -1588,6 +1622,8 @@ await step("POS: a room-service docket posts to the guest's bill", async () => {
 });
 
 await step("POS: records list the dockets and the payments", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
   await page.getByRole("button", { name: /records/i }).first().click();
   await page.waitForTimeout(1000);
   const body = await page.locator("body").innerText();
@@ -1606,6 +1642,8 @@ await step("POS: records list the dockets and the payments", async () => {
 await step("records separated: the bartender sees only the bar's records", async () => {
   try {
     // The manager adds a bar item on the Administrator menu.
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
     await page.getByRole("button", { name: "Administrator" }).first().click();
     await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
     await fillField("Item", "Star lager");
