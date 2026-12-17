@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { qtyToneClass } from "../lib/stock";
 import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, stockEntryAdd, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
@@ -499,7 +500,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                   ) : null}
                 </Td>
                 <Td>
-                  {r.tracked ? r.qty : <span className="text-muted">—</span>}
+                  {r.tracked ? <span className={qtyToneClass(r.qty)}>{r.qty}</span> : <span className="text-muted">—</span>}
                   <button className="ml-3 text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockItem({ id: r.id, name: r.name }); setStockQty(""); setStockNote(""); }}>Stock in</button>
                 </Td>
                 <Td>

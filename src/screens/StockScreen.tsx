@@ -4,6 +4,7 @@
 // cannot drift from its history. The stock keeper issues stock in and out
 // here, and the movement history underneath shows who moved what and when.
 import { useCallback, useEffect, useState } from "react";
+import { qtyToneClass } from "../lib/stock";
 import { stockEntryAdd, stockMovementsList, stockQuantities } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Button } from "../components/ui/button";
@@ -86,7 +87,7 @@ export default function StockScreen() {
               <tr key={r.id}>
                 <Td>{r.name}</Td>
                 <Td>{r.category === "bar" ? "Bar" : "Restaurant"}</Td>
-                <Td>{r.tracked ? r.qty : <span className="text-muted">—</span>}</Td>
+                <Td>{r.tracked ? <span className={qtyToneClass(r.qty)}>{r.qty}</span> : <span className="text-muted">—</span>}</Td>
                 <Td>{r.reorderLevel || "—"}</Td>
                 <Td>
                   <div className="flex justify-end gap-2">
