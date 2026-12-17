@@ -696,6 +696,19 @@ pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<V
             }
         }
     }
+    if features["restaurant"].as_bool().unwrap_or(false) {
+        tx.execute("DELETE FROM menu_items", []).map_err(|e| e.to_string())?;
+        if let Some(items) = payload["menuItems"].as_array() {
+            for it in items {
+                tx.execute(
+                    "INSERT INTO menu_items (id, name, category, price_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![uuid_v7(), it["name"].as_str().unwrap_or(""), it["category"].as_str().unwrap_or("restaurant"),
+                            (it["price"].as_f64().unwrap_or(0.0) * 100.0).round() as i64, now, node],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+    }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { completeSetup, LAUNDRY_SEED, LOCK_VENDORS, VERSION_LABEL } from "../api";
+import { BAR_SEED, completeSetup, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
 import { PRESETS, applyTheme, contrast, type Palette } from "../theme";
 
-const STEPS = ["Hotel identity", "Colours", "Features", "Rooms", "Laundry", "Staff", "Finish"];
+const STEPS = ["Hotel identity", "Colours", "Features", "Rooms", "Starter menus", "Staff", "Finish"];
 
 type RoomType = { name: string; rate: string };
 type RoomRow = { number: string; typeName: string };
 type StaffRow = { fullName: string; username: string; password: string; role: string };
 type LaundryRow = { name: string; service: string; price: number };
+type MenuRow = { name: string; price: number };
 
 export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
@@ -44,6 +45,8 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [rooms, setRooms] = useState<RoomRow[]>([]);
 
   const [laundryItems, setLaundryItems] = useState<LaundryRow[]>(LAUNDRY_SEED.map(x => ({ ...x })));
+  const [restaurantItems, setRestaurantItems] = useState<MenuRow[]>(RESTAURANT_SEED.map(x => ({ ...x })));
+  const [barItems, setBarItems] = useState<MenuRow[]>(BAR_SEED.map(x => ({ ...x })));
 
   const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Administrator" }]);
 
@@ -103,7 +106,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     const e = validate();
     if (e) { setError(e); return; }
     setError("");
-    if (step === 4 && !features.laundry) { setStep(5); return; }
+    if (step === 4 && !features.restaurant && !features.laundry) { setStep(5); return; }
     setStep(step + 1);
   };
   const back = () => { setError(""); setStep(step - 1); };
@@ -130,7 +133,13 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
         roomTypes: roomTypes.filter(t => t.name.trim()).map(t => ({ name: t.name.trim(), rateKobo: toKobo(t.rate || "0") })),
         rooms: rooms.filter(r => r.number.trim()),
         staff,
-        laundryItems: features.laundry ? laundryItems : []
+        laundryItems: features.laundry ? laundryItems : [],
+        menuItems: features.restaurant
+          ? [
+              ...restaurantItems.map(x => ({ ...x, category: "restaurant" as const })),
+              ...barItems.map(x => ({ ...x, category: "bar" as const }))
+            ]
+          : []
       });
       onDone();
     } catch (err) {
@@ -342,19 +351,46 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             </section>
           )}
 
-          {step === 4 && features.laundry && (
+          {step === 4 && (features.restaurant || features.laundry) && (
             <section>
-              <h2 className="text-2xl font-semibold text-text">Laundry starter catalogue</h2>
-              <p className="mt-1 mb-6 text-sm text-muted">Seeded with common items and services. Adjust the rates now or later; the hotel can add its own items anytime.</p>
-              <div className="space-y-2">
-                {laundryItems.map((it, i) => (
-                  <div className="flex gap-2" key={i}>
-                    <Input value={it.name} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
-                    <Input value={it.service} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, service: e.target.value } : x))} />
-                    <Input type="number" value={it.price} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x))} className="max-w-32" />
+              <h2 className="text-2xl font-semibold text-text">Starter menus</h2>
+              <p className="mt-1 mb-6 text-sm text-muted">Seeded with common items and services. Adjust the names and rates now or later; the hotel can add and remove its own items anytime in the controls.</p>
+              {features.restaurant && (
+                <>
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-muted">Restaurant menu</h3>
+                  <div className="mt-2 space-y-2">
+                    {restaurantItems.map((it, i) => (
+                      <div className="flex gap-2" key={i}>
+                        <Input value={it.name} onChange={e => setRestaurantItems(restaurantItems.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                        <Input type="number" value={it.price} onChange={e => setRestaurantItems(restaurantItems.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x))} className="max-w-32" />
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                  <h3 className="mt-6 text-sm font-semibold uppercase tracking-wide text-muted">Bar menu</h3>
+                  <div className="mt-2 space-y-2">
+                    {barItems.map((it, i) => (
+                      <div className="flex gap-2" key={i}>
+                        <Input value={it.name} onChange={e => setBarItems(barItems.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                        <Input type="number" value={it.price} onChange={e => setBarItems(barItems.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x))} className="max-w-32" />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {features.laundry && (
+                <>
+                  <h3 className={features.restaurant ? "mt-6 text-sm font-semibold uppercase tracking-wide text-muted" : "text-sm font-semibold uppercase tracking-wide text-muted"}>Laundry menu</h3>
+                  <div className="mt-2 space-y-2">
+                    {laundryItems.map((it, i) => (
+                      <div className="flex gap-2" key={i}>
+                        <Input value={it.name} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                        <Input value={it.service} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, service: e.target.value } : x))} />
+                        <Input type="number" value={it.price} onChange={e => setLaundryItems(laundryItems.map((x, j) => j === i ? { ...x, price: Number(e.target.value) } : x))} className="max-w-32" />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </section>
           )}
 
@@ -392,6 +428,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                   ["Room types", roomTypes.filter(t => t.name.trim()).map(t => `${t.name} (₦${Number(t.rate || 0).toLocaleString()})`).join(", ")],
                   ["Rooms", String(rooms.filter(r => r.number.trim()).length)],
                   ["Staff accounts", String(staff.filter(s => s.username).length)],
+                  ["Restaurant / bar menus", features.restaurant ? `${restaurantItems.length + barItems.length} seeded items` : "not selected"],
                   ["Laundry", features.laundry ? `${laundryItems.length} seeded items` : "not selected"]
                 ] as const).map(([k, v]) => (
                   <div key={k} className="flex items-start justify-between gap-6 px-4 py-3 text-sm">

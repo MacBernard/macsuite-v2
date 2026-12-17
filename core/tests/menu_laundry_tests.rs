@@ -7,6 +7,7 @@ use macsuite_core::db::{
     charges_summary_impl, laundry_service_add_impl, laundry_service_delete_impl,
     laundry_service_update_impl, laundry_services_list_impl, menu_item_add_impl,
     menu_item_delete_impl, menu_item_update_impl, menu_items_list_impl,
+    setup_complete_impl,
 };
 use macsuite_core::{issue_session, now_utc, open_in_memory};
 use rusqlite::{params, Connection};
@@ -185,4 +186,63 @@ fn charges_summary_is_gated_and_counts_lagos_days() {
     assert!(err.contains("not allowed"), "reception must be refused: {err}");
     let err = charges_summary_impl(&conn, json!({ "category": "rooms" }), session(&conn, "manager")).unwrap_err();
     assert!(err.contains("Restaurant, Bar or Laundry"), "an unknown category must be refused: {err}");
+}
+
+/// Correction item 5 (Benedict, Dec 16 2026): starter menus seed at setup,
+/// following the laundry catalogue pattern (Benedict, Dec 13 2026): editable
+/// rates, seeded per feature, naira arriving from the wizard and landing as
+/// exact kobo. The seed must interplay with outlet scoping: a bartender sees
+/// only the bar's seeded rows.
+#[test]
+fn setup_seeds_the_starter_menus() {
+    let mut conn = db();
+    let payload = json!({
+        "profile": { "hotelName": "Seed Hotel" },
+        "features": { "restaurant": true, "laundry": true },
+        "staff": [{ "fullName": "M", "username": "manager", "role": "Manager", "password": "pw" }],
+        "menuItems": [
+            { "name": "Jollof rice", "category": "restaurant", "price": 4000 },
+            { "name": "Star lager", "category": "bar", "price": 1200 }
+        ],
+        "laundryItems": [{ "name": "T-shirt", "service": "Washing", "price": 300 }]
+    });
+    setup_complete_impl(&mut conn, payload).expect("setup completes");
+
+    let rows: Vec<(String, String, i64)> = conn
+        .prepare("SELECT name, category, price_kobo FROM menu_items ORDER BY category, name")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2, "the seed inserts one restaurant and one bar item: {rows:?}");
+    assert_eq!(rows[0], ("Star lager".to_string(), "bar".to_string(), 120_000));
+    assert_eq!(rows[1], ("Jollof rice".to_string(), "restaurant".to_string(), 400_000));
+
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM laundry_items", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "the laundry seed lands with its feature on");
+    let kobo: i64 = conn.query_row("SELECT price_kobo FROM laundry_items", [], |r| r.get(0)).unwrap();
+    assert_eq!(kobo, 30_000, "naira prices land as exact kobo");
+
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s9','Bar One','bartender','Bartender','x','2026-12-14T00:00:00Z')", []).unwrap();
+    let tok = session(&conn, "bartender");
+    let list = menu_items_list_impl(&conn, tok).expect("menu lists");
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 1, "the bartender's menu shows only the bar's seed: {list:?}");
+    assert_eq!(list[0]["name"], "Star lager");
+}
+
+#[test]
+fn setup_seeds_nothing_for_unticked_features() {
+    let mut conn = db();
+    let payload = json!({
+        "profile": { "hotelName": "Bare Hotel" },
+        "features": { "restaurant": false, "laundry": false },
+        "staff": [{ "fullName": "M", "username": "manager", "role": "Manager", "password": "pw" }]
+    });
+    setup_complete_impl(&mut conn, payload).expect("setup completes");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM menu_items", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "no menu seed without the restaurant feature");
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM laundry_items", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "no laundry seed without the laundry feature");
 }

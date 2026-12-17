@@ -53,6 +53,7 @@ export type ProfilePayload = {
   lockVendor: string; roomTypes?: { name: string; rateKobo: number }[];
   rooms?: { number: string; typeName: string }[]; staff?: { fullName: string; username: string; role: string }[];
   laundryItems?: { name: string; service: string; price: number }[];
+  menuItems?: { name: string; category: "restaurant" | "bar"; price: number }[];
 };
 
 export type DbInfo = { app: string; schema_version: string; node_id: string; sqlite_version: string };
@@ -205,6 +206,32 @@ export const LAUNDRY_SEED = [
   { name: "Blanket", service: "Washing", price: 1200 },
   { name: "Curtain", service: "Washing", price: 1000 },
   { name: "Bed sheet", service: "Washing and ironing", price: 500 }
+];
+
+export const RESTAURANT_SEED = [
+  { name: "Jollof rice", price: 4000 },
+  { name: "Fried rice", price: 4000 },
+  { name: "Spaghetti jollof", price: 3500 },
+  { name: "Grilled chicken", price: 6500 },
+  { name: "Peppered chicken", price: 5500 },
+  { name: "Chicken and chips", price: 5000 },
+  { name: "Goat pepper soup", price: 4500 },
+  { name: "Egusi and pounded yam", price: 5000 },
+  { name: "Fried plantain (dodo)", price: 1000 },
+  { name: "Moi moi", price: 800 }
+];
+
+export const BAR_SEED = [
+  { name: "Star lager", price: 1200 },
+  { name: "Heineken", price: 1500 },
+  { name: "Guinness Foreign Extra", price: 1200 },
+  { name: "Malta Guinness", price: 1000 },
+  { name: "Maltina", price: 1000 },
+  { name: "Coca-Cola", price: 500 },
+  { name: "Fanta Orange", price: 500 },
+  { name: "Sprite", price: 500 },
+  { name: "Eva water", price: 500 },
+  { name: "Tiger beer", price: 1000 }
 ];
 
 export const LOCK_VENDORS = [
