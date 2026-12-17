@@ -49,6 +49,16 @@ async function step(name, fn, budget = STEP_MS) {
     const msg = String(e.message || e);
     results.push(`FAIL ${name}: ${msg}${shotName}`);
     console.error(`FAIL  ${name}: ${msg}${shotName}`);
+  } finally {
+    // A failed step must never leave a drawer or toast overlay open: the
+    // next step then hangs on a click the overlay blocks and the whole run
+    // cascades (the Dec 17 13:55 WAT run). Escape is harmless when nothing
+    // is open, and the fail screenshot above is taken before this cleanup.
+    try {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Escape");
+    } catch {}
   }
 }
 
@@ -231,6 +241,58 @@ await step("diagnostics page", async () => {
 // ---- Benedict, Dec 17: the license gates bookings. No active
 // subscription, no new booking or reservation, however it is raised: the
 // drawer refuses with the renewal warning and nothing is created. ----
+
+await step("booking gate: no subscription, no booking", async () => {
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "CI Gate");
+  await fillField("Phone", "08099990000");
+  await fillField("State", "Gombe");
+  await page.getByRole("button", { name: /101 ·/ }).first().click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(1500);
+  const body = await page.locator("body").innerText();
+  if (!/subscription is not active/i.test(body))
+    throw new Error("saving a booking without an active subscription did not show the renewal warning");
+  await shot("booking-gate-refusal");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
+// ---- Benedict, Dec 17: licensing softened to month-level. Without an
+// active subscription the Accounting section still opens and its covered
+// months stay viewable; only adding new records and uncovered months stay
+// shut. The expired-license cases are covered by the Rust tests. ----
+await step("accounting opens without an active subscription", async () => {
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("accounting-opens-no-license");
+});
+
+// Developer generates a license code (that gate is covered by the Rust
+// tests); the CI login is a Manager, so this step proves acceptance on the
+// real exe: the code is typed in, the license activates, and the licenses
+// table shows the modules it activated. ----
+await step("license acceptance", async () => {
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await page.waitForTimeout(400);
+  await fillField("License code", LICENSE_CODE);
+  await shot("license-form");
+  await page.getByRole("button", { name: "Activate license" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("license-activated");
+  const body = await page.locator("body").innerText();
+  if (!/License activated/i.test(body))
+    throw new Error("accepting the license code did not activate the licensed modules");
+  if (!/Restaurant, Bar, Laundry/.test(body))
+    throw new Error("the licenses table does not show the activated modules");
+});
+
 // ---- Item 8 (Benedict, Dec 17 2026): the stay carries its party and the
 // guest chart carries the guest's contact, ID and preferences. Self-contained:
 // its own reservation on room 201, checked in, one companion linked from the
@@ -313,57 +375,6 @@ await step("scan id: file capture on the guest profile", async () => {
   await shot("scan-id-reopened");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
-});
-
-await step("booking gate: no subscription, no booking", async () => {
-  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
-  await page.waitForTimeout(600);
-  await page.getByRole("button", { name: "New booking" }).first().click();
-  await page.waitForTimeout(600);
-  await page.locator("select").first().selectOption("reservation");
-  await fillField("Full name", "CI Gate");
-  await fillField("Phone", "08099990000");
-  await fillField("State", "Gombe");
-  await page.getByRole("button", { name: /101 ·/ }).first().click();
-  await page.waitForTimeout(300);
-  await page.getByRole("button", { name: "Save booking" }).first().click();
-  await page.waitForTimeout(1500);
-  const body = await page.locator("body").innerText();
-  if (!/subscription is not active/i.test(body))
-    throw new Error("saving a booking without an active subscription did not show the renewal warning");
-  await shot("booking-gate-refusal");
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(400);
-});
-
-// Developer generates a license code (that gate is covered by the Rust
-// tests); the CI login is a Manager, so this step proves acceptance on the
-// real exe: the code is typed in, the license activates, and the licenses
-// table shows the modules it activated. ----
-await step("license acceptance", async () => {
-  await page.getByRole("button", { name: "Administrator" }).first().click();
-  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
-  await page.waitForTimeout(400);
-  await fillField("License code", LICENSE_CODE);
-  await shot("license-form");
-  await page.getByRole("button", { name: "Activate license" }).first().click();
-  await page.waitForTimeout(1200);
-  await shot("license-activated");
-  const body = await page.locator("body").innerText();
-  if (!/License activated/i.test(body))
-    throw new Error("accepting the license code did not activate the licensed modules");
-  if (!/Restaurant, Bar, Laundry/.test(body))
-    throw new Error("the licenses table does not show the activated modules");
-});
-
-// ---- Benedict, Dec 17: licensing softened to month-level. Without an
-// active subscription the Accounting section still opens and its covered
-// months stay viewable; only adding new records and uncovered months stay
-// shut. The expired-license cases are covered by the Rust tests. ----
-await step("accounting opens without an active subscription", async () => {
-  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
-  await shot("accounting-opens-no-license");
 });
 
 // ---- New booking, created in the UI ----
