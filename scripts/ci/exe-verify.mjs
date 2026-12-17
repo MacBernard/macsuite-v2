@@ -158,6 +158,9 @@ await step("setup: rooms", async () => {
   await page.getByPlaceholder("Room number").last().fill("102");
   await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
   await page.getByPlaceholder("Room number").last().fill("103");
+  // A fourth room for the item-8 party step, which books room 201.
+  await page.getByRole("button", { name: "+ Room", exact: true }).first().click();
+  await page.getByPlaceholder("Room number").last().fill("201");
   await shot("setup-rooms");
   await page.getByRole("button", { name: "Continue" }).first().click();
 });
