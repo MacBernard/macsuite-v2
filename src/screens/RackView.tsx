@@ -145,6 +145,19 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
 
   // Column index lookup for the drop target.
   const colIndex = useMemo(() => new Map<string, number>((grid?.dates ?? []).map((d, i) => [d, i])), [grid]);
+  // Upcoming reservation arrivals (Benedict, Dec 17 list 6 item 1): the
+  // arrival date of a reservation made for a future day glows orange on
+  // the date strip, so the calendar itself announces what is coming.
+  const arrivalDates = useMemo(() => {
+    const s = new Set<string>();
+    if (!grid) return s;
+    for (const row of grid.rows) {
+      for (const sp of row.spans) {
+        if (sp.status === "reserved" && sp.checkIn >= today) s.add(sp.checkIn);
+      }
+    }
+    return s;
+  }, [grid, today]);
 
   // Where each stay sits on its row, clamped to the visible window: the
   // bars and the drag geometry both read from this. Stays that began
@@ -428,8 +441,9 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                   <tr>
                     <th className="sticky left-0 z-10 border-b border-border bg-surface px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted">Room</th>
                     {grid.dates.map((d, i) => (
-                      <th key={d} className={`border-b border-border px-1 py-1.5 text-center font-medium ${d === today ? "bg-brand-soft text-brand-text" : "text-muted"}`}>
+                      <th key={d} title={arrivalDates.has(d) ? "Reservation arrival" : undefined} className={`border-b border-border px-1 py-1.5 text-center font-medium ${d === today ? "bg-brand-soft text-brand-text" : arrivalDates.has(d) ? "bg-reserved/25 text-reserved" : "text-muted"}`}>
                         {dateLabel(d)}
+                        {arrivalDates.has(d) && d !== today && <span className="mx-auto mt-0.5 block h-1 w-1 rounded-full bg-reserved" aria-hidden="true" />}
                       </th>
                     ))}
                   </tr>
