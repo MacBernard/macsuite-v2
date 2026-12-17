@@ -56,7 +56,8 @@ function Kpi({ label, value, sub }: { label: string; value: string | number; sub
 
 // A Housekeeping sign-in works the task list but not the management controls:
 // creating tasks and assigning staff stay with the desk roles (correction
-// list #4 item 1); the backend refuses them regardless.
+// list #4 item 1); the backend refuses them regardless. Item 9: the assign
+// pool is the housekeeping staff only, on the tab and in the backend.
 export default function Housekeeping({ role }: { role: string }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -173,7 +174,7 @@ export default function Housekeeping({ role }: { role: string }) {
                     onChange={e => act(() => housekeepingAssign(t.id, e.target.value))}
                   >
                     <option value="">Unassigned</option>
-                    {staff.map(s => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+                    {staff.filter(s => s.role === "Housekeeping").map(s => <option key={s.id} value={s.id}>{s.fullName}</option>)}
                   </Select>
                 ) : (
                   <span className="text-sm text-muted">{t.assignee || "Unassigned"}</span>

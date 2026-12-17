@@ -135,6 +135,7 @@ fn seed(conn: &Connection) {
     }
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s2','Reception One','reception','Reception','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('sh1','Room Care','roomcare','Housekeeping','x','2026-12-14T00:00:00Z')", []).unwrap();
     // The subscription gate (correction item 2) must not block the sweep
     // or the accountant: the test hotel carries an accounting license
     // accepted long ago, perpetual, so every month of the books is covered.
@@ -299,7 +300,9 @@ fn sweep(conn: &mut Connection) {
     let tasks = hk.as_array().unwrap();
     assert!(!tasks.is_empty(), "check-out opens a clean task");
     let tid = tasks[0]["id"].as_str().unwrap().to_string();
-    housekeeping_assign_impl(conn, tid.clone(), "s2".into(), tok.clone()).expect("assign");
+    housekeeping_assign_impl(conn, tid.clone(), "sh1".into(), tok.clone()).expect("assign to housekeeping staff");
+    let wrong_pool = housekeeping_assign_impl(conn, tid.clone(), "s2".into(), tok.clone());
+    assert!(wrong_pool.is_err(), "assigning outside the housekeeping roster must refuse");
     housekeeping_set_status_impl(conn, tid.clone(), "in_progress".into(), tok.clone()).expect("start");
     housekeeping_set_status_impl(conn, tid.clone(), "done".into(), tok.clone()).expect("done returns the room to service");
     housekeeping_create_impl(conn, json!({"roomId": "r101", "task": "maintenance", "notes": "AC check"}), tok.clone()).expect("create task");

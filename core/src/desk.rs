@@ -1973,12 +1973,15 @@ pub fn housekeeping_set_status_impl(conn: &mut Connection, id: String, status: S
 
 pub fn housekeeping_assign_impl(conn: &mut Connection, id: String, staff_id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
-    let exists: Option<String> = conn
-        .query_row("SELECT id FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
+    // Item 9 (Benedict, Dec 17 2026): the manager assigns tasks to
+    // housekeepers; other roles are not on the servicing roster.
+    let role: String = conn
+        .query_row("SELECT role FROM staff WHERE id = ?1", params![staff_id], |r| r.get(0))
         .optional()
-        .map_err(|e| e.to_string())?;
-    if exists.is_none() {
-        return Err("Staff member not found".into());
+        .map_err(|e| e.to_string())?
+        .ok_or("Staff member not found".to_string())?;
+    if role != "Housekeeping" {
+        return Err("Tasks are assigned to housekeeping staff".into());
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     tx.execute(

@@ -1444,6 +1444,8 @@ await step("administrator map: manager sees staff and hotel details, never rooms
 // view-only, works the housekeeping tab without the management controls,
 // and the room marks stay live. ----
 await step("housekeeping role: task list and room marks, everything else view-only", async () => {
+  let completedRoom = null;
+  let restored = false;
   try {
     // Mint the account from the Administrator screen the manager is on.
     await page.getByRole("button", { name: "Add staff" }).first().click();
@@ -1483,6 +1485,17 @@ await step("housekeeping role: task list and room marks, everything else view-on
     if (newTask !== 0) throw new Error("the New task control must not appear on a housekeeper's housekeeping tab");
     const selects = await page.locator("select").count();
     if (selects !== 0) throw new Error(`the assignee dropdown must not appear on a housekeeper's housekeeping tab (${selects} select found)`);
+    // Item 9 (Benedict's call, Dec 17 08:01 WAT): the housekeeper works task
+    // completion on their own housekeeping tab, never the rack grid. The
+    // marks-liveness assert is no longer parked: completing a clean task here
+    // must flip the room's mark live, read from the desk's rack once the
+    // manager session restores in the finally below.
+    const workRow = page.locator("tbody tr", { has: page.getByRole("button", { name: "Complete" }) }).filter({ hasText: "Clean" }).first();
+    if ((await workRow.count()) === 0) throw new Error("the housekeeping tab shows no pending clean task the housekeeper can complete");
+    const workRoom = (await workRow.locator("td").first().innerText()).trim().split("\n")[0];
+    await workRow.getByRole("button", { name: "Complete" }).click();
+    await page.getByText("Done", { exact: true }).first().waitFor({ timeout: 8000 });
+    completedRoom = workRoom;
     // Everywhere else the gate renders the screen view-only: interactive
     // controls refuse the pointer, the room status marks stay live.
     await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
@@ -1499,10 +1512,9 @@ await step("housekeeping role: task list and room marks, everything else view-on
     });
     if (!gate.gated) throw new Error("the rack page on a housekeeping sign-in must render inside the view-only gate");
     if (gate.dead < 1) throw new Error("the view-only gate must disable at least one control on the rack page");
-    // Where the housekeeper works the room marks (the rack itself or only
-  // the housekeeping tab) is Benedict's call, asked 17 Dec 00:22 WAT and
-  // still open: until it lands the marks-liveness assertion is parked, not
-  // enforced; the gate and dead-control checks above still hold.
+    // The marks-liveness assert lives in the finally below, on the desk's
+    // rack, once the manager session restores (item 9: the housekeeper works
+    // the tab, the desk reads the mark).
   } finally {
     // The steps after this one read from the desk: restore the manager
     // session even when this step fails, so one failure does not cascade.
@@ -1515,7 +1527,27 @@ await step("housekeeping role: task list and room marks, everything else view-on
       await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
       await page.waitForTimeout(800);
       await shot("housekeeping-manager-back");
+      restored = true;
     } catch { /* best effort: the step's own failure is the one to report */ }
+    if (restored && completedRoom) {
+      await page.waitForTimeout(600);
+      await shot("housekeeping-mark-live");
+      const card = await page.locator("main .grid > div").filter({ has: page.getByText(completedRoom, { exact: true }) }).first().innerText();
+      const flat = card.replace(/\s+/g, " ");
+      if (!/available|ready/i.test(flat))
+        throw new Error(`completing the clean task on the housekeeping tab left room ${completedRoom} reading "${flat.slice(0, 60)}" on the desk rack; the mark must go live (item 9)`);
+      // The assign pool is the housekeeping staff only (item 9): on the
+      // manager's own tab the dropdown lists no reception or service staff.
+      await page.getByRole("button", { name: "Housekeeping", exact: true }).first().click();
+      await page.getByText("Housekeeping", { exact: true }).first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(600);
+      await shot("housekeeping-assign-pool");
+      const pool = (await page.locator("select").first().locator("option").allInnerTexts()).slice(1);
+      if (pool.some(t => /Test Receptionist|Test Waiter|Test Bartender/i.test(t)))
+        throw new Error(`the assign pool lists staff outside housekeeping: ${pool.join(", ")} (item 9)`);
+      if (!pool.some(t => /Test Housekeeper/i.test(t)))
+        throw new Error(`the assign pool is missing the housekeeping staff (got ${pool.join(", ") || "nothing"})`);
+    }
   }
 }, 120000);
 
