@@ -1699,7 +1699,7 @@ await step("records separated: the bartender sees only the bar's records", async
     // The item grid only renders inside an open docket, so open one on the
     // bar outlet and check the menu carries the bar's item and not the
     // restaurant's.
-    await page.getByRole("button", { name: "Order", exact: true }).first().click();
+    await page.getByRole("button", { name: "order", exact: true }).first().click();
     await page.waitForTimeout(600);
     await page.getByRole("button", { name: "Open docket" }).first().click();
     let grid = "";
