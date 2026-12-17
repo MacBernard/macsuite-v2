@@ -1685,9 +1685,8 @@ await step("records separated: the bartender sees only the bar's records", async
     await page.getByRole("button", { name: "Sign in" }).first().click();
     await page.getByText("POS").first().waitFor({ timeout: 30000 });
     await page.waitForTimeout(1000);
-    body = await page.locator("body").innerText();
-    if (!/Star lager/.test(body)) throw new Error("the bartender's item grid does not show the bar item");
-    if (/Jollof rice CI/.test(body)) throw new Error("the bartender's item grid shows the restaurant's item");
+    // The bartender's Records first, while only the manager's paid bar docket
+    // exists: the bar's rows only.
     await page.getByRole("button", { name: /records/i }).first().click();
     await page.waitForTimeout(1000);
     body = await page.locator("body").innerText();
@@ -1696,6 +1695,21 @@ await step("records separated: the bartender sees only the bar's records", async
     if (!/Point of Sale/.test(body)) throw new Error("the bartender's records do not show the bar's payment");
     const docketRows = await page.locator("table:visible").first().locator("tbody tr").count();
     if (docketRows !== 1) throw new Error(`the bartender's records should list exactly the bar's 1 docket, shows ${docketRows}`);
+    await shot("records-separated-bartender-records");
+    // The item grid only renders inside an open docket, so open one on the
+    // bar outlet and check the menu carries the bar's item and not the
+    // restaurant's.
+    await page.getByRole("button", { name: "Order", exact: true }).first().click();
+    await page.waitForTimeout(600);
+    await page.getByRole("button", { name: "Open docket" }).first().click();
+    let grid = "";
+    for (let i = 0; i < 16; i++) {
+      await page.waitForTimeout(500);
+      grid = await page.locator("body").innerText();
+      if (/Star lager/.test(grid)) break;
+    }
+    if (!/Star lager/.test(grid)) throw new Error("the bartender's item grid does not show the bar item");
+    if (/Jollof rice CI/.test(grid)) throw new Error("the bartender's item grid shows the restaurant's item");
     await shot("records-separated-bartender");
   } finally {
     // Leave the desk signed back in even when this step fails, so one
