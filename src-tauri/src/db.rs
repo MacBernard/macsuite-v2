@@ -2,7 +2,29 @@
 //! `macsuite-core` crate (core/), which compiles and tests without Tauri
 //! anywhere (Benedict's standard, Dec 15 2026).
 pub use macsuite_core::db::*;
+use macsuite_core::reports::{daily_sales_analysis_impl, stock_analysis_impl, stock_entry_add_impl, stock_movements_list_impl};
 use serde_json::Value;
+
+#[tauri::command]
+pub fn stock_entry_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    stock_entry_add_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn stock_movements_list(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    stock_movements_list_impl(&conn, payload, token)
+}
+#[tauri::command]
+pub fn stock_analysis(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    stock_analysis_impl(&conn, payload, token)
+}
+#[tauri::command]
+pub fn daily_sales_analysis(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    daily_sales_analysis_impl(&conn, payload, token)
+}
 
 #[tauri::command]
 pub fn db_info(db: tauri::State<Db>) -> CmdResult<Value> {

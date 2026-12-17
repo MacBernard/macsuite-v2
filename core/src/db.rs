@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "9";
+pub const SCHEMA_VERSION: &str = "10";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -148,8 +148,18 @@ CREATE TABLE IF NOT EXISTS laundry_items (
 -- (restaurant, bar) with their prices, so the desk picks instead of typing.
 CREATE TABLE IF NOT EXISTS menu_items (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'restaurant', price_kobo INTEGER NOT NULL DEFAULT 0,
+  reorder_level INTEGER NOT NULL DEFAULT 0,
   __SYNC
 );
+-- Tier prices (item 11): an item can carry per-tier prices with
+-- client-named tiers (Majestic: Club Price / Lounge Price / Joint Price);
+-- an item with no tier rows sells at its base price.
+CREATE TABLE IF NOT EXISTS menu_item_prices (
+  id TEXT PRIMARY KEY, menu_item_id TEXT NOT NULL REFERENCES menu_items(id),
+  tier TEXT NOT NULL, price_kobo INTEGER NOT NULL,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_menu_item_prices_item ON menu_item_prices(menu_item_id);
 CREATE TABLE IF NOT EXISTS memos (
   id TEXT PRIMARY KEY, body TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', created_at TEXT
 );
@@ -234,6 +244,7 @@ CREATE TABLE IF NOT EXISTS pos_dockets (
   booking_id TEXT REFERENCES bookings(id), order_type TEXT NOT NULL,
   room_id TEXT, room_number TEXT NOT NULL DEFAULT '',
   guest_name TEXT NOT NULL DEFAULT '',
+  service_point TEXT NOT NULL DEFAULT '',
   discount_pct INTEGER NOT NULL DEFAULT 0,
   subtotal_kobo INTEGER NOT NULL DEFAULT 0,
   discount_kobo INTEGER NOT NULL DEFAULT 0,
@@ -258,6 +269,18 @@ CREATE TABLE IF NOT EXISTS pos_payments (
   __SYNC
 );
 CREATE INDEX IF NOT EXISTS ix_pos_payments_docket ON pos_payments(docket_id);
+-- The stock ledger (item 11): every change to an item's stock is a dated
+-- movement. Opening counts, new stock from the store, exceptions and
+-- corrections are ledger rows; items sold derive from POS docket lines.
+CREATE TABLE IF NOT EXISTS stock_movements (
+  id TEXT PRIMARY KEY, menu_item_id TEXT NOT NULL REFERENCES menu_items(id),
+  day TEXT NOT NULL, qty INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT 'new_stock', note TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '', created_at TEXT,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_stock_movements_item ON stock_movements(menu_item_id);
+CREATE INDEX IF NOT EXISTS ix_stock_movements_day ON stock_movements(day);
 CREATE TABLE IF NOT EXISTS licenses (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE,
   modules TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
@@ -428,6 +451,11 @@ impl Db {
         let _ = conn.execute("ALTER TABLE payments ADD COLUMN forfeited_day TEXT NOT NULL DEFAULT ''", []);
         // The RC number prints on the letterhead of every client document.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
+        // Item 11: the stock ledger and the daily reports. Existing items
+        // gain a reorder level; existing dockets gain the table or service
+        // point text the sales analysis prints.
+        let _ = conn.execute("ALTER TABLE menu_items ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE pos_dockets ADD COLUMN service_point TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN hotel_stamp TEXT NOT NULL DEFAULT ''", []);
@@ -1024,23 +1052,67 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
         _ => (String::new(), String::new()),
     };
     let mut stmt = conn
-        .prepare("SELECT id, name, category, price_kobo FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
+        .prepare("SELECT id, name, category, price_kobo, COALESCE(reorder_level, 0) FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
         .map_err(|e| e.to_string())?;
-    let items: Vec<Value> = stmt
+    let mut items: Vec<Value> = stmt
         .query_map(params![cat_a, cat_b], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "name": r.get::<_, String>(1)?,
                 "category": r.get::<_, String>(2)?,
                 "priceKobo": r.get::<_, i64>(3)?,
+                "reorderLevel": r.get::<_, i64>(4)?,
             }))
         })
         .map_err(|e| e.to_string())?
         .map(|r| r.map_err(|e| e.to_string()))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    // Tier prices (item 11): attach each item's client-named tiers.
+    let mut tstmt = conn
+        .prepare("SELECT menu_item_id, tier, price_kobo FROM menu_item_prices WHERE deleted_at IS NULL ORDER BY tier")
+        .map_err(|e| e.to_string())?;
+    let tiers: Vec<(String, String, i64)> = tstmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    for item in items.iter_mut() {
+        let id = item["id"].as_str().unwrap_or("").to_string();
+        let mine: Vec<Value> = tiers
+            .iter()
+            .filter(|(mid, _, _)| *mid == id)
+            .map(|(_, tier, price)| json!({ "tier": tier, "priceKobo": price }))
+            .collect();
+        item["tiers"] = json!(mine);
+    }
     Ok(Value::Array(items))
 }
 
+
+/// Write an item's tier prices (item 11): the tiers array replaces every
+/// tier row the item carries, so an empty array clears them. Each tier is
+/// client-named (Majestic: Club Price / Lounge Price / Joint Price) and
+/// carries its own kobo price.
+fn write_tiers(tx: &rusqlite::Transaction, item_id: &str, tiers: &Vec<Value>, now: &str) -> Result<(), String> {
+    tx.execute("DELETE FROM menu_item_prices WHERE menu_item_id = ?1", params![item_id])
+        .map_err(|e| e.to_string())?;
+    for t in tiers {
+        let tier = t.get("tier").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let kobo = t.get("priceKobo").and_then(|v| v.as_i64()).unwrap_or(0);
+        if tier.is_empty() {
+            return Err("Every tier needs a name.".into());
+        }
+        if kobo <= 0 {
+            return Err("A tier price must be greater than zero.".into());
+        }
+        tx.execute(
+            "INSERT INTO menu_item_prices (id, menu_item_id, tier, price_kobo, updated_at, rev, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)",
+            params![uuid_v7(), item_id, tier, kobo, now, node_id(tx)],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 
 pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     // Prices are rate-bearing configuration: the Administrator, the Manager
@@ -1086,6 +1158,18 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
             id
         }
     };
+    // Tier prices and the reorder level (item 11), when the payload
+    // carries them; left out means leave what is stored alone.
+    if let Some(tiers) = payload.get("tiers").and_then(|v| v.as_array()) {
+        write_tiers(&tx, &id, tiers, &now)?;
+    }
+    if let Some(rl) = payload.get("reorderLevel").and_then(|v| v.as_i64()) {
+        if rl < 0 {
+            return Err("The reorder level cannot be negative.".into());
+        }
+        tx.execute("UPDATE menu_items SET reorder_level = ?2 WHERE id = ?1", params![id, rl])
+            .map_err(|e| e.to_string())?;
+    }
     audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
         None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -1131,6 +1215,19 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
         params![id, name, category, price_kobo, now_utc()],
     )
     .map_err(|e| e.to_string())?;
+    // Tier prices and the reorder level (item 11), when the payload
+    // carries them; left out means leave what is stored alone.
+    let now2 = now_utc();
+    if let Some(tiers) = payload.get("tiers").and_then(|v| v.as_array()) {
+        write_tiers(&tx, &id, tiers, &now2)?;
+    }
+    if let Some(rl) = payload.get("reorderLevel").and_then(|v| v.as_i64()) {
+        if rl < 0 {
+            return Err("The reorder level cannot be negative.".into());
+        }
+        tx.execute("UPDATE menu_items SET reorder_level = ?2 WHERE id = ?1", params![id, rl])
+            .map_err(|e| e.to_string())?;
+    }
     audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "id": id, "name": name, "category": category, "priceKobo": price_kobo }))
@@ -1509,10 +1606,20 @@ pub fn laundry_service_delete_impl(conn: &mut Connection, id: String, token: Str
 pub fn menu_item_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    // An item with stock history stays: the ledger must not lose the
+    // movements that already name it (item 11).
+    let moved: i64 = tx
+        .query_row("SELECT COUNT(*) FROM stock_movements WHERE menu_item_id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if moved > 0 {
+        return Err("This item already carries stock movements; it cannot be deleted.".into());
+    }
     let n = tx.execute("DELETE FROM menu_items WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
     if n == 0 {
         return Err("Menu item not found".into());
     }
+    tx.execute("DELETE FROM menu_item_prices WHERE menu_item_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "menu_item.delete", "menu_item", &id, "", None, None)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))

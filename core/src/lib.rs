@@ -9,6 +9,7 @@ pub mod db;
 pub mod desk;
 pub mod locks;
 pub mod pos;
+pub mod reports;
 pub mod sync;
 
 pub use db::*;

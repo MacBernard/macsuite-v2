@@ -193,7 +193,7 @@ fn schema_v7_database_migrates_and_pos_tables_exist() {
     let _db = Db::open(&path).unwrap();
     let c = Connection::open(&path).unwrap();
     let v: String = c.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "9");
+    assert_eq!(v, "10");
     let n: i64 = c
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('pos_dockets','pos_docket_items','pos_payments')",

@@ -282,7 +282,7 @@ pub fn docket_json(conn: &Connection, id: &str) -> Result<Value, String> {
         .query_row(
             "SELECT division, docket_no, customer_type, order_type, COALESCE(booking_id,''), COALESCE(room_id,''),
                     room_number, guest_name, status, discount_pct, subtotal_kobo, discount_kobo, total_kobo,
-                    created_by, created_at, COALESCE(paid_at,''), void_reason
+                    created_by, created_at, COALESCE(paid_at,''), void_reason, COALESCE(service_point,'')
              FROM pos_dockets WHERE id = ?1 AND deleted_at IS NULL",
             params![id],
             |r| {
@@ -305,6 +305,7 @@ pub fn docket_json(conn: &Connection, id: &str) -> Result<Value, String> {
                     "createdAt": r.get::<_, String>(14)?,
                     "paidAt": r.get::<_, String>(15)?,
                     "voidReason": r.get::<_, String>(16)?,
+                    "servicePoint": r.get::<_, String>(17)?,
                 }))
             },
         )
@@ -395,6 +396,12 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
     if order_type != "dine_in" && order_type != "room_service" {
         return Err("Order type must be Dine-in or Room service".into());
     }
+    // The table or service point the receipt prints (item 11): free text
+    // the desk types for a dine-in table, the room number for room service.
+    let mut service_point = payload["servicePoint"].as_str().unwrap_or("").trim().to_string();
+    if service_point.chars().count() > 60 {
+        return Err("The table or service point is too long.".into());
+    }
     let mut booking_id = payload["bookingId"].as_str().unwrap_or("").to_string();
     let mut room_id = payload["roomId"].as_str().unwrap_or("").to_string();
     let mut room_number = String::new();
@@ -435,6 +442,9 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
             let Some(number) = ok else {
                 return Err("That room is not part of this booking".into());
             };
+            if service_point.is_empty() {
+                service_point = format!("Room {}", number);
+            }
             room_number = number;
         }
     } else {
@@ -472,8 +482,8 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
     let did = uuid_v7();
     tx.execute(
         "INSERT INTO pos_dockets (id, docket_no, division, customer_type, booking_id, order_type, room_id, room_number,
-                                  guest_name, discount_pct, status, created_by, created_at, updated_at, rev, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, 'open', ?10, ?11, ?11, 1, ?12)",
+                                  guest_name, service_point, discount_pct, status, created_by, created_at, updated_at, rev, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 'open', ?11, ?12, ?12, 1, ?13)",
         params![
             did,
             docket_no,
@@ -484,6 +494,7 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
             if room_id.is_empty() { None } else { Some(room_id) },
             room_number,
             guest_name,
+            service_point,
             actor,
             now,
             node_id(&tx)
