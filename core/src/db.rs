@@ -614,11 +614,13 @@ const ADMIN_ROLES: [&str; 1] = ["Administrator"];
 /// Who may read the menu items: the desk and the service roles inside the
 /// POS (correction list #4 item 4); each service role sees only its own
 /// outlets' items.
-pub const MENU_READ_ROLES: [&str; 9] = [
+pub const MENU_READ_ROLES: [&str; 10] = [
     "Administrator", "Manager", "Accountant", "Reception", "Developer",
-    "Waiter", "Cashier", "Bartender", "Laundry attendant",
+    "Waiter", "Cashier", "Bartender", "Laundry attendant", "Stock keeper",
 ];
-const MENU_SERVICE_ROLES: [&str; 3] = ["Administrator", "Manager", "Developer"];
+// Correction list #6 item 7 (Benedict, Dec 17 2026): the storekeeper joins
+// the menu and laundry management, working it inside each outlet's own tab.
+const MENU_SERVICE_ROLES: [&str; 4] = ["Administrator", "Manager", "Developer", "Stock keeper"];
 
 /// Who may write the desk memo (correction list #4 item 6): the desk roles
 /// the rack is a working page for. Housekeeping's rack access is view-only
@@ -1086,6 +1088,37 @@ pub fn room_type_add_impl(conn: &mut Connection, name: String, rate_kobo: i64, t
         .map_err(|e| e.to_string())?,
     };
     audit(&tx, &actor, "room_type.upsert", "room_type", &name, "", None, Some(&json!({ "name": name, "rateKobo": rate_kobo })))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
+/// Edit one room type by id: rename it or change its rate (Benedict, Dec 17
+/// 2026, correction list #6 item 6: rooms management under the Administrator
+/// adds rooms AND changes rates, not only new ones).
+pub fn room_type_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let name = payload["name"].as_str().unwrap_or("").trim().to_string();
+    let rate_kobo = payload["rateKobo"].as_i64().unwrap_or(0);
+    if id.is_empty() { return Err("Room type not found".into()); }
+    if name.is_empty() { return Err("Give the room type a name".into()); }
+    if rate_kobo <= 0 { return Err("The rate must be greater than zero.".into()); }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let exists: i64 = tx
+        .query_row("SELECT COUNT(*) FROM room_types WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists == 0 { return Err("Room type not found".into()); }
+    let dup: i64 = tx
+        .query_row("SELECT COUNT(*) FROM room_types WHERE name = ?1 AND id != ?2 AND deleted_at IS NULL", params![name, id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if dup > 0 { return Err("Another room type already carries this name.".into()); }
+    tx.execute(
+        "UPDATE room_types SET name = ?2, rate_kobo = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+        params![id, name, rate_kobo, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "room_type.update", "room_type", &id, "", None, Some(&json!({ "name": name, "rateKobo": rate_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1965,6 +1998,41 @@ pub fn room_add_impl(conn: &mut Connection, number: String, type_name: String, t
     )
     .map_err(|e| e.to_string())?;
     audit(&tx, &actor, "room.add", "room", &number, "", None, Some(&json!({ "number": number, "typeName": type_name })))?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Edit one room by id: renumber it or move it to another type (correction
+/// list #6 item 6). The room's id is stable, so bookings, charges and
+/// housekeeping history keep pointing at the same room.
+pub fn room_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &ADMIN_ROLES)?;
+    let id = payload["id"].as_str().unwrap_or("").to_string();
+    let number = payload["number"].as_str().unwrap_or("").trim().to_string();
+    let type_name = payload["typeName"].as_str().unwrap_or("").trim().to_string();
+    if id.is_empty() { return Err("Room not found".into()); }
+    if number.is_empty() { return Err("Give the room a number".into()); }
+    if type_name.is_empty() { return Err("Pick the room's type".into()); }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let exists: i64 = tx
+        .query_row("SELECT COUNT(*) FROM rooms WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if exists == 0 { return Err("Room not found".into()); }
+    let tid: String = tx
+        .query_row("SELECT id FROM room_types WHERE name = ?1 AND deleted_at IS NULL", params![type_name], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Room type not found".to_string())?;
+    let dup: i64 = tx
+        .query_row("SELECT COUNT(*) FROM rooms WHERE number = ?1 AND id != ?2 AND deleted_at IS NULL", params![number, id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if dup > 0 { return Err("Another room already carries this number.".into()); }
+    tx.execute(
+        "UPDATE rooms SET number = ?2, type_id = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+        params![id, number, tid, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(&tx, &actor, "room.update", "room", &id, "", None, Some(&json!({ "number": number, "typeName": type_name })))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }

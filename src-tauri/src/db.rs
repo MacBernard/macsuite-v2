@@ -86,6 +86,17 @@ pub fn room_type_add(db: tauri::State<Db>, name: String, rate_kobo: i64, token: 
     let mut conn = db.0.lock().unwrap();
     room_type_add_impl(&mut conn, name, rate_kobo, token)
 }
+
+#[tauri::command]
+pub fn room_type_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    room_type_update_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn room_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    room_update_impl(&mut conn, payload, token)
+}
 #[tauri::command]
 pub fn menu_items_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();

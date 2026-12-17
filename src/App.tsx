@@ -252,9 +252,9 @@ export default function App() {
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
-          {nav === "restaurant" && <ServiceDashboard kind="restaurant" />}
-          {nav === "bar" && <ServiceDashboard kind="bar" />}
-          {nav === "laundry" && <ServiceDashboard kind="laundry" />}
+          {nav === "restaurant" && <ServiceDashboard kind="restaurant" role={role} />}
+          {nav === "bar" && <ServiceDashboard kind="bar" role={role} />}
+          {nav === "laundry" && <ServiceDashboard kind="laundry" role={role} />}
           {nav === "pos" && <PosScreen role={role} />}
       {nav === "stock" && <StockScreen />}
         </main>

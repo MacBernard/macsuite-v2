@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { qtyToneClass } from "../lib/stock";
-import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, stockEntryAdd, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, stockEntryAdd, roomAdd, roomTypeAdd, roomTypeUpdate, roomUpdate, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -70,6 +70,10 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [typeRate, setTypeRate] = useState("");
   const [newRoomNumber, setNewRoomNumber] = useState("");
   const [newRoomType, setNewRoomType] = useState("");
+  // Correction list #6 item 6: editing existing room types (name and rate)
+  // and rooms (number and type), not only adding new ones.
+  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -197,8 +201,14 @@ export default function Administrator({ role, onOpenHotelDetails }: {
     if (!typeName.trim()) { setError("Give the room type a name"); return; }
     if (!(naira > 0)) { setError("Give the room type a rate in naira"); return; }
     try {
-      await roomTypeAdd(typeName.trim(), Math.round(naira * 100));
-      setNotice(`Room type ${typeName.trim()} added`);
+      if (editingTypeId) {
+        await roomTypeUpdate({ id: editingTypeId, name: typeName.trim(), rateKobo: Math.round(naira * 100) });
+        setNotice(`Room type ${typeName.trim()} updated`);
+        setEditingTypeId(null);
+      } else {
+        await roomTypeAdd(typeName.trim(), Math.round(naira * 100));
+        setNotice(`Room type ${typeName.trim()} added`);
+      }
       setTypeName("");
       setTypeRate("");
       await loadRooms();
@@ -207,17 +217,33 @@ export default function Administrator({ role, onOpenHotelDetails }: {
     }
   };
 
+  const openTypeEdit = (t: { id: string; name: string; rate: number }) => {
+    setEditingTypeId(t.id); setTypeName(t.name); setTypeRate(String(t.rate / 100));
+    setNotice(""); setError("");
+  };
+
   const saveNewRoom = async () => {
     if (!newRoomNumber.trim()) { setError("Give the room a number"); return; }
     if (!newRoomType) { setError("Pick the room's type"); return; }
     try {
-      await roomAdd(newRoomNumber.trim(), newRoomType);
-      setNotice(`Room ${newRoomNumber.trim()} added`);
+      if (editingRoomId) {
+        await roomUpdate({ id: editingRoomId, number: newRoomNumber.trim(), typeName: newRoomType });
+        setNotice(`Room ${newRoomNumber.trim()} updated`);
+        setEditingRoomId(null);
+      } else {
+        await roomAdd(newRoomNumber.trim(), newRoomType);
+        setNotice(`Room ${newRoomNumber.trim()} added`);
+      }
       setNewRoomNumber("");
       await loadRooms();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const openRoomEdit = (r: { id: string; number: string; typeName: string }) => {
+    setEditingRoomId(r.id); setNewRoomNumber(r.number); setNewRoomType(r.typeName);
+    setNotice(""); setError("");
   };
 
   // ---- Benedict's correction items 4 and 5 (Dec 16 2026): the restaurant
@@ -428,7 +454,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           </div>
           <DataTable>
             <thead>
-              <tr><Th>Room type</Th><Th>Rate per night</Th><Th>Rooms</Th></tr>
+              <tr><Th>Room type</Th><Th>Rate per night</Th><Th>Rooms</Th><Th></Th></tr>
             </thead>
             <tbody>
               {types.map((t) => (
@@ -436,21 +462,29 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                   <Td>{t.name}</Td>
                   <Td>₦{(t.rate / 100).toLocaleString()}</Td>
                   <Td>{hotelRooms.filter((r) => r.typeName === t.name).length}</Td>
+                  <Td><button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openTypeEdit(t)}>Edit</button></Td>
                 </tr>
               ))}
               {types.length === 0 ? (
-                <tr><Td className="py-6 text-center text-muted" colSpan={3}>No room types yet</Td></tr>
+                <tr><Td className="py-6 text-center text-muted" colSpan={4}>No room types yet</Td></tr>
               ) : null}
             </tbody>
           </DataTable>
           <div className="flex flex-wrap items-end gap-2">
             <Field label="New room type"><Input value={typeName} onChange={(e) => setTypeName(e.target.value)} placeholder="e.g. Executive Suite" className="w-44" /></Field>
             <Field label="Rate (naira, per night)"><Input value={typeRate} onChange={(e) => setTypeRate(e.target.value)} placeholder="e.g. 25000" className="w-36" /></Field>
-            <Button variant="primary" onClick={saveNewType}>Add room type</Button>
+            {editingTypeId ? (
+              <>
+                <Button variant="primary" onClick={saveNewType}>Save changes</Button>
+                <Button variant="ghost" onClick={() => { setEditingTypeId(null); setTypeName(""); setTypeRate(""); }}>Cancel edit</Button>
+              </>
+            ) : (
+              <Button variant="primary" onClick={saveNewType}>Add room type</Button>
+            )}
           </div>
           <DataTable>
             <thead>
-              <tr><Th>Room</Th><Th>Type</Th><Th>State</Th></tr>
+              <tr><Th>Room</Th><Th>Type</Th><Th>State</Th><Th></Th></tr>
             </thead>
             <tbody>
               {hotelRooms.map((r) => (
@@ -458,10 +492,11 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                   <Td>{r.number}</Td>
                   <Td>{r.typeName}</Td>
                   <Td>{r.state}</Td>
+                  <Td><button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openRoomEdit(r)}>Edit</button></Td>
                 </tr>
               ))}
               {hotelRooms.length === 0 ? (
-                <tr><Td className="py-6 text-center text-muted" colSpan={3}>No rooms yet</Td></tr>
+                <tr><Td className="py-6 text-center text-muted" colSpan={4}>No rooms yet</Td></tr>
               ) : null}
             </tbody>
           </DataTable>
@@ -472,7 +507,14 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                 {types.map((t) => <option key={t.id}>{t.name}</option>)}
               </Select>
             </Field>
-            <Button variant="primary" onClick={saveNewRoom}>Add room</Button>
+            {editingRoomId ? (
+              <>
+                <Button variant="primary" onClick={saveNewRoom}>Save changes</Button>
+                <Button variant="ghost" onClick={() => { setEditingRoomId(null); setNewRoomNumber(""); }}>Cancel edit</Button>
+              </>
+            ) : (
+              <Button variant="primary" onClick={saveNewRoom}>Add room</Button>
+            )}
           </div>
         </section>
       ) : null}
