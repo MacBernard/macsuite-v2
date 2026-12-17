@@ -194,9 +194,10 @@ await step("sign in", async () => {
 
 // ---- Stage 3a: the Developer master seed is present, the deployment card is Developer-only ----
 await step("deployment: developer seed present, administrator sees no deployment card", async () => {
-  await page.getByRole("button", { name: "Administration", exact: true }).first().click();
+  await page.getByRole("button", { name: "Administrator", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Administrator" }).first().waitFor({ state: "visible", timeout: 8000 });
   // The Developer master account rides every install (macbernard, seeded).
-  await page.getByText("macbernard", { exact: true }).first().waitFor({ timeout: 15000 });
+  await page.getByText("macbernard", { exact: true }).first().waitFor({ timeout: 8000 });
   // The deployment card must not show for the Administrator.
   if (await page.getByText("Deployment", { exact: true }).count()) {
     throw new Error("the Administrator can see the Developer's deployment card");
