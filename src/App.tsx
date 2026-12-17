@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
-import { canOpen, isServiceRole } from "./lib/roles";
+import { canOpen, isServiceRole, landingNav } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
 
 type DevShot = { nav?: NavKey; openFirst?: boolean; quickBook?: boolean; doc?: string; dark?: boolean };
@@ -23,6 +23,7 @@ import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
 import Accounting from "./screens/Accounting";
 import Administrator from "./screens/Administrator";
+import StockScreen from "./screens/StockScreen";
 import ServiceDashboard from "./screens/ServiceDashboard";
 import PosScreen from "./screens/PosScreen";
 import Organisation from "./screens/Organisation";
@@ -34,6 +35,7 @@ import HotelDetails from "./components/HotelDetails";
 import { Button } from "./components/ui/button";
 
 const TITLES: Record<NavKey, [string, string]> = {
+  stock: ["Stock", "The store's in and out"],
   rack: ["Room rack", "Who is in, who arrives, who leaves"],
   bookings: ["Bookings", "In-house and departed stays · reservations live in their own tab"],
   rooms: ["Rooms", "Housekeeping and maintenance states"],
@@ -162,7 +164,7 @@ export default function App() {
   useEffect(() => {
     // A service role (correction list #4 item 2) opens the point of sale, its
     // only screen; every other role falls back to the rack.
-    if (phase === "app" && role && !canOpen(role, nav)) setNav(isServiceRole(role) ? "pos" : "rack");
+    if (phase === "app" && role && !canOpen(role, nav)) setNav(landingNav(role));
   }, [phase, role, nav]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
@@ -176,6 +178,7 @@ export default function App() {
       { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
+      { id: "n-stock", label: "Stock", hint: "Store", run: go("stock") },
       { id: "n-administrator", label: "Administrator", hint: "Admin", run: go("administrator") },
       { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
       { id: "n-restaurant", label: "Restaurant", hint: "Services", run: go("restaurant") },
@@ -204,7 +207,7 @@ export default function App() {
   // A service role (correction list #4 item 3) starts at its station: the
     // point of sale is the opening screen, set before the first paint so the
     // desk never mounts under the service account.
-  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setNav(isServiceRole(r) ? "pos" : nav); setPhase("app"); }} />;
+  if (phase === "login") return <Login onSignedIn={(h, r, u) => { setHotelName(h); setRole(r); setUser(u); setSessionUser(u); setNav(isServiceRole(r) ? "pos" : r === "Stock keeper" ? "stock" : nav); setPhase("app"); }} />;
 
   const [title, subtitle] = TITLES[nav];
 
@@ -253,6 +256,7 @@ export default function App() {
           {nav === "bar" && <ServiceDashboard kind="bar" />}
           {nav === "laundry" && <ServiceDashboard kind="laundry" />}
           {nav === "pos" && <PosScreen role={role} />}
+      {nav === "stock" && <StockScreen />}
         </main>
 
         <footer className="border-t border-border bg-surface-2 px-6 py-2 text-center text-[11px] text-muted">

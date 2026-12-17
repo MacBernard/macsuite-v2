@@ -5,7 +5,7 @@
 
 use macsuite_core::db::{license_accept_impl, license_generate_impl, menu_item_add_impl, menu_item_update_impl, menu_items_list_impl};
 use macsuite_core::pos::{pos_docket_create_impl, pos_docket_item_add_impl, pos_docket_void_impl, pos_payment_add_impl};
-use macsuite_core::reports::{daily_sales_analysis_impl, stock_analysis_impl, stock_entry_add_impl, stock_movements_list_impl};
+use macsuite_core::reports::{daily_sales_analysis_impl, stock_analysis_impl, stock_entry_add_impl, stock_movements_list_impl, stock_quantities_list_impl};
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -20,6 +20,8 @@ fn seed(conn: &Connection) {
         ("s2", "Admin One", "admin", "Administrator"),
         ("s3", "Developer One", "developer", "Developer"),
         ("s4", "Kolawole Dimeji", "kolawole", "Manager"),
+        ("s5", "Store Man", "storeman", "Stock keeper"),
+        ("s6", "Waiter One", "waiter1", "Waiter"),
     ] {
         conn.execute(
             "INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES (?1, ?2, ?3, ?4, 'x', '2026-12-14T00:00:00Z')",
@@ -271,4 +273,68 @@ fn an_uncovered_month_is_refused() {
     assert!(err.contains("subscription does not cover"), "{err}");
     let err = stock_analysis_impl(&conn, json!({ "division": "bar", "day": today() }), mgr).unwrap_err();
     assert!(err.contains("subscription does not cover"), "{err}");
+}
+
+// ---- Correction list #5 item 7: quantities and the stock keeper ----
+
+#[test]
+fn quantities_derive_from_the_ledger_and_the_sold_lines() {
+    let mut conn = db();
+    license(&mut conn);
+    let id = item(&mut conn, "Jollof rice", "restaurant", 4_000, 5, json!(null));
+    let day = today();
+
+    // The stock keeper sees the item untracked: nobody has stocked or sold it.
+    let keeper = issue_session(&conn, "storeman", 1).unwrap();
+    let rows = stock_quantities_list_impl(&conn, keeper.clone()).expect("quantities list");
+    let row = rows.as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap().clone();
+    assert_eq!(row["qty"], json!(0));
+    assert_eq!(row["tracked"], json!(false));
+
+    stock(&mut conn, &id, &day, 10, "opening");
+    // The stock keeper issues stock out; a waiter may not feed the ledger.
+    let issue = stock_entry_add_impl(&mut conn, json!({ "menuItemId": id, "day": day, "qty": -4, "reason": "issued" }), keeper.clone()).expect("the keeper issues");
+    assert_eq!(issue["id"].as_str().is_some(), true);
+    let waiter = issue_session(&conn, "waiter1", 1).unwrap();
+    let refused = stock_entry_add_impl(&mut conn, json!({ "menuItemId": id, "day": day, "qty": 5, "reason": "new_stock" }), waiter.clone());
+    assert!(refused.is_err(), "a waiter must not feed the stock ledger");
+
+    // Sold lines drain the count without their own ledger row.
+    let (did, _) = docket(&mut conn, "restaurant", "dine_in", "Table 4");
+    line(&mut conn, &did, &id, "Jollof rice", 4_000, 2);
+    let rows = stock_quantities_list_impl(&conn, keeper.clone()).expect("quantities list");
+    let row = rows.as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap().clone();
+    assert_eq!(row["qty"], json!(4));
+    assert_eq!(row["tracked"], json!(true));
+
+    // The keeper cannot issue more than the store holds.
+    let over = stock_entry_add_impl(&mut conn, json!({ "menuItemId": id, "day": day, "qty": -5, "reason": "issued" }), keeper.clone());
+    let msg = over.err().unwrap_or_default();
+    assert!(msg.contains("does not hold"), "over-issue refused, got: {msg}");
+
+    // The menu management list carries the same derived count.
+    let mgr = issue_session(&conn, "manager", 1).unwrap();
+    let items = menu_items_list_impl(&conn, mgr).expect("menu list");
+    let mrow = items.as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap().clone();
+    assert_eq!(mrow["qty"], json!(4));
+    assert_eq!(mrow["tracked"], json!(true));
+}
+
+#[test]
+fn the_daily_stock_analysis_counts_issued_out() {
+    let mut conn = db();
+    license(&mut conn);
+    let id = item(&mut conn, "Star beer", "bar", 1_500, 10, json!(null));
+    let day = today();
+    stock(&mut conn, &id, &day, 10, "opening");
+    stock(&mut conn, &id, &day, -4, "issued");
+    let (did, _) = docket(&mut conn, "bar", "dine_in", "");
+    line(&mut conn, &did, &id, "Star beer", 1_500, 2);
+    let mgr = issue_session(&conn, "manager", 1).unwrap();
+    let res = stock_analysis_impl(&conn, json!({ "division": "bar", "day": day }), mgr).expect("analysis");
+    let row = res["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap().clone();
+    assert_eq!(row["opening"], json!(10));
+    assert_eq!(row["exception"], json!(-4));
+    assert_eq!(row["sold"], json!(2));
+    assert_eq!(row["closing"], json!(4));
 }

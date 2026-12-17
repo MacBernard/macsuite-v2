@@ -172,6 +172,7 @@ export const menuItemDelete = (id: string) => call("menu_item_delete", { id });
 export const menuItemUpdate = (payload: Record<string, unknown>) => call("menu_item_update", { payload });
 export const stockEntryAdd = (payload: Record<string, unknown>) => call("stock_entry_add", { payload });
 export const stockMovementsList = (payload: Record<string, unknown>) => call("stock_movements_list", { payload });
+export const stockQuantities = () => call("stock_quantities", {});
 export const stockAnalysis = (payload: Record<string, unknown>) => call("stock_analysis", { payload });
 export const dailySalesAnalysis = (payload: Record<string, unknown>) => call("daily_sales_analysis", { payload });
 export const laundryServicesList = () => call("laundry_services_list");

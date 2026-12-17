@@ -874,6 +874,41 @@ await step("laundry services control", async () => {
     throw new Error("the added laundry service does not appear in the Laundry services list");
 });
 
+// ---- Correction list #5 item 7 (Benedict, Dec 17 2026): menu items carry
+// quantities derived from the stock ledger minus everything sold; the
+// manager adds stock straight on the menu management page, and the stock
+// screen issues stock in and out. ----
+await step("stock: quantities, stock in and issue out", async () => {
+  await page.keyboard.press("Escape");
+  const row = page.locator("tr", { hasText: "Jollof rice CI" }).first();
+  await row.getByRole("button", { name: "Stock in" }).first().click();
+  await fillField("Quantity", "20");
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.waitForTimeout(1200);
+  const rowText = await row.innerText();
+  if (!/\b20\b/.test(rowText))
+    throw new Error("adding 20 units on the menu page did not put 20 in the In stock column");
+  await page.getByRole("button", { name: "Stock", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Stock", exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(800);
+  await shot("stock-quantities");
+  const stockRow = page.locator("tr", { hasText: "Jollof rice CI" }).first();
+  const beforeText = await stockRow.innerText();
+  if (!/\b20\b/.test(beforeText))
+    throw new Error("the stock screen does not show the 20 units the ledger holds");
+  await stockRow.getByRole("button", { name: "Issue out" }).first().click();
+  await fillField("Quantity", "5");
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.waitForTimeout(1200);
+  const afterText = await stockRow.innerText();
+  if (!/\b15\b/.test(afterText))
+    throw new Error("issuing 5 units out did not drop the count to 15");
+  const body = await page.locator("body").innerText();
+  if (!body.includes("Issued out") || !body.includes("New stock"))
+    throw new Error("the movement history does not show the stock in and the issue out");
+  await shot("stock-issued");
+});
+
 // ---- Benedict's correction item 6: the Restaurant, Bar and Laundry
 // dashboards open from their own sidebar section for the higher-privilege
 // roles; the CI desk login is a Manager, so this proves the gate. ----

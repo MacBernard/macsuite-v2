@@ -1,9 +1,9 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, Boxes, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 import { canOpen, isServiceRole } from "../lib/roles";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "stock" | "pos";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -15,6 +15,9 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "chart", label: "Guest chart", icon: ScrollText },
   { key: "payments", label: "Payments", icon: Wallet },
   { key: "accounting", label: "Accounting", icon: Calculator },
+  // The stock screen (correction list #5 item 7): the desk roles plus the
+  // stock keeper.
+  { key: "stock", label: "Stock", icon: Boxes },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "organisation", label: "Organisation", icon: Building2 },
   { key: "keycards", label: "Keycards", icon: CreditCard },

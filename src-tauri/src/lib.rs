@@ -40,6 +40,7 @@ pub fn run() {
             db::menu_item_delete,
             db::stock_entry_add,
             db::stock_movements_list,
+            db::stock_quantities,
             db::stock_analysis,
             db::daily_sales_analysis,
             db::laundry_services_list,

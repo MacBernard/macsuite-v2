@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, stockEntryAdd, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -224,6 +224,10 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   // already opens only to the Administrator, the Manager and the Developer;
   // the backend enforces the same gate on every command. ----
   const [menuItems, setMenuItems] = useState<MenuItemRow[]>([]);
+  // Item 7: the manager and above add stock straight on this page.
+  const [stockItem, setStockItem] = useState<{ id: string; name: string } | null>(null);
+  const [stockQty, setStockQty] = useState("");
+  const [stockNote, setStockNote] = useState("");
   const [menuName, setMenuName] = useState("");
   const [menuCat, setMenuCat] = useState("restaurant");
   // Correction list #5 item 6: the menu category the POS picker groups by
@@ -245,6 +249,19 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const loadMenu = useCallback(async () => {
     try { setMenuItems((await menuItemsList()) as MenuItemRow[]); } catch { /* the screen still opens */ }
   }, []);
+  const saveStockIn = async () => {
+    if (!stockItem) return;
+    const n = Number.parseInt(stockQty, 10);
+    if (!Number.isInteger(n) || n <= 0) return;
+    try {
+      await stockEntryAdd({ menuItemId: stockItem.id, qty: n, reason: "new_stock", note: stockNote });
+      setStockItem(null);
+      setStockQty("");
+      setStockNote("");
+      await loadMenu();
+    } catch { setError("Adding that stock did not go through."); }
+  };
+  const saveStockInEnd = () => { void saveStockIn(); };
   const loadLaundry = useCallback(async () => {
     try { setLaundry((await laundryServicesList()) as LaundryRow[]); } catch { /* the screen still opens */ }
   }, []);
@@ -466,7 +483,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
         </div>
         <DataTable>
           <thead>
-            <tr><Th>Item</Th><Th>Category</Th><Th>Price</Th><Th></Th></tr>
+            <tr><Th>Item</Th><Th>Category</Th><Th>Price</Th><Th>In stock</Th><Th></Th></tr>
           </thead>
           <tbody>
             {menuItems.map((r) => (
@@ -482,6 +499,10 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                   ) : null}
                 </Td>
                 <Td>
+                  {r.tracked ? r.qty : <span className="text-muted">—</span>}
+                  <button className="ml-3 text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockItem({ id: r.id, name: r.name }); setStockQty(""); setStockNote(""); }}>Stock in</button>
+                </Td>
+                <Td>
                   <div className="flex justify-end gap-3">
                     <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openMenuEdit(r)}>Edit</button>
                     <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => removeMenuItem(r)}>Remove</button>
@@ -490,7 +511,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
               </tr>
             ))}
             {menuItems.length === 0 ? (
-              <tr><Td className="py-6 text-center text-muted" colSpan={4}>No menu items yet</Td></tr>
+              <tr><Td className="py-6 text-center text-muted" colSpan={5}>No menu items yet</Td></tr>
             ) : null}
           </tbody>
         </DataTable>
@@ -694,6 +715,20 @@ export default function Administrator({ role, onOpenHotelDetails }: {
         </div>
       </section>
 
+      <Drawer open={!!stockItem} onOpenChange={(o) => { if (!o) setStockItem(null); }} title="Stock in" subtitle={stockItem?.name ?? ""} width="max-w-md">
+        <div className="space-y-3">
+          <Field label="Quantity">
+            <Input value={stockQty} onChange={(e) => setStockQty(e.target.value)} placeholder="e.g. 12" />
+          </Field>
+          <Field label="Note">
+            <Input value={stockNote} onChange={(e) => setStockNote(e.target.value)} placeholder="Optional: who, where, why" />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setStockItem(null)}>Cancel</Button>
+            <Button variant="primary" onClick={saveStockInEnd}>Save</Button>
+          </div>
+        </div>
+      </Drawer>
       <Drawer open={openNew} onOpenChange={setOpenNew} title="Add staff" subtitle="A new account for the hotel's system">
         <div className="space-y-3">
           <Field label="Full name"><Input value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="e.g. Hauwa Bala" /></Field>

@@ -4,9 +4,12 @@
 //! integer kobo; nothing here touches a float.
 //!
 //! The stock ledger: every change to an item's stock is a dated movement
-//! (opening count, new stock from the store, exceptions and corrections).
-//! Items sold derive from POS docket lines, so a sold unit never needs its
-//! own ledger row. Opening stock for a day is the previous day's closing,
+//! (opening count, new stock from the store, issues out of the store,
+//! exceptions and corrections). Items sold derive from POS docket lines, so
+//! a sold unit never needs its own ledger row. Correction list #5 item 7
+//! (Benedict, Dec 17 2026): an item's on-hand quantity derives from the
+//! ledger minus everything sold, so the count cannot drift from its
+//! history, and the stock keeper role issues stock in and out. Opening stock for a day is the previous day's closing,
 //! unless the manager entered an opening count for that day, which wins.
 
 use crate::accounting::accounting_month_covered;
@@ -18,7 +21,12 @@ use serde_json::{json, Value};
 /// the service roles work the POS, not the reports.
 pub const REPORT_ROLES: [&str; 4] = ["Administrator", "Manager", "Accountant", "Developer"];
 
-const STOCK_REASONS: [&str; 4] = ["opening", "new_stock", "exception", "correction"];
+// Item 7: the ledger is fed by the desk roles and the new stock keeper;
+// the accountant reads the reports but does not issue stock.
+pub const STOCK_ENTRY_ROLES: [&str; 5] =
+    ["Administrator", "Manager", "Developer", "Stock keeper", "Accountant"];
+
+const STOCK_REASONS: [&str; 5] = ["opening", "new_stock", "issued", "exception", "correction"];
 
 /// The UTC window whose Lagos wall-clock dates fall on `day`: Lagos is
 /// UTC+1, so the day runs from 23:00Z the evening before to 23:00Z that
@@ -71,7 +79,7 @@ fn guard_month(conn: &Connection, day: &str) -> Result<(), String> {
 /// ledger, new stock received from the store, or an exception or
 /// correction adjusting the count.
 pub fn stock_entry_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let actor = require_session(conn, &token, &REPORT_ROLES)?;
+    let actor = require_session(conn, &token, &STOCK_ENTRY_ROLES)?;
     let item_id = payload["menuItemId"].as_str().unwrap_or("").trim().to_string();
     let reason = payload["reason"].as_str().unwrap_or("new_stock").trim().to_string();
     let note = payload["note"].as_str().unwrap_or("").trim().to_string();
@@ -81,7 +89,7 @@ pub fn stock_entry_add_impl(conn: &mut Connection, payload: Value, token: String
         return Err("Pick the item the stock is for.".into());
     }
     if !STOCK_REASONS.contains(&reason.as_str()) {
-        return Err("The entry must be opening stock, new stock, an exception or a correction.".into());
+        return Err("The entry must be opening stock, new stock, an issue, an exception or a correction.".into());
     }
     let Some(qty) = qty else {
         return Err("The quantity must be a whole number of units.".into());
@@ -91,6 +99,9 @@ pub fn stock_entry_add_impl(conn: &mut Connection, payload: Value, token: String
     }
     if (reason == "exception" || reason == "correction") && qty == 0 {
         return Err("An exception or correction needs a non-zero quantity.".into());
+    }
+    if reason == "issued" && qty >= 0 {
+        return Err("An issue takes stock out of the store, so its quantity is negative.".into());
     }
     let (category, name): (String, String) = conn
         .query_row(
@@ -103,6 +114,12 @@ pub fn stock_entry_add_impl(conn: &mut Connection, payload: Value, token: String
         .ok_or("Menu item not found")?;
     if category != "restaurant" && category != "bar" {
         return Err("Stock is tracked for the restaurant and bar outlets.".into());
+    }
+    if reason == "issued" {
+        let on_hand = item_qty_on_hand(conn, &item_id)?;
+        if on_hand + qty < 0 {
+            return Err(format!("The store does not hold that many units of {}.", name));
+        }
     }
     let now = now_utc();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -119,9 +136,31 @@ pub fn stock_entry_add_impl(conn: &mut Connection, payload: Value, token: String
     Ok(json!({ "id": id, "menuItemId": item_id, "item": name, "day": day, "qty": qty, "reason": reason, "note": note }))
 }
 
+/// Correction list #5 item 7: an item's on-hand count derives from its
+/// ledger, never a stored column. Every movement and every sold docket
+/// line read together, so the count cannot drift from its history.
+pub fn item_qty_on_hand(conn: &Connection, item_id: &str) -> Result<i64, String> {
+    let moved: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(qty), 0) FROM stock_movements WHERE menu_item_id = ?1 AND deleted_at IS NULL",
+            params![item_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let sold: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id
+             WHERE i.menu_item_id = ?1 AND d.voided_at IS NULL",
+            params![item_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(moved - sold)
+}
+
 /// The movement history behind the stock analysis, newest day first.
 pub fn stock_movements_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
-    require_session(conn, &token, &REPORT_ROLES)?;
+    require_session(conn, &token, &STOCK_ENTRY_ROLES)?;
     let day = payload["day"].as_str().unwrap_or("").trim().to_string();
     let item_id = payload["menuItemId"].as_str().unwrap_or("").trim().to_string();
     let mut sql = String::from(
@@ -167,6 +206,39 @@ pub fn stock_movements_list_impl(conn: &Connection, payload: Value, token: Strin
     .map(|r| r.map_err(|e| e.to_string()))
     .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::Array(rows))
+}
+
+/// Correction list #5 item 7: the stock screen's quantities. Every
+/// restaurant and bar item with its on-hand count derived from the ledger
+/// and the sold lines, plus whether anyone has tracked it at all (an item
+/// nobody has stocked or sold shows an untracked dash on screen).
+pub fn stock_quantities_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    require_session(conn, &token, &STOCK_ENTRY_ROLES)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT mi.id, mi.name, mi.category, COALESCE(mi.reorder_level, 0),\
+                (SELECT COALESCE(SUM(m.qty), 0) FROM stock_movements m WHERE m.menu_item_id = mi.id AND m.deleted_at IS NULL),\
+                (SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND d.voided_at IS NULL)\
+             FROM menu_items mi WHERE mi.category IN ('restaurant', 'bar') ORDER BY mi.category, mi.name",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Value> = stmt
+        .query_map([], |r| {
+            let moved: i64 = r.get(4)?;
+            let sold: i64 = r.get(5)?;
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "category": r.get::<_, String>(2)?,
+                "reorderLevel": r.get::<_, i64>(3)?,
+                "qty": moved - sold,
+                "tracked": moved != 0 || sold != 0,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .map(|r| r.map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!(rows))
 }
 
 /// One item's position for the stock analysis: its tier prices and the
@@ -222,7 +294,7 @@ fn stock_row(conn: &Connection, division: &str, day: &str, bounds: &(String, Str
         .map_err(|e| e.to_string())?;
     let exception: i64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(qty), 0) FROM stock_movements WHERE menu_item_id = ?1 AND day = ?2 AND reason IN ('exception', 'correction') AND deleted_at IS NULL",
+            "SELECT COALESCE(SUM(qty), 0) FROM stock_movements WHERE menu_item_id = ?1 AND day = ?2 AND reason IN ('exception', 'correction', 'issued') AND deleted_at IS NULL",
             params![item_id, day],
             |r| r.get(0),
         )

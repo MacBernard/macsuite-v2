@@ -30,6 +30,9 @@ export const NAV_ROLES: Record<string, string[]> = {
   organisation: ["Administrator", "Manager", "Accountant", "Developer"],
   keycards: ALL,
   diagnostics: ["Administrator", "Manager", "Developer"],
+  // The stock screen (correction list #5 item 7): the desk roles plus the
+  // stock keeper, who works nothing but it.
+  stock: ["Administrator", "Manager", "Developer", "Stock keeper"],
   // The service dashboards sit with the price lists: the Administrator, the
   // Manager and the Developer (Benedict, Dec 16 2026, correction item 6).
   restaurant: ["Administrator", "Manager", "Developer"],
@@ -54,6 +57,15 @@ export const SERVICE_OUTLETS: Record<string, string[]> = {
 
 export function isServiceRole(role: string): boolean {
   return Object.prototype.hasOwnProperty.call(SERVICE_OUTLETS, role);
+}
+
+// Where a fresh sign-in lands: the service roles straight onto the POS,
+// the stock keeper straight onto the stock screen (correction list #5
+// item 7), everyone else on the rack.
+export function landingNav(role: string): "pos" | "stock" | "rack" {
+  if (isServiceRole(role)) return "pos";
+  if (role === "Stock keeper") return "stock";
+  return "rack";
 }
 
 export function canOpen(role: string, key: string): boolean {

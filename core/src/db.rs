@@ -1108,10 +1108,19 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
         _ => (String::new(), String::new()),
     };
     let mut stmt = conn
-        .prepare("SELECT id, name, category, price_kobo, COALESCE(reorder_level, 0), COALESCE(menu_category, '') FROM menu_items WHERE (?1 = '' OR category = ?1 OR category = ?2) ORDER BY category, name")
+        .prepare(concat!(
+            "SELECT mi.id, mi.name, mi.category, mi.price_kobo, COALESCE(mi.reorder_level, 0), COALESCE(mi.menu_category, ''), ",
+            "(SELECT COALESCE(SUM(m.qty), 0) FROM stock_movements m WHERE m.menu_item_id = mi.id AND m.deleted_at IS NULL), ",
+            "(SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND d.voided_at IS NULL) ",
+            "FROM menu_items mi WHERE (?1 = '' OR mi.category = ?1 OR mi.category = ?2) ORDER BY mi.category, mi.name"))
         .map_err(|e| e.to_string())?;
     let mut items: Vec<Value> = stmt
         .query_map(params![cat_a, cat_b], |r| {
+            // Item 7: the on-hand count derives from the ledger and the
+            // sold docket lines; an item nobody has stocked reports
+            // tracked=false so screens can show a dash instead of a zero.
+            let moved: i64 = r.get(6)?;
+            let sold: i64 = r.get(7)?;
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "name": r.get::<_, String>(1)?,
@@ -1119,6 +1128,8 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
                 "priceKobo": r.get::<_, i64>(3)?,
                 "reorderLevel": r.get::<_, i64>(4)?,
                 "menuCategory": r.get::<_, String>(5)?,
+                "qty": moved - sold,
+                "tracked": moved != 0 || sold != 0,
             }))
         })
         .map_err(|e| e.to_string())?
@@ -1987,7 +1998,7 @@ pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
 /// 2026, correction list #4 item 1) sits below Reception: interactive rights
 /// only on the housekeeping tab and the room status marks, view-only
 /// everywhere else.
-pub const STAFF_ROLES: [&str; 10] = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
+pub const STAFF_ROLES: [&str; 11] = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Stock keeper", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
 
 /// The strict privilege order (Benedict, Dec 16 2026): nobody assigns a
 /// privilege higher than their own, and nobody edits an account at or above
@@ -1999,7 +2010,7 @@ fn role_rank(role: &str) -> u8 {
         // 1 and 2) are the least-privileged accounts: they sit below
         // Reception, so any desk role can mint them, and they can never
         // mint anything themselves.
-        "Housekeeping" | "Waiter" | "Cashier" | "Bartender" | "Laundry attendant" => 0,
+        "Housekeeping" | "Stock keeper" | "Waiter" | "Cashier" | "Bartender" | "Laundry attendant" => 0,
         "Reception" => 1,
         "Accountant" => 2,
         "Manager" => 3,
