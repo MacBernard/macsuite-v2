@@ -220,9 +220,21 @@ export default function PaymentInbox() {
         </div>
       ) : null}
 
-      <DataTable head={["Provider", "Source", "Time", "Narration", "Amount", "Status", "Booking", ""]}>
+      <DataTable>
+        <thead>
+          <tr>
+            <Th>Provider</Th>
+            <Th>Source</Th>
+            <Th>Time</Th>
+            <Th>Narration</Th>
+            <Th>Amount</Th>
+            <Th>Status</Th>
+            <Th>Booking</Th>
+            <Th></Th>
+          </tr>
+        </thead>
         {open.length === 0 && waiting.length === 0 ? (
-          <tr><Td className="text-muted" >Nothing reported yet. Poll the feed or wait for the next automatic pull.</Td></tr>
+          <tr><Td className="text-muted" colSpan={8}>Nothing reported yet. Poll the feed or wait for the next automatic pull.</Td></tr>
         ) : null}
         {open.map(r => (
           <tr key={r.id}>
