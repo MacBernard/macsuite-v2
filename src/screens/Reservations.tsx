@@ -8,6 +8,7 @@ import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import type { Profile } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
+import { SendMailDialog } from "../components/MailDocs";
 
 export default function Reservations({ profile, prefill, onPrefillDone }: {
   profile?: Profile | null; prefill?: NewBookingPrefill | null; onPrefillDone?: () => void;
@@ -15,6 +16,8 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [detail, setDetail] = useState<BookingDetailT | null>(null);
+  // Mail confirmation (correction list #6 item 3) straight from the record.
+  const [mailDetail, setMailDetail] = useState<BookingDetailT | null>(null);
   const [error, setError] = useState("");
 
   const load = async () => {
@@ -42,7 +45,14 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
     { accessorKey: "checkOut", header: "Departing" },
     { accessorKey: "nights", header: "Nights" },
     { accessorKey: "roomCount", header: "Rooms" },
-    { accessorKey: "status", header: "Status", cell: i => <Badge tone="reserved">{STATUS[i.getValue() as string]}</Badge> }
+    { accessorKey: "status", header: "Status", cell: i => <Badge tone="reserved">{STATUS[i.getValue() as string]}</Badge> },
+    { id: "mail", header: "Mail", cell: ({ row }) => (
+      <button className="text-xs text-brand hover:underline" onClick={async (e) => {
+        e.stopPropagation();
+        setError("");
+        try { setMailDetail((await bookingGet(row.original.id)) as BookingDetailT); } catch (err) { setError(String(err)); }
+      }}>Mail confirmation</button>
+    ) }
   ], []);
   const table = useReactTable({ data: rows, columns, state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel() });
 
@@ -71,11 +81,13 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
               {row.getVisibleCells().map(c => <Td key={c.id} className="tnum">{flexRender(c.column.columnDef.cell, c.getContext())}</Td>)}
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-muted">No upcoming reservations.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted">No upcoming reservations.</td></tr>}
         </tbody>
       </DataTable>
 
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+      {mailDetail && <SendMailDialog open onClose={() => setMailDetail(null)} detail={mailDetail} profile={profile ?? null} kind="confirmation" />}
 
       {detail && (
         <BookingDetail

@@ -9,6 +9,7 @@ import { Field, Input, Select } from "./ui/input";
 import { Badge } from "./ui/badge";
 import { naira, toKobo } from "../lib/utils";
 import { BillSheet, InvoiceSheet, emptyProfile } from "./PrintDocs";
+import { SendMailDialog } from "./MailDocs";
 import type { BookingDetail, Profile } from "../lib/types";
 
 // One guest-profile drawer shared by the guest book and the guest chart:
@@ -61,6 +62,11 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
   // (the guest chart passes the booking id; the guest book does not).
   const [stayDoc, setStayDoc] = useState<null | "bill" | "invoice">(null);
   const [stayDetail, setStayDetail] = useState<BookingDetail | null>(null);
+  // Mail (correction list #6 items 2, 3): the stay's documents and the stay's
+  // confirmation go out by email from this card.
+  const [mailOpen, setMailOpen] = useState(false);
+  const [confirmDetail, setConfirmDetail] = useState<BookingDetail | null>(null);
+  const [mailMsg, setMailMsg] = useState("");
   const [stayProfile, setStayProfile] = useState<Profile | null>(null);
   const [stayBusy, setStayBusy] = useState(false);
   const [stayPayOpen, setStayPayOpen] = useState(false);
@@ -390,6 +396,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
 
           <div>
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-muted">Reservation and stay history</h2>
+            {mailMsg && <p className="mb-2 text-xs text-danger">{mailMsg}</p>}
             <DataTable>
               <thead>
                 <tr>
@@ -421,6 +428,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                       {onOpenStay && (
                         <button className="text-xs text-brand hover:underline" onClick={() => onOpenStay(v.id)}>Open stay</button>
                       )}
+                      <button className="ml-2 text-xs text-brand hover:underline" onClick={async () => { setMailMsg(""); try { setConfirmDetail((await bookingGet(v.id)) as BookingDetail); } catch (e) { setMailMsg(String(e)); } }}>Mail confirmation</button>
                     </Td>
                   </tr>
                 ))}
@@ -482,6 +490,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
             </span>
             <div className="flex items-center gap-2">
               <Button size="sm" onClick={() => window.print()}>Print</Button>
+              <Button size="sm" variant="ghost" onClick={() => setMailOpen(true)}>Mail</Button>
               <Button size="sm" variant="ghost" onClick={() => setStayDoc(null)}>Close document</Button>
             </div>
           </div>
@@ -500,6 +509,8 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
         </div>
       </div>
     )}
+      {stayDetail && <SendMailDialog open={mailOpen} onClose={() => setMailOpen(false)} detail={stayDetail} profile={stayProfile ?? emptyProfile} kind={stayDoc ?? "bill"} />}
+      {confirmDetail && <SendMailDialog open onClose={() => setConfirmDetail(null)} detail={confirmDetail} profile={stayProfile ?? emptyProfile} kind="confirmation" />}
     </>
   );
 }

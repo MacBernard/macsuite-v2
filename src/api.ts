@@ -119,6 +119,11 @@ export const profileUpdate = (payload: Record<string, unknown>) => call("profile
 // Settings after onboarding (correction list #6 item 5): module switches and
 // the brand palette, saved from the header's Settings screen.
 export const settingsUpdate = (payload: Record<string, unknown>) => call("settings_update", { payload });
+// Mail (correction list #6 items 2, 3): the SMTP settings the Administrator
+// saves and every send of a document or confirmation through that server.
+export const mailConfigGet = () => call<Record<string, unknown>>("mail_config_get");
+export const mailConfigSave = (payload: Record<string, unknown>) => call("mail_config_save", { payload });
+export const mailSend = (payload: Record<string, unknown>) => call("mail_send", { payload });
 export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
 export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });

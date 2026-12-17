@@ -6,6 +6,7 @@ import {
   menuItemsList, menuItemAdd, orgList
 } from "../api";
 import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
+import { SendMailDialog } from "../components/MailDocs";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -262,6 +263,10 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   // The document pane: folio, invoice or receipt rendered BESIDE the card,
   // never instead of it. The card stays open on the right the whole time.
   const [docView, setDocView] = useState<PrintDoc | null>(null);
+  // Mail (correction list #6 items 2, 3): the open document travels by email
+  // and the desk mails the booking's confirmation on demand.
+  const [mailOpen, setMailOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [chargeOpen, setChargeOpen] = useState(false);
   const [chgCategory, setChgCategory] = useState("restaurant");
   const [chgAmount, setChgAmount] = useState("");
@@ -310,7 +315,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false); setPartyOpen(false); setNewPartyOpen(false);
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false); setPartyOpen(false); setNewPartyOpen(false); setMailOpen(false); setConfirmOpen(false);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -527,6 +532,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
               </span>
               <div className="flex items-center gap-2">
                 <Button size="sm" onClick={() => window.print()}>Print</Button>
+                <Button size="sm" variant="ghost" onClick={() => setMailOpen(true)}>Mail</Button>
                 <Button size="sm" variant="ghost" onClick={() => setDocView(null)}>Close document</Button>
               </div>
             </div>
@@ -560,6 +566,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           </>
         )}
         <Button size="sm" variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
+        <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setConfirmOpen(true)}>Mail confirmation</Button>
         <Button size="sm" variant={chargeOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setPayOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close charge" : "Add charge"}</Button>
         <Button size="sm" variant={payOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setChargeOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close payment" : "Make payment"}</Button>
         {b.status === "reserved" && (
@@ -928,6 +935,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           </div>
         </div>
       )}
+
+      <SendMailDialog open={mailOpen} onClose={() => setMailOpen(false)} detail={b} profile={profile} kind={docView ?? "receipt"} paymentId={receiptPaymentId} />
+      <SendMailDialog open={confirmOpen} onClose={() => setConfirmOpen(false)} detail={b} profile={profile} kind="confirmation" />
 
       {cancelConfirm && (
         <div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4">

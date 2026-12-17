@@ -4,7 +4,7 @@
 // switches and the payment feed stay with the Administrator (the Developer
 // passes every gate). A normal user sees only their own profile.
 import { useEffect, useState } from "react";
-import { feedConfigGet, feedConfigSave, settingsUpdate } from "../api";
+import { feedConfigGet, feedConfigSave, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
 import { canManageHotel } from "../lib/roles";
 import { Button } from "../components/ui/button";
@@ -37,6 +37,10 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
     accommodation: false, bar: false, restaurant: false, laundry: false, smartDoors: false,
   });
   const [feed, setFeed] = useState<FeedForm>({ provider: "none", apiKey: "", secretKey: "", merchantReference: "" });
+  // The hotel's mail server (correction list #6 item 2): every emailed
+  // document and confirmation leaves through it.
+  const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromName: "", secure: "starttls" });
+  const [smtpMeta, setSmtpMeta] = useState<{ configured: boolean; hasPassword: boolean }>({ configured: false, hasPassword: false });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -58,6 +62,17 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
         secretKey: (cfg.secretKey as string) ?? "",
         merchantReference: (cfg.merchantReference as string) ?? "",
       });
+    }).catch((e) => setError(String(e)));
+  }, [admin]);
+
+  useEffect(() => {
+    if (!admin) return;
+    mailConfigGet().then((r) => {
+      const cfg = r as Record<string, unknown>;
+      if (cfg.configured) {
+        setSmtp((s) => ({ ...s, host: (cfg.host as string) ?? "", port: String((cfg.port as number) ?? 587), username: (cfg.username as string) ?? "", fromName: (cfg.fromName as string) ?? "", secure: (cfg.secure as string) ?? "starttls" }));
+        setSmtpMeta({ configured: true, hasPassword: !!cfg.hasPassword });
+      }
     }).catch((e) => setError(String(e)));
   }, [admin]);
 
@@ -85,6 +100,17 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
     try {
       await feedConfigSave({ provider: feed.provider, mode: "manual", apiKey: feed.apiKey, secretKey: feed.secretKey, merchantReference: feed.merchantReference });
       setNote("Payment feed saved.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  const saveMail = async () => {
+    setBusy("mail"); setError(""); setNote("");
+    try {
+      await mailConfigSave({ host: smtp.host.trim(), port: Number(smtp.port) || 0, username: smtp.username.trim(), password: smtp.password, fromName: smtp.fromName.trim(), secure: smtp.secure });
+      const fresh = (await mailConfigGet()) as Record<string, unknown>;
+      setSmtpMeta({ configured: !!fresh.configured, hasPassword: !!fresh.hasPassword });
+      setSmtp((s) => ({ ...s, password: "" }));
+      setNote("Mail server saved. The desk can now send documents and confirmations by email.");
     } catch (e) { setError(String(e)); } finally { setBusy(""); }
   };
 
@@ -164,6 +190,31 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             {(feed.provider === "moniepoint" || feed.provider === "monnify") && <Field label="Secret key"><Input value={feed.secretKey} onChange={(e) => setFeed({ ...feed, secretKey: e.target.value })} className="w-56" /></Field>}
             {feed.provider === "monnify" && <Field label="Merchant reference"><Input value={feed.merchantReference} onChange={(e) => setFeed({ ...feed, merchantReference: e.target.value })} className="w-56" /></Field>}
             <Button onClick={saveFeed} disabled={busy === "feed" || feed.provider === "none"}>{busy === "feed" ? "Saving..." : "Save feed"}</Button>
+          </div>
+        </section>
+      )}
+
+      {admin && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Mail server (SMTP)</h2>
+          <p className="text-xs text-muted">
+            The hotel's own mail account sends every emailed document and confirmation: receipts, folios, invoices, guest bills and reservation confirmations.
+            {smtpMeta.configured ? " A server is configured." : " No server is configured yet."}
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Host"><Input value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} className="w-56" placeholder="smtp.gmail.com" /></Field>
+            <Field label="Port"><Input value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} className="w-20" /></Field>
+            <Field label="Username (sending address)"><Input value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} className="w-64" placeholder="front.desk@hotel.com" /></Field>
+            <Field label="Password"><Input type="password" value={smtp.password} onChange={(e) => setSmtp({ ...smtp, password: e.target.value })} className="w-48" placeholder={smtpMeta.hasPassword ? "Saved — type to replace" : ""} /></Field>
+            <Field label="From name"><Input value={smtp.fromName} onChange={(e) => setSmtp({ ...smtp, fromName: e.target.value })} className="w-48" placeholder={profile?.hotelName ?? ""} /></Field>
+            <Field label="Security">
+              <Select value={smtp.secure} onChange={(e) => setSmtp({ ...smtp, secure: e.target.value })}>
+                <option value="starttls">STARTTLS (port 587)</option>
+                <option value="tls">TLS (port 465)</option>
+                <option value="none">None (port 25)</option>
+              </Select>
+            </Field>
+            <Button onClick={saveMail} disabled={busy === "mail"}>{busy === "mail" ? "Saving..." : "Save mail server"}</Button>
           </div>
         </section>
       )}

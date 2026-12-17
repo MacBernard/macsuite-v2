@@ -104,6 +104,21 @@ pub fn settings_update(db: tauri::State<Db>, payload: Value, token: String) -> C
     macsuite_core::db::settings_update_impl(&mut conn, payload, token)
 }
 #[tauri::command]
+pub fn mail_config_get(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().map_err(|_| "The database is busy")?;
+    macsuite_core::db::mail_config_get_impl(&conn, token)
+}
+#[tauri::command]
+pub fn mail_config_save(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().map_err(|_| "The database is busy")?;
+    macsuite_core::db::mail_config_save_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn mail_send(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().map_err(|_| "The database is busy")?;
+    macsuite_core::db::mail_send_impl(&mut conn, payload, token)
+}
+#[tauri::command]
 pub fn menu_items_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     menu_items_list_impl(&conn, token)

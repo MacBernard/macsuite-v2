@@ -1210,6 +1210,222 @@ pub fn settings_update_impl(conn: &mut Connection, payload: Value, token: String
 }
 
 
+// ---- Mail: SMTP settings and document delivery (correction list #6 items 2, 3) ----
+// The hotel's own mail server carries the documents the desk prints: the
+// receipt, folio, invoice, guest bill and the reservation confirmation. The
+// server settings belong to the Administrator (the Developer passes every
+// gate, as with the module switches); every signed-in staff role may send
+// through it, because emailing a guest their receipt is desk work. The
+// password is stored in the local database only and never reaches an audit
+// row, a log or a response.
+
+const SMTP_META_KEY: &str = "smtp";
+const MAIL_SEND_ROLES: [&str; 9] = [
+    "Manager", "Accountant", "Reception", "Housekeeping", "Stock keeper",
+    "Waiter", "Cashier", "Bartender", "Laundry attendant",
+];
+
+fn smtp_addr_ok(value: &str) -> bool {
+    // Light shape check: one @, a nonempty local part and a dotted domain.
+    // The mailbox parser at send time remains the authority.
+    let parts: Vec<&str> = value.split('@').collect();
+    parts.len() == 2
+        && !parts[0].is_empty()
+        && parts[1].contains('.')
+        && !parts[1].starts_with('.')
+        && !parts[1].ends_with('.')
+        && !value.contains(char::is_whitespace)
+}
+
+fn smtp_config_read(conn: &Connection) -> Result<Option<Value>, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![SMTP_META_KEY],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+fn smtp_masked(cfg: &Value) -> Value {
+    json!({
+        "configured": true,
+        "host": cfg.get("host").and_then(|v| v.as_str()).unwrap_or(""),
+        "port": cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(0),
+        "username": cfg.get("username").and_then(|v| v.as_str()).unwrap_or(""),
+        "fromName": cfg.get("fromName").and_then(|v| v.as_str()).unwrap_or(""),
+        "secure": cfg.get("secure").and_then(|v| v.as_str()).unwrap_or("starttls"),
+        "hasPassword": cfg
+            .get("password")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false),
+    })
+}
+
+pub fn mail_config_get_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    let _actor = require_session(conn, &token, &[])?;
+    Ok(match smtp_config_read(conn)? {
+        Some(cfg) => smtp_masked(&cfg),
+        None => json!({ "configured": false }),
+    })
+}
+
+pub fn mail_config_save_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(conn, &token, &[])?;
+    let host = payload["host"].as_str().map(str::trim).unwrap_or("").to_string();
+    let port = payload["port"].as_u64().unwrap_or(0);
+    let username = payload["username"].as_str().map(str::trim).unwrap_or("").to_string();
+    let from_name = payload["fromName"].as_str().map(str::trim).unwrap_or("").to_string();
+    let secure = payload["secure"].as_str().map(str::trim).unwrap_or("starttls").to_string();
+    let password = payload["password"].as_str().unwrap_or("").trim().to_string();
+    if host.is_empty() {
+        return Err("The mail server host is required, like smtp.gmail.com".into());
+    }
+    if port < 1 || port > 65535 {
+        return Err("The mail port must be between 1 and 65535 (Gmail's STARTTLS port is 587)".into());
+    }
+    if !smtp_addr_ok(&username) {
+        return Err("The mail username must be the sending email address, like front.desk@cactushotel.com".into());
+    }
+    if !matches!(secure.as_str(), "tls" | "starttls" | "none") {
+        return Err("The security mode must be tls, starttls or none".into());
+    }
+    let mut tx = conn.transaction().map_err(|e| e.to_string())?;
+    let existing = smtp_config_read(&tx)?;
+    // An empty password keeps the stored one, so correcting the host or the
+    // port never demands retyping the secret.
+    let password = if password.is_empty() {
+        match existing
+            .as_ref()
+            .and_then(|e| e.get("password"))
+            .and_then(|v| v.as_str())
+        {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => return Err("Type the mail password: there is none saved yet".into()),
+        }
+    } else {
+        password
+    };
+    let cfg = json!({
+        "host": host, "port": port, "username": username,
+        "password": password, "fromName": from_name, "secure": secure,
+    });
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+        params![SMTP_META_KEY, cfg.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "mail.config",
+        "settings",
+        "smtp",
+        "SMTP mail settings saved",
+        None,
+        Some(&smtp_masked(&cfg)),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn mail_send_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(conn, &token, &MAIL_SEND_ROLES)?;
+    let to = payload["to"].as_str().map(str::trim).unwrap_or("").to_string();
+    let subject = payload["subject"].as_str().map(str::trim).unwrap_or("").to_string();
+    let body_html = payload["bodyHtml"].as_str().unwrap_or("").to_string();
+    if !smtp_addr_ok(&to) {
+        return Err(format!("\"{}\" is not a valid email address", to));
+    }
+    if subject.is_empty() {
+        return Err("The mail needs a subject".into());
+    }
+    if body_html.trim().is_empty() {
+        return Err("The mail needs a body".into());
+    }
+    let cfg = smtp_config_read(conn)?.ok_or_else(|| {
+        "Mail is not set up yet: an Administrator adds the mail server under Settings".to_string()
+    })?;
+    let host = cfg.get("host").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let port = cfg.get("port").and_then(|v| v.as_u64()).unwrap_or(587) as u16;
+    let username = cfg.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let password = cfg.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let secure = cfg.get("secure").and_then(|v| v.as_str()).unwrap_or("starttls").to_string();
+    let saved_from_name = cfg.get("fromName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let hotel_name: Option<String> = conn
+        .query_row(
+            "SELECT hotel_name FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let from_name = if saved_from_name.is_empty() {
+        hotel_name.unwrap_or_default()
+    } else {
+        saved_from_name
+    };
+
+    use lettre::message::{header::ContentType, Mailbox, Message};
+    use lettre::transport::smtp::{
+        authentication::Credentials, client::Tls, client::TlsParameters, SmtpTransport,
+    };
+    use lettre::Transport;
+
+    // Mailbox parses "Name <a@b.com>" and bare addresses alike; the saved
+    // username is the sending address and the display name rides on top.
+    let mut from_mailbox: Mailbox = username
+        .parse()
+        .map_err(|_| "The saved mail username is not a valid address; an Administrator fixes it under Settings".to_string())?;
+    if !from_name.is_empty() {
+        from_mailbox.name = Some(from_name);
+    }
+    let to_mailbox: Mailbox = to
+        .parse()
+        .map_err(|_| format!("\"{}\" is not a valid email address", to))?;
+    let email = Message::builder()
+        .from(from_mailbox)
+        .to(to_mailbox)
+        .subject(subject.as_str())
+        .header(ContentType::TEXT_HTML)
+        .body(body_html)
+        .map_err(|e| format!("The mail could not be built: {}", e))?;
+
+    let tls_params = TlsParameters::new(host.clone())
+        .map_err(|e| format!("The mail server's TLS setup failed: {}", e))?;
+    let builder = SmtpTransport::builder_dangerous(host.as_str()).port(port);
+    let builder = match secure.as_str() {
+        "tls" => builder.tls(Tls::Wrapper(tls_params)),
+        "starttls" => builder.tls(Tls::Required(tls_params)),
+        _ => builder,
+    };
+    let mailer = builder
+        .credentials(Credentials::new(username, password))
+        .timeout(Some(std::time::Duration::from_secs(30)))
+        .build();
+    mailer
+        .send(&email)
+        .map_err(|e| format!("Mail could not be sent: {}", e))?;
+
+    let mut tx = conn.transaction().map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "mail.send",
+        "mail",
+        "",
+        &format!("\"{}\" sent to {}", subject, to),
+        None,
+        None,
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "to": to }))
+}
+
+
 // ---- Menu items: the pick-list behind the Add-charge dropdown ----
 
 pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
