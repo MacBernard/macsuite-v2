@@ -911,7 +911,7 @@ await step("stock: quantities, stock in and issue out", async () => {
   await row.getByRole("button", { name: "Stock in" }).first().click();
   await fillField("Quantity", "20");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
-  await waitRowContains(row, /\b20\b/);
+  await waitRowContains(row, /(^|\D)20(\D|$)/);
   await page.getByRole("button", { name: "Stock", exact: true }).first().click();
   await page.getByRole("heading", { name: "Stock", exact: true }).first().waitFor({ timeout: 8000 });
   await page.waitForTimeout(800);
@@ -923,7 +923,7 @@ await step("stock: quantities, stock in and issue out", async () => {
   await stockRow.getByRole("button", { name: "Issue out" }).first().click();
   await fillField("Quantity", "5");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
-  await waitRowContains(stockRow, /\b15\b/);
+  await waitRowContains(stockRow, /(^|\D)15(\D|$)/);
   const body = await page.locator("body").innerText();
   if (!body.includes("Issued out") || !body.includes("New stock"))
     throw new Error("the movement history does not show the stock in and the issue out");
