@@ -1,0 +1,179 @@
+// Settings (correction list #6 item 5): onboarding's configuration, kept
+// controllable after setup from the header's Settings button. The manager and
+// the Administrator keep the hotel's branding and letterhead; the module
+// switches and the payment feed stay with the Administrator (the Developer
+// passes every gate). A normal user sees only their own profile.
+import { useEffect, useState } from "react";
+import { feedConfigGet, feedConfigSave, settingsUpdate } from "../api";
+import { PRESETS } from "../theme";
+import { canManageHotel } from "../lib/roles";
+import { Button } from "../components/ui/button";
+import { Field, Input, Select } from "../components/ui/input";
+import type { Profile } from "../lib/types";
+
+const MODULES: { key: keyof Profile["features"]; label: string; hint: string }[] = [
+  { key: "accommodation", label: "Accommodation", hint: "Rooms, the rack, bookings, the guest chart and the desk" },
+  { key: "bar", label: "Bar", hint: "The bar's POS, orders and stock" },
+  { key: "restaurant", label: "Restaurant", hint: "The restaurant's POS, orders and stock" },
+  { key: "laundry", label: "Laundry", hint: "Laundry services and orders" },
+  { key: "smartDoors", label: "Smart doors", hint: "Keycards and smart locks" },
+];
+
+const isAdmin = (role: string) => role === "Administrator" || role === "Developer";
+
+type FeedForm = { provider: string; apiKey: string; secretKey: string; merchantReference: string };
+
+const hexOk = (v: string) => /^#[0-9a-fA-F]{3,8}$/.test(v.trim());
+
+export default function SettingsScreen({ role, user, profile, onOpenHotelDetails, onSaved }: {
+  role: string; user: string; profile: Profile | null;
+  onOpenHotelDetails: () => void; onSaved: (p: Profile) => void;
+}) {
+  const manage = canManageHotel(role);
+  const admin = isAdmin(role);
+  const [brand, setBrand] = useState(profile?.paletteBrand ?? "#1E5B3F");
+  const [accent, setAccent] = useState(profile?.paletteAccent ?? "#B8892B");
+  const [feat, setFeat] = useState<Profile["features"]>({
+    accommodation: false, bar: false, restaurant: false, laundry: false, smartDoors: false,
+  });
+  const [feed, setFeed] = useState<FeedForm>({ provider: "none", apiKey: "", secretKey: "", merchantReference: "" });
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  useEffect(() => {
+    if (!profile) return;
+    setBrand(profile.paletteBrand);
+    setAccent(profile.paletteAccent);
+    setFeat({ ...profile.features });
+  }, [profile]);
+
+  useEffect(() => {
+    if (!admin) return;
+    feedConfigGet().then((r) => {
+      const cfg = (r as { config?: Record<string, unknown> }).config ?? {};
+      setFeed({
+        provider: (cfg.provider as string) ?? "none",
+        apiKey: (cfg.apiKey as string) ?? "",
+        secretKey: (cfg.secretKey as string) ?? "",
+        merchantReference: (cfg.merchantReference as string) ?? "",
+      });
+    }).catch((e) => setError(String(e)));
+  }, [admin]);
+
+  const savePalette = async () => {
+    if (!hexOk(brand) || !hexOk(accent)) { setError("Colours must be hex values, like #1E5B3F."); return; }
+    setBusy("palette"); setError(""); setNote("");
+    try {
+      await settingsUpdate({ paletteBrand: brand.trim(), paletteAccent: accent.trim() });
+      if (profile) onSaved({ ...profile, paletteBrand: brand.trim(), paletteAccent: accent.trim() });
+      setNote("Branding saved. The colours apply across the app.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  const saveFeatures = async () => {
+    setBusy("features"); setError(""); setNote("");
+    try {
+      await settingsUpdate({ features: feat });
+      if (profile) onSaved({ ...profile, features: { ...feat } });
+      setNote("Modules saved. Switched-off modules leave every screen.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  const saveFeed = async () => {
+    setBusy("feed"); setError(""); setNote("");
+    try {
+      await feedConfigSave({ provider: feed.provider, mode: "manual", apiKey: feed.apiKey, secretKey: feed.secretKey, merchantReference: feed.merchantReference });
+      setNote("Payment feed saved.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 pb-10">
+      {error && <p className="rounded-[var(--radius-control)] border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
+      {note && <p className="rounded-[var(--radius-control)] border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">{note}</p>}
+
+      <section className="space-y-2 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+        <h2 className="text-sm font-semibold text-text">My profile</h2>
+        <p className="text-sm text-text">Signed in as <span className="font-semibold">{user}</span></p>
+        <p className="text-xs text-muted">Role: {role}. Your account and anything sensitive are kept by the Administrator.</p>
+      </section>
+
+      {manage && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Hotel details</h2>
+          <p className="text-xs text-muted">The letterhead every printed document leads with: name, address, phone, email, logo, the bank block, the RC number, the signature and the stamp.</p>
+          <Button onClick={onOpenHotelDetails}>Edit hotel details</Button>
+        </section>
+      )}
+
+      {manage && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Branding</h2>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(PRESETS).map(([key, p]) => (
+              <button key={key} type="button" onClick={() => { setBrand(p.brand); setAccent(p.accent); }}
+                title={`${key}: ${p.brand} on ${p.accent}`}
+                className="flex items-center gap-1.5 rounded-[var(--radius-control)] border border-border bg-surface-2 px-2 py-1 text-xs text-text hover:bg-surface">
+                <span className="h-3 w-3 rounded-full" style={{ background: p.brand }} />
+                <span className="h-3 w-3 rounded-full" style={{ background: p.accent }} />
+                <span className="capitalize">{key}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Brand colour"><input type="color" value={brand} onChange={(e) => setBrand(e.target.value)} className="h-9 w-14 cursor-pointer rounded-[var(--radius-control)] border border-border bg-surface p-1" /></Field>
+            <Field label="Brand (hex)"><Input value={brand} onChange={(e) => setBrand(e.target.value)} className="w-28" /></Field>
+            <Field label="Accent colour"><input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} className="h-9 w-14 cursor-pointer rounded-[var(--radius-control)] border border-border bg-surface p-1" /></Field>
+            <Field label="Accent (hex)"><Input value={accent} onChange={(e) => setAccent(e.target.value)} className="w-28" /></Field>
+            <Button onClick={savePalette} disabled={busy === "palette"}>{busy === "palette" ? "Saving..." : "Save branding"}</Button>
+          </div>
+        </section>
+      )}
+
+      {admin && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Modules</h2>
+          <p className="text-xs text-muted">Switching a module off removes it from every screen. These switches belong to the Administrator; the Developer passes every gate.</p>
+          <div className="space-y-2">
+            {MODULES.map((m) => (
+              <label key={m.key} className="flex items-start gap-2.5 text-sm text-text">
+                <input type="checkbox" checked={feat[m.key]} onChange={(e) => setFeat({ ...feat, [m.key]: e.target.checked })} className="mt-0.5" />
+                <span><span className="font-medium">{m.label}</span> <span className="text-xs text-muted">— {m.hint}</span></span>
+              </label>
+            ))}
+          </div>
+          <Button onClick={saveFeatures} disabled={busy === "features"}>{busy === "features" ? "Saving..." : "Save modules"}</Button>
+        </section>
+      )}
+
+      {admin && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Payment feed</h2>
+          <p className="text-xs text-muted">Where payment inbox rows come from. Live polling arrives with the next phase; today the desk records payments by hand.</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Provider">
+              <Select value={feed.provider} onChange={(e) => setFeed({ ...feed, provider: e.target.value })}>
+                <option value="none">None for now</option>
+                <option value="mock">Demo feed (walk the flow)</option>
+                <option value="moniepoint">Moniepoint POS</option>
+                <option value="monnify">Monnify transfers</option>
+              </Select>
+            </Field>
+            {feed.provider === "moniepoint" && <Field label="API key"><Input value={feed.apiKey} onChange={(e) => setFeed({ ...feed, apiKey: e.target.value })} className="w-56" /></Field>}
+            {(feed.provider === "moniepoint" || feed.provider === "monnify") && <Field label="Secret key"><Input value={feed.secretKey} onChange={(e) => setFeed({ ...feed, secretKey: e.target.value })} className="w-56" /></Field>}
+            {feed.provider === "monnify" && <Field label="Merchant reference"><Input value={feed.merchantReference} onChange={(e) => setFeed({ ...feed, merchantReference: e.target.value })} className="w-56" /></Field>}
+            <Button onClick={saveFeed} disabled={busy === "feed" || feed.provider === "none"}>{busy === "feed" ? "Saving..." : "Save feed"}</Button>
+          </div>
+        </section>
+      )}
+
+      {manage && (
+        <section className="space-y-1 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Elsewhere</h2>
+          <p className="text-xs text-muted">Rooms, rates and licensing live in Administration. Staff accounts and access live in the Administrator tab. The deployment mode sits in Administration too.</p>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -59,6 +59,7 @@ pub fn run() {
             db::room_type_update,
             db::room_add,
             db::room_update,
+            db::settings_update,
             db::staff_list,
             db::staff_add,
             db::org_list,

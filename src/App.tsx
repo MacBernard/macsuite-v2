@@ -32,6 +32,8 @@ import Diagnostics from "./screens/Diagnostics";
 import ErrorBanner from "./components/ErrorBanner";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import HotelDetails from "./components/HotelDetails";
+import SettingsScreen from "./screens/Settings";
+import { Settings as SettingsIcon } from "lucide-react";
 import { Button } from "./components/ui/button";
 
 const TITLES: Record<NavKey, [string, string]> = {
@@ -52,7 +54,8 @@ const TITLES: Record<NavKey, [string, string]> = {
   restaurant: ["Restaurant", "Meals charged to stays, today and this month"],
   bar: ["Bar", "Drinks charged to stays, today and this month"],
   laundry: ["Laundry", "Wash and press services charged to stays, today and this month"],
-  pos: ["POS", "Restaurant and bar orders, payments and records"]
+  pos: ["POS", "Restaurant and bar orders, payments and records"],
+  settings: ["Settings", "Onboarding's configuration, kept live"],
 };
 
 export default function App() {
@@ -224,9 +227,13 @@ export default function App() {
             <p className="truncate text-xs text-muted">{subtitle}</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            {/* The header stays empty until something is genuinely needed
-                here (correction Dec 17, item 8): the New booking button is
-                gone from every screen. */}
+            {/* The header's Settings button (correction list #6 item 5):
+                every signed-in role reaches Settings here; the New booking
+                button stays gone (correction Dec 17, item 8). */}
+            <button onClick={() => setNav("settings")} title="Settings"
+              className="flex items-center gap-1.5 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text hover:bg-surface-2">
+              <SettingsIcon size={14} /> Settings
+            </button>
             <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{VERSION_LABEL}</span>
           </div>
         </header>
@@ -252,6 +259,7 @@ export default function App() {
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}
+          {nav === "settings" && <SettingsScreen role={role} user={user} profile={profile} onOpenHotelDetails={() => setDetailsOpen(true)} onSaved={(p) => setProfile(p)} />}
           {nav === "restaurant" && <ServiceDashboard kind="restaurant" role={role} />}
           {nav === "bar" && <ServiceDashboard kind="bar" role={role} />}
           {nav === "laundry" && <ServiceDashboard kind="laundry" role={role} />}

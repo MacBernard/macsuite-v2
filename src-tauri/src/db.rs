@@ -97,6 +97,12 @@ pub fn room_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdRe
     let mut conn = db.0.lock().unwrap();
     room_update_impl(&mut conn, payload, token)
 }
+
+#[tauri::command]
+pub fn settings_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().map_err(|_| "The database is busy")?;
+    macsuite_core::db::settings_update_impl(&mut conn, payload, token)
+}
 #[tauri::command]
 pub fn menu_items_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();

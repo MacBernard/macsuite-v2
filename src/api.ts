@@ -116,6 +116,9 @@ export const bookingMove = (id: string, newCheckIn: string, sourceRoomId?: strin
 export const bookingChangeRoom = (id: string, bookingRoomId: string, newRoomId: string) =>
   call("booking_change_room", { id, bookingRoomId, newRoomId });
 export const profileUpdate = (payload: Record<string, unknown>) => call("profile_update", { payload });
+// Settings after onboarding (correction list #6 item 5): module switches and
+// the brand palette, saved from the header's Settings screen.
+export const settingsUpdate = (payload: Record<string, unknown>) => call("settings_update", { payload });
 export const roomSetState = (roomId: string, state: string) => call("room_set_state", { roomId, state });
 export const roomsBoard = () => call("rooms_board");
 export const rackGrid = (startDate: string, days: number) => call("rack_grid", { startDate, days });

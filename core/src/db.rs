@@ -1124,6 +1124,92 @@ pub fn room_type_update_impl(conn: &mut Connection, payload: Value, token: Strin
 }
 
 
+// ---- Settings after onboarding (correction list #6 item 5) -----------------
+// The header's Settings screen keeps onboarding's configuration controllable
+// after setup. Branding belongs to the manager and the Administrator (the
+// Developer passes every gate); the module switches remove whole modules and
+// stay with the Administrator. A normal user's Settings shows only their own
+// profile, so nothing here reaches a write for the desk.
+
+const SETTINGS_BRAND_ROLES: [&str; 1] = ["Manager"];
+const FEATURE_KEYS: [&str; 5] = ["accommodation", "bar", "restaurant", "laundry", "smartDoors"];
+
+fn settings_palette_ok(value: &str) -> bool {
+    let v = value.trim();
+    v.len() >= 4
+        && v.len() <= 9
+        && v.starts_with('#')
+        && v[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn settings_update_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let features = payload.get("features").filter(|v| v.is_object());
+    let brand = payload["paletteBrand"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let accent = payload["paletteAccent"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    if features.is_none() && brand.is_none() && accent.is_none() {
+        return Err("Nothing to update: send the module switches or a palette".into());
+    }
+    for colour in [brand, accent].into_iter().flatten() {
+        if !settings_palette_ok(colour) {
+            return Err(format!("{} is not a colour; use a hex value like #1E5B3F", colour));
+        }
+    }
+    let actor = if features.is_some() {
+        // The module switches reshape the whole application: the
+        // Administrator's door (the Developer passes every gate).
+        require_session(conn, &token, &[])?
+    } else {
+        require_session(conn, &token, &SETTINGS_BRAND_ROLES)?
+    };
+    let mut tx = conn.transaction().map_err(|e| e.to_string())?;
+    if let Some(f) = features {
+        let src = f.as_object().expect("checked object");
+        let mut clean = serde_json::Map::new();
+        for key in FEATURE_KEYS {
+            clean.insert(
+                key.to_string(),
+                json!(src.get(key).and_then(|v| v.as_bool()).unwrap_or(false)),
+            );
+        }
+        let feats = Value::Object(clean);
+        tx.execute(
+            "UPDATE hotel_profile SET features = ?1, updated_at = ?2 WHERE id = (SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1)",
+            params![feats.to_string(), now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+        audit(
+            &tx,
+            &actor,
+            "settings.update",
+            "settings",
+            "modules",
+            &format!("module switches set to {}", feats),
+            None,
+            Some(&payload),
+        )?;
+    }
+    if brand.is_some() || accent.is_some() {
+        tx.execute(
+            "UPDATE hotel_profile SET palette_brand = ?1, palette_accent = ?2, updated_at = ?3 WHERE id = (SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1)",
+            params![brand.unwrap_or("#1E5B3F"), accent.unwrap_or("#B8892B"), now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+        audit(
+            &tx,
+            &actor,
+            "settings.update",
+            "settings",
+            "branding",
+            &format!("brand palette set to {} on {}", brand.unwrap_or(""), accent.unwrap_or("")),
+            None,
+            Some(&payload),
+        )?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+
 // ---- Menu items: the pick-list behind the Add-charge dropdown ----
 
 pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
