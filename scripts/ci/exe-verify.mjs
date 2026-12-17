@@ -220,7 +220,7 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b9\\b", "i").test(body)) throw new Error("database schema version is not 9");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b11\\b", "i").test(body)) throw new Error("database schema version is not 11");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
@@ -258,6 +258,47 @@ await step("accounting opens without an active subscription", async () => {
 // ---- Benedict, Dec 17: the license gates bookings. No active
 // subscription, no new booking or reservation, however it is raised: the
 // drawer refuses with the renewal warning and nothing is created. ----
+// ---- Item 8 (Benedict, Dec 17 2026): the stay carries its party and the
+// guest chart carries the guest's contact, ID and preferences. Self-contained:
+// its own reservation on room 201, checked in, one companion linked from the
+// card, then the chart asserts. ----
+await step("guest chart: party and detail", async () => {
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "Party Lead");
+  await fillField("Phone", "08055556666");
+  await page.getByRole("button", { name: /201 \u00b7/ }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(600);
+  // The reservation is for today, so the card offers Check in.
+  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "Link a guest" }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "New guest" }).first().click();
+  await page.waitForTimeout(300);
+  await fillField("Companion name", "Party Companion");
+  await fillField("Companion phone", "08077778888");
+  await page.getByRole("button", { name: /Create & link/ }).first().click();
+  await page.getByText("Party Companion").first().waitFor({ timeout: 10000 });
+  await shot("stay-party-card");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  await page.getByText("Guest chart", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  const chart = await page.locator("body").innerText();
+  if (!/08055556666/.test(chart)) throw new Error("the guest chart row does not carry the guest's contact");
+  if (!/Party Companion/.test(chart)) throw new Error("the guest chart row does not carry the stay's party");
+  await shot("guest-chart-party");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
 await step("booking gate: no subscription, no booking", async () => {
   await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
   await page.waitForTimeout(600);
@@ -1805,6 +1846,16 @@ await step("records separated: the bartender sees only the bar's records", async
 // figures: this run's database has no receipts, so the sales analysis
 // shows its empty state and the stock analysis reads the seeded menu.
 await step("reports: daily sales and stock analysis open and the stock entry writes through", async () => {
+  // Correction item 11 (test-side fix, delegated Dec 17): the service-role
+  // steps restore the manager on a best-effort basis; this step signs back
+  // in as the manager itself so it never rides on a bartender session.
+  try { await page.locator('button[title="Exit"]').first().click({ timeout: 5000 }); } catch { /* may already be on the sign-in screen */ }
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
   await page.getByText("POS sales", { exact: true }).first().click();

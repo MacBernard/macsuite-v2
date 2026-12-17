@@ -70,6 +70,13 @@ export type BookingDetail = {
   rooms: BookingDetailRoom[]; bill: Bill; keycards: BookingDetailKeycard[];
   payments?: BookingDetailPayment[];
   charges?: BookingCharge[];
+  // Item 8: everyone on the stay besides the primary guest.
+  companions?: BookingCompanion[];
+};
+
+export type BookingCompanion = {
+  linkId: string; guestId: string; fullName: string; phone: string;
+  idType: string; idNumber: string; relationship: string;
 };
 
 export type RoomBoardRow = {

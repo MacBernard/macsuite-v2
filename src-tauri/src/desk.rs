@@ -161,3 +161,13 @@ pub fn guest_match(db: tauri::State<Db>, phone: String, id_number: String) -> Cm
     let conn = db.0.lock().unwrap();
     guest_match_impl(&conn, phone, id_number)
 }
+#[tauri::command]
+pub fn booking_guest_link(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    booking_guest_link_impl(&mut conn, payload, token)
+}
+#[tauri::command]
+pub fn booking_guest_unlink(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    booking_guest_unlink_impl(&mut conn, payload, token)
+}

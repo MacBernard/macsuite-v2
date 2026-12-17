@@ -815,6 +815,7 @@ pub fn booking_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     b["keycards"] = cards;
     b["payments"] = pays;
     b["charges"] = charges;
+    b["companions"] = companions_for(&conn, &id)?;
     Ok(b)
 }
 
@@ -1537,7 +1538,8 @@ pub fn keycard_deactivate_impl(conn: &mut Connection, id: String, token: String)
 pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
         .prepare(
-            "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo, b.vat_exempt
+            "SELECT b.id, b.code, b.guest_id, g.full_name, b.status, b.check_in, b.check_out, b.adults, b.nights, b.discount_per_night_kobo, b.vat_exempt,
+                    g.phone, g.id_type, g.id_number, g.vip, g.preferences
              FROM bookings b JOIN guests g ON g.id = b.guest_id
              WHERE b.deleted_at IS NULL AND b.status IN ('checked_in','checked_out')
              ORDER BY b.check_in, b.code",
@@ -1557,12 +1559,17 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
                 r.get::<_, i64>(8)?,
                 r.get::<_, i64>(9)?,
                 r.get::<_, i64>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+                r.get::<_, String>(13)?,
+                r.get::<_, i64>(14)?,
+                r.get::<_, String>(15)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for b in bookings {
-        let (id, code, guest_id, guest, status, check_in, check_out, adults, nights, discount, vat_exempt) =
+        let (id, code, guest_id, guest, status, check_in, check_out, adults, nights, discount, vat_exempt, phone, id_type, id_number, vip, preferences) =
             b.map_err(|e| e.to_string())?;
         let mut rooms: Vec<String> = Vec::new();
         let mut dues: i64 = 0;
@@ -1594,11 +1601,36 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
             )
             .map_err(|e| e.to_string())?;
         let (_, balance) = billing::folio_totals_kobo(dues, 0, 0, 0, deposits, payouts);
+        // Item 8: everyone linked onto the stay besides the primary guest,
+        // each with their own guest record so their ID and contact travel with it.
+        let mut lg = conn
+            .prepare(
+                "SELECT bg.guest_id, g.full_name, bg.relationship FROM booking_guests bg
+                 JOIN guests g ON g.id = bg.guest_id
+                 WHERE bg.booking_id = ?1 AND bg.deleted_at IS NULL AND g.deleted_at IS NULL
+                 ORDER BY g.full_name",
+            )
+            .map_err(|e| e.to_string())?;
+        let party_rows = lg
+            .query_map(params![id], |r| {
+                Ok(json!({
+                    "guestId": r.get::<_, String>(0)?,
+                    "fullName": r.get::<_, String>(1)?,
+                    "relationship": r.get::<_, String>(2)?
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut party = Vec::new();
+        for row in party_rows {
+            party.push(row.map_err(|e| e.to_string())?);
+        }
         out.push(json!({
             "id": id, "code": code, "guestId": guest_id, "guest": guest, "status": status,
             "checkIn": check_in, "checkOut": check_out,
             "adults": adults, "nights": nights,
             "discountPerNight": discount, "rooms": rooms.join(", "), "vatExempt": vat_exempt != 0,
+            "phone": phone, "idType": id_type, "idNumber": id_number, "vip": vip != 0,
+            "preferences": preferences, "party": party,
             "totalDues": dues, "balance": balance
         }));
     }
@@ -2131,6 +2163,129 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
 }
 /// The desk looks a guest up by phone or ID before typing a fresh record, so
 /// a returning guest's details and history are found instead of duplicated.
+
+// Item 8 (Benedict, Dec 17 2026): the party on a stay. The primary guest
+// stays bookings.guest_id; everyone else on the stay is linked here, each
+// with their own guest record so their ID and contact travel with them.
+fn companions_for(conn: &Connection, booking_id: &str) -> Result<Value, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT bg.id, bg.guest_id, g.full_name, g.phone, g.id_type, g.id_number, bg.relationship
+             FROM booking_guests bg JOIN guests g ON g.id = bg.guest_id
+             WHERE bg.booking_id = ?1 AND bg.deleted_at IS NULL AND g.deleted_at IS NULL
+             ORDER BY g.full_name",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![booking_id], |r| {
+            Ok(json!({
+                "linkId": r.get::<_, String>(0)?,
+                "guestId": r.get::<_, String>(1)?,
+                "fullName": r.get::<_, String>(2)?,
+                "phone": r.get::<_, String>(3)?,
+                "idType": r.get::<_, String>(4)?,
+                "idNumber": r.get::<_, String>(5)?,
+                "relationship": r.get::<_, String>(6)?
+            }))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(json!(out))
+}
+
+pub fn booking_guest_link_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
+    let guest_id = payload["guestId"].as_str().ok_or("Guest is required")?.to_string();
+    let relationship = payload["relationship"].as_str().unwrap_or("").trim().to_string();
+    let booking: Option<String> = conn
+        .query_row(
+            "SELECT code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![booking_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(code) = booking else {
+        return Err("Booking not found".into());
+    };
+    let guest_name: String = conn
+        .query_row(
+            "SELECT full_name FROM guests WHERE id = ?1 AND deleted_at IS NULL",
+            params![guest_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "Guest not found".to_string())?;
+    let primary: Option<String> = conn
+        .query_row("SELECT guest_id FROM bookings WHERE id = ?1", params![booking_id], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if primary.as_deref() == Some(guest_id.as_str()) {
+        return Err("That guest is already the booking's primary guest".into());
+    }
+    let dup: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM booking_guests WHERE booking_id = ?1 AND guest_id = ?2 AND deleted_at IS NULL",
+            params![booking_id, guest_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if dup > 0 {
+        return Err("That guest is already linked to this stay".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let lid = uuid_v7();
+    tx.execute(
+        "INSERT INTO booking_guests (id, booking_id, guest_id, relationship, created_at, updated_at, origin_node)
+         VALUES (?1,?2,?3,?4,?5,?5,?6)",
+        params![lid, booking_id, guest_id, relationship, now_utc(), node_id(&tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        &tx,
+        &actor,
+        "booking_guest.link",
+        "booking",
+        &booking_id,
+        &code,
+        None,
+        Some(&json!({ "guestId": guest_id, "guest": guest_name, "relationship": relationship })),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "linkId": lid }))
+}
+
+pub fn booking_guest_unlink_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(&conn, &token, &DESK_ROLES)?;
+    let booking_id = payload["bookingId"].as_str().ok_or("Booking is required")?.to_string();
+    let guest_id = payload["guestId"].as_str().ok_or("Guest is required")?.to_string();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let n = tx
+        .execute(
+            "UPDATE booking_guests SET deleted_at = ?3, updated_at = ?3, rev = rev + 1
+             WHERE booking_id = ?1 AND guest_id = ?2 AND deleted_at IS NULL",
+            params![booking_id, guest_id, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("That guest is not linked to this stay".into());
+    }
+    audit(
+        &tx,
+        &actor,
+        "booking_guest.unlink",
+        "booking",
+        &booking_id,
+        "",
+        None,
+        Some(&json!({ "guestId": guest_id })),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
 
 pub fn guest_match_impl(conn: &Connection, phone: String, id_number: String) -> CmdResult<Value> {
     let phone = phone.trim();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingExtend, bookingMove, bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser,
+  bookingGuestLink, bookingGuestUnlink, guestAdd,
   menuItemsList, menuItemAdd, orgList
 } from "../api";
 import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
@@ -270,6 +271,14 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   // opening the guest book.
   const [guestEdit, setGuestEdit] = useState(false);
   const [guestForm, setGuestForm] = useState<Record<string, string>>({});
+  // Item 8: the party on the stay. Link an existing guest record (or create
+  // one straight from here) onto the booking; the guest chart carries the
+  // party with the stay.
+  const [partyOpen, setPartyOpen] = useState(false);
+  const [partySearch, setPartySearch] = useState("");
+  const [partyResults, setPartyResults] = useState<Array<{ id: string; fullName: string; phone: string }>>([]);
+  const [newPartyOpen, setNewPartyOpen] = useState(false);
+  const [partyForm, setPartyForm] = useState({ fullName: "", phone: "", idType: "", idNumber: "", relationship: "" });
   // Room change: the desk moves the guest to another room, subject to
   // availability; the rate re-snapshots on the server from the new room's
   // own type.
@@ -290,7 +299,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false);
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false); setPartyOpen(false); setNewPartyOpen(false);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -372,6 +381,29 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
     });
     setGuestEdit(true);
   };
+  const searchParty = () => {
+    guestsList(partySearch)
+      .then((l) => setPartyResults((l as Array<{ id: string; fullName: string; phone: string }>).filter((g) => g.id !== b.guestId)))
+      .catch(() => setPartyResults([]));
+  };
+  const linkGuest = async (guestId: string) => {
+    await act(async () => { await bookingGuestLink(b.id, guestId, partyForm.relationship); });
+    setPartyOpen(false); setNewPartyOpen(false);
+    setPartyForm({ fullName: "", phone: "", idType: "", idNumber: "", relationship: "" });
+  };
+  const createAndLink = async () => {
+    if (!partyForm.fullName.trim()) { setLocalError("The companion's name is required."); return; }
+    await act(async () => {
+      const g = (await guestAdd({ fullName: partyForm.fullName, phone: partyForm.phone, idType: partyForm.idType, idNumber: partyForm.idNumber })) as Record<string, unknown>;
+      await bookingGuestLink(b.id, String(g.id), partyForm.relationship);
+    });
+    setPartyOpen(false); setNewPartyOpen(false);
+    setPartyForm({ fullName: "", phone: "", idType: "", idNumber: "", relationship: "" });
+  };
+  const unlinkGuest = async (guestId: string) => {
+    await act(async () => { await bookingGuestUnlink(b.id, guestId); });
+  };
+
   const saveGuest = async () => {
     if (!guestForm.fullName.trim()) { setLocalError("The guest's name is required."); return; }
     await act(() => guestUpdate({ id: b.guestId, ...guestForm }));
@@ -581,6 +613,74 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <div><span className="text-muted">Guests (adults)</span><div className="tnum text-text">{b.adults ?? 1}</div></div>
       </div>
       )}
+
+      {/* Item 8: the party on the stay. Everyone besides the primary guest is
+          linked here with their own guest record, so their ID and contact
+          travel with the stay onto the guest chart. */}
+      <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-medium text-text">Guests in the room</span>
+          <Button variant="ghost" size="sm" onClick={() => setPartyOpen(!partyOpen)}>
+            {(b.companions ?? []).length ? "Link another guest" : "Link a guest"}
+          </Button>
+        </div>
+        {(b.companions ?? []).length === 0 ? (
+          <div className="text-muted">Just {b.guestName} on this stay.</div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {(b.companions ?? []).map((c) => (
+              <div key={c.guestId} className="flex items-center justify-between rounded-[var(--radius-control)] border border-border px-3 py-1.5">
+                <div>
+                  <span className="font-medium text-text">{c.fullName}</span>
+                  {c.relationship ? <span className="text-muted"> · {c.relationship}</span> : null}
+                  <div className="text-[11px] text-muted">
+                    {[c.phone, [c.idType, c.idNumber].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "no contact or ID on file"}
+                  </div>
+                </div>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => unlinkGuest(c.guestId)}>Remove</Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {partyOpen ? (
+          <div className="mt-3 rounded-[var(--radius-control)] border border-border bg-surface p-3">
+            <div className="mb-2 flex items-center gap-2">
+              <Input
+                value={partySearch}
+                onChange={(e) => setPartySearch(e.target.value)}
+                placeholder="Search the guest book by name or phone…"
+                className="flex-1"
+              />
+              <Button variant="ghost" size="sm" onClick={searchParty}>Search</Button>
+              <Button variant="ghost" size="sm" onClick={() => setNewPartyOpen(!newPartyOpen)}>New guest</Button>
+            </div>
+            {partyResults.length ? (
+              <div className="flex flex-col gap-1">
+                {partyResults.slice(0, 6).map((g) => (
+                  <div key={g.id} className="flex items-center justify-between rounded-[var(--radius-control)] border border-border px-3 py-1.5">
+                    <span>{g.fullName}{g.phone ? <span className="text-muted"> · {g.phone}</span> : null}</span>
+                    <Button size="sm" disabled={busy} onClick={() => linkGuest(g.id)}>Link</Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-muted">Search the guest book, or create the companion below.</div>
+            )}
+            {newPartyOpen ? (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Field label="Companion name"><Input value={partyForm.fullName} onChange={(e) => setPartyForm({ ...partyForm, fullName: e.target.value })} /></Field>
+                <Field label="Companion phone"><Input value={partyForm.phone} onChange={(e) => setPartyForm({ ...partyForm, phone: e.target.value })} /></Field>
+                <Field label="ID type"><Input value={partyForm.idType} onChange={(e) => setPartyForm({ ...partyForm, idType: e.target.value })} /></Field>
+                <Field label="ID number"><Input value={partyForm.idNumber} onChange={(e) => setPartyForm({ ...partyForm, idNumber: e.target.value })} /></Field>
+                <Field label="Relationship"><Input value={partyForm.relationship} onChange={(e) => setPartyForm({ ...partyForm, relationship: e.target.value })} /></Field>
+                <div className="col-span-2 flex justify-end">
+                  <Button size="sm" disabled={busy} onClick={createAndLink}>Create &amp; link</Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
       {b.notes ? (
         <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4 text-sm">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted">Notes</div>

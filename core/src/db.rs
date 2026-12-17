@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "10";
+pub const SCHEMA_VERSION: &str = "11";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -192,6 +192,13 @@ CREATE TABLE IF NOT EXISTS booking_nights (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_booking_nights_live ON booking_nights(room_id, date) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_booking_nights_booking ON booking_nights(booking_id);
+CREATE TABLE IF NOT EXISTS booking_guests (
+  id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
+  guest_id TEXT NOT NULL REFERENCES guests(id), relationship TEXT NOT NULL DEFAULT '',
+  created_at TEXT,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_booking_guests_booking ON booking_guests(booking_id);
 CREATE TABLE IF NOT EXISTS keycards (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   room_id TEXT NOT NULL REFERENCES rooms(id), card_code TEXT NOT NULL, vendor TEXT NOT NULL,

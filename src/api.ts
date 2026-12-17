@@ -195,6 +195,13 @@ export const housekeepingSetStatus = (id: string, status: string) => call("house
 export const housekeepingAssign = (id: string, staffId: string) => call("housekeeping_assign", { id, staffId });
 export const guestGet = (id: string) => call("guest_get", { id });
 export const guestUpdate = (payload: Record<string, unknown>) => call("guest_update", { payload });
+// Item 8: the party on a stay. Everyone besides the primary guest is linked
+// onto the booking with their own guest record, so their ID and contact
+// travel with the stay on the chart and the card.
+export const bookingGuestLink = (bookingId: string, guestId: string, relationship: string) =>
+  call("booking_guest_link", { payload: { bookingId, guestId, relationship } });
+export const bookingGuestUnlink = (bookingId: string, guestId: string) =>
+  call("booking_guest_unlink", { payload: { bookingId, guestId } });
 // A returning guest lookup: phone or ID number alone pulls the existing record.
 export const guestMatch = (phone: string, idNumber: string) =>
   call<{ id: string; fullName: string; phone: string; email: string; address: string; idType: string; idNumber: string; gender?: string; state?: string; country?: string } | null>("guest_match", { phone, idNumber });

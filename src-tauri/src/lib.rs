@@ -119,7 +119,9 @@ pub fn run() {
             desk::housekeeping_set_status,
             desk::housekeeping_assign,
             desk::guest_get,
-            desk::guest_update
+            desk::guest_update,
+            desk::booking_guest_link,
+            desk::booking_guest_unlink
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");

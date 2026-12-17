@@ -12,11 +12,22 @@ import type { BookingDetail as BookingDetailT, Profile } from "../lib/types";
 // Guest Chart (Addendum A 3.3): the in-stay ledger. Red balance: the guest
 // owes the hotel. Green: the hotel owes the guest ("Refund due"). No colour
 // without a text label.
+type PartyMember = { guestId: string; fullName: string; relationship: string };
+
 type Row = {
   id: string; guestId: string; code: string; guest: string; status: string;
   checkIn: string; checkOut: string; adults: number; nights: number;
   discountPerNight: number; rooms: string; totalDues: number; balance: number;
+  // Item 8: the guest's contact and ID, their preferences, and everyone
+  // linked onto the stay besides the primary guest.
+  phone?: string; idType?: string; idNumber?: string; vip?: boolean; preferences?: string;
+  party?: PartyMember[];
 };
+
+function partyLabel(r: Row): string {
+  const names = (r.party ?? []).map((p) => p.fullName);
+  return names.length ? `+${names.length} in party: ${names.join(", ")}` : "";
+}
 
 const PAGE = 10;
 
@@ -27,11 +38,12 @@ function balanceTone(balance: number): { tone: string; label: string } {
 }
 
 function exportCsv(rows: Row[]) {
-  const head = ["Code", "Guest", "Rooms", "Check in", "Check out", "Adults", "Nights", "Discount/night (NGN)", "Total dues (NGN)", "Balance (NGN)"];
+  const head = ["Code", "Guest", "Phone", "ID", "Rooms", "Check in", "Check out", "Adults", "Nights", "Discount/night (NGN)", "Total dues (NGN)", "Balance (NGN)", "In party"];
   const lines = [head.join(",")].concat(
     rows.map(r =>
-      [r.code, JSON.stringify(r.guest), r.rooms, r.checkIn, r.checkOut, r.adults, r.nights,
-       (r.discountPerNight / 100).toFixed(2), (r.totalDues / 100).toFixed(2), (r.balance / 100).toFixed(2)].join(",")
+      [r.code, JSON.stringify(r.guest), r.phone ?? "", JSON.stringify([r.idType, r.idNumber].filter(Boolean).join(" ")), r.rooms, r.checkIn, r.checkOut, r.adults, r.nights,
+       (r.discountPerNight / 100).toFixed(2), (r.totalDues / 100).toFixed(2), (r.balance / 100).toFixed(2),
+       JSON.stringify(partyLabel(r))].join(",")
     )
   );
   const blob = new Blob([lines.join("\n")], { type: "text/csv" });
@@ -121,8 +133,22 @@ export default function GuestChart({ profile }: { profile?: Profile | null }) {
                 <tr key={r.id} className="cursor-pointer hover:bg-brand-soft" onClick={() => { setProfileId(r.guestId); setStayId(r.id); }}
                   title="Open this guest's profile: details, history and spend">
                   <Td>
-                    <div className="font-medium text-text">{r.guest}</div>
+                    <div className="font-medium text-text">
+                      {r.guest}
+                      {r.vip ? <Badge tone="checked_out">VIP</Badge> : null}
+                    </div>
                     <div className="text-[11px] text-muted">{r.code} · {r.status === "checked_in" ? "In house" : "Checked out"}</div>
+                    <div className="text-[11px] text-muted">
+                      {[r.phone, [r.idType, r.idNumber].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "no contact or ID on file"}
+                    </div>
+                    {r.preferences ? (
+                      <div className="text-[11px] text-muted" title={r.preferences}>
+                        Prefers: {r.preferences.length > 48 ? `${r.preferences.slice(0, 48)}…` : r.preferences}
+                      </div>
+                    ) : null}
+                    {(r.party ?? []).length > 0 ? (
+                      <div className="mt-0.5 text-[11px] text-muted">{partyLabel(r)}</div>
+                    ) : null}
                   </Td>
                   <Td className="tnum">{r.rooms}</Td>
                   <Td className="tnum">{r.checkIn}</Td>
