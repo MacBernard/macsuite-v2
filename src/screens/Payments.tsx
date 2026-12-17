@@ -5,6 +5,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input, Select } from "../components/ui/input";
 import { naira } from "../lib/utils";
+import PaymentInbox from "./PaymentInbox";
 
 // Payments (proposal 3.4): the desk's ledger of every payment recorded on
 // any booking, with the day's totals, exactly as v1's Transactions screen
@@ -21,9 +22,17 @@ type PaymentsData = {
   rows: PaymentRow[];
   summary: { depositKobo: number; payoutKobo: number; balanceKobo: number };
   dates: { date: string; count: number }[];
+  outlet?: boolean;
+  outlets?: string[];
 };
 
-const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale", transfer: "Transfer" };
+const METHOD_LABEL: Record<string, string> = { cash: "Cash", pos: "Point of Sale", transfer: "Transfer", charge: "Billed to room" };
+// The ledger carries deposit and payout rows for the desk and, since
+// correction list #5 item 5, outlet collections for the service roles.
+const CATEGORY_LABEL: Record<string, string> = {
+  deposit: "Deposit", payout: "Payout", restaurant: "Restaurant", bar: "Bar", laundry: "Laundry"
+};
+const catLabel = (c: string) => CATEGORY_LABEL[c] ?? c;
 const PAGE_SIZE = 50;
 
 function dayLabel(day: string) {
@@ -47,13 +56,18 @@ function Tile({ label, kobo }: { label: string; kobo: number }) {
   );
 }
 
-export default function Payments() {
+export default function Payments({ role = "" }: { role?: string }) {
   const [data, setData] = useState<PaymentsData | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [date, setDate] = useState("");
   const [page, setPage] = useState(1);
+  // Correction list #5 item 4: one payments surface with a switch. The
+  // manually tracked records and the payment inbox live side by side; the
+  // inbox tab shows only for the roles the inbox gate allows.
+  const [tab, setTab] = useState<"records" | "inbox">("records");
+  const canInbox = ["Administrator", "Manager", "Developer"].includes(role);
 
   const load = useCallback(async (opts: { search?: string; date?: string } = {}) => {
     setLoading(true);
@@ -90,7 +104,7 @@ export default function Payments() {
     const head = ["Guest", "Booking", "Category", "Payment", "Payment Date", "Payment Time", "Other Details", "Received By", "Amount (NGN)"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = rows.map(r => [
-      r.guest, r.code, r.category === "payout" ? "Payout" : "Deposit",
+      r.guest, r.code, catLabel(r.category),
       METHOD_LABEL[r.method] ?? r.method, dayLabel(r.day), timeLabel(r.paidAt),
       r.details, r.receivedBy, (r.amountKobo / 100).toFixed(2)
     ].map(esc).join(","));
@@ -105,13 +119,39 @@ export default function Payments() {
 
   return (
     <div className="space-y-4">
-      {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
+      {canInbox && (
+        <div className="flex w-fit items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface-2 p-1 text-sm" role="tablist" aria-label="Payments surface">
+          <button
+            onClick={() => setTab("records")}
+            aria-pressed={tab === "records"}
+            className={`rounded-[var(--radius-control)] px-3 py-1 ${tab === "records" ? "bg-brand font-semibold text-brand-ink" : "text-muted hover:text-text"}`}
+          >
+            Payment records
+          </button>
+          <button
+            onClick={() => setTab("inbox")}
+            aria-pressed={tab === "inbox"}
+            className={`rounded-[var(--radius-control)] px-3 py-1 ${tab === "inbox" ? "bg-brand font-semibold text-brand-ink" : "text-muted hover:text-text"}`}
+          >
+            Payment inbox
+          </button>
+        </div>
+      )}
+      {tab === "inbox" ? <PaymentInbox /> : (
+        <>
+          {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Tile label="Deposit" kobo={data?.summary.depositKobo ?? 0} />
-        <Tile label="Payout" kobo={data?.summary.payoutKobo ?? 0} />
-        <Tile label="Balance" kobo={data?.summary.balanceKobo ?? 0} />
-      </div>
+          {data?.outlet ? (
+            <div className="grid gap-3 sm:grid-cols-1">
+              <Tile label={`Collected (${(data.outlets ?? []).join(" + ")})`} kobo={data?.summary.depositKobo ?? 0} />
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Tile label="Deposit" kobo={data?.summary.depositKobo ?? 0} />
+              <Tile label="Payout" kobo={data?.summary.payoutKobo ?? 0} />
+              <Tile label="Balance" kobo={data?.summary.balanceKobo ?? 0} />
+            </div>
+          )}
 
       <div className="flex flex-wrap items-center gap-2">
         <Select
@@ -159,7 +199,7 @@ export default function Payments() {
             <tr key={r.id}>
               <Td className="font-medium">{r.guest}</Td>
               <Td>{naira(r.amountKobo)}</Td>
-              <Td><Badge tone={r.category === "payout" ? "dirty" : "available"}>{r.category === "payout" ? "Payout" : "Deposit"}</Badge></Td>
+              <Td><Badge tone={r.category === "payout" ? "dirty" : "available"}>{catLabel(r.category)}</Badge></Td>
               <Td>{METHOD_LABEL[r.method] ?? r.method}</Td>
               <Td>{dayLabel(r.day)}</Td>
               <Td>{timeLabel(r.paidAt)}</Td>
@@ -185,6 +225,8 @@ export default function Payments() {
         <span>Page {safePage} of {pageCount}</span>
         <Button variant="ghost" size="sm" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Next {"\u203a"}</Button>
       </div>
+        </>
+      )}
     </div>
   );
 }

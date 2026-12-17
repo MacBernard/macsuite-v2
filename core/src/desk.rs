@@ -1,5 +1,5 @@
 use crate::billing;
-use crate::db::{audit, node_id, now_utc, profile_smart_cards, require_session, terminal_code, uuid_v7, Db};
+use crate::db::{audit, node_id, now_utc, profile_smart_cards, require_session, staff_role, terminal_code, uuid_v7, Db, MENU_READ_ROLES};
 use crate::locks::{self, KeyIssueRequest};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -2485,7 +2485,22 @@ pub fn payment_forfeit_impl(conn: &mut Connection, payload: Value, token: String
 }
 
 pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
-    let _actor = require_session(&conn, &token, &DESK_ROLES)?;
+    // Correction list #5 item 5 (Benedict, Dec 17 2026): the payment segment
+    // opens to the service outlets too, since they collect money through the
+    // POS. A service role reads only its own outlets: folio payments
+    // categorized restaurant, bar or laundry, plus its outlets' POS
+    // collections. The desk roles keep the full ledger.
+    let actor = require_session(&conn, &token, &MENU_READ_ROLES)?;
+    let role = staff_role(conn, &actor).unwrap_or_default();
+    let (cat_a, cat_b) = match role.as_str() {
+        "Waiter" => ("restaurant".to_string(), String::new()),
+        "Cashier" => ("restaurant".to_string(), "bar".to_string()),
+        "Bartender" => ("bar".to_string(), String::new()),
+        "Laundry attendant" => ("laundry".to_string(), String::new()),
+        _ => (String::new(), String::new()),
+    };
+    let scoped = !cat_a.is_empty();
+    let outlets: Vec<String> = [cat_a.clone(), cat_b.clone()].iter().filter(|c| !c.is_empty()).cloned().collect();
     let search = payload["search"].as_str().unwrap_or("").trim().to_string();
     let date = payload["date"].as_str().unwrap_or("").trim().to_string();
     let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
@@ -2505,11 +2520,12 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
              JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
              JOIN guests g ON g.id = b.guest_id
              WHERE (?1 = '' OR g.full_name LIKE '%' || ?1 || '%' OR b.code LIKE '%' || ?1 || '%')
+               AND (?2 = '' OR p.category = ?2 OR p.category = ?3)
              ORDER BY p.paid_at DESC, p.id DESC",
         )
         .map_err(|e| e.to_string())?;
     let mapped = stmt
-        .query_map(params![search], |r| {
+        .query_map(params![search, cat_a, cat_b], |r| {
             Ok((
                 r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
@@ -2519,13 +2535,88 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
         })
         .map_err(|e| e.to_string())?;
 
+    let mut raw: Vec<(String, String, String, String, String, i64, String, String, String, String, String, String)> = Vec::new();
+    for row in mapped {
+        raw.push(row.map_err(|e| e.to_string())?);
+    }
+    if scoped {
+        // The outlet's own POS collections read on the same ledger view: each
+        // payment lands as a row the outlet recognizes, the docket number in
+        // the booking column and the guest (or the room, or "Walk-in") in
+        // the guest column.
+        let mut pos_stmt = conn
+            .prepare(
+                "SELECT pm.id, d.docket_no, d.division, d.guest_name, d.room_number, pm.method, pm.amount_kobo, pm.details, pm.received_by, pm.received_at
+                 FROM pos_payments pm
+                 JOIN pos_dockets d ON d.id = pm.docket_id
+                 WHERE d.voided_at IS NULL AND pm.deleted_at IS NULL AND (d.division = ?1 OR (?2 <> '' AND d.division = ?2))
+                 ORDER BY pm.received_at DESC, pm.id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let pos_mapped = pos_stmt
+            .query_map(params![cat_a, cat_b], |r| {
+                Ok((
+                    r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in pos_mapped {
+            let (pm_id, docket_no, division, guest_name, room_number, method, amount, details, received_by, received_at) =
+                row.map_err(|e| e.to_string())?;
+            let guest = if !guest_name.is_empty() {
+                guest_name
+            } else if !room_number.is_empty() {
+                format!("Room {}", room_number)
+            } else {
+                "Walk-in".to_string()
+            };
+            if !search.is_empty() && !guest.contains(&search) && !docket_no.contains(&search) {
+                continue;
+            }
+            raw.push((pm_id, guest, docket_no, division, method, amount, details, received_at, received_by,
+                      String::new(), String::new(), String::new()));
+        }
+        // The outlet's folio charges read too: a dinner or a laundry run the
+        // desk posted on a guest's bill, in the outlet's own category.
+        let mut ch_stmt = conn
+            .prepare(
+                "SELECT c.id, g.full_name, b.code, c.category, c.description, c.amount_kobo, c.recorded_by, c.created_at
+                 FROM charges c
+                 JOIN bookings b ON b.id = c.booking_id AND b.deleted_at IS NULL
+                 JOIN guests g ON g.id = b.guest_id
+                 WHERE c.deleted_at IS NULL AND (c.category = ?1 OR (?2 <> '' AND c.category = ?2))
+                 ORDER BY c.created_at DESC, c.id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let ch_mapped = ch_stmt
+            .query_map(params![cat_a, cat_b], |r| {
+                Ok((
+                    r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
+                    r.get::<_, String>(6)?, r.get::<_, String>(7)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in ch_mapped {
+            let (c_id, guest, code, category, description, amount, recorded_by, created_at) =
+                row.map_err(|e| e.to_string())?;
+            if !search.is_empty() && !guest.contains(&search) && !code.contains(&search) {
+                continue;
+            }
+            raw.push((c_id, guest, code, category, "charge".to_string(), amount, description, created_at, recorded_by,
+                      String::new(), String::new(), String::new()));
+        }
+    }
+
     let mut rows = Vec::new();
     let mut deposit_kobo: i64 = 0;
     let mut payout_kobo: i64 = 0;
+    let mut outlet_kobo: i64 = 0;
     let mut day_counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    for row in mapped {
-        let (id, guest, code, category, method, amount, details, paid_at, recorded_by, check_in, status, forfeited_day) =
-            row.map_err(|e| e.to_string())?;
+    for (id, guest, code, category, method, amount, details, paid_at, recorded_by, check_in, status, forfeited_day) in raw {
         let day = lagos_day(&paid_at);
         *day_counts.entry(day.clone()).or_insert(0) += 1;
         if !date.is_empty() && date != day {
@@ -2535,6 +2626,9 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
             "deposit" => deposit_kobo += amount,
             "payout" => payout_kobo += amount,
             _ => {}
+        }
+        if scoped {
+            outlet_kobo += amount;
         }
         // The forfeit flags (audit stage 7): a deposit forfeits only once
         // the arrival date's 12:00 checkout has passed without check-in or
@@ -2559,15 +2653,21 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
         .map(|(d, n)| json!({ "date": d, "count": n }))
         .collect();
 
-    Ok(json!({
+    let summary = if scoped {
+        json!({ "depositKobo": outlet_kobo, "payoutKobo": 0, "balanceKobo": outlet_kobo })
+    } else {
+        json!({ "depositKobo": deposit_kobo, "payoutKobo": payout_kobo, "balanceKobo": deposit_kobo + payout_kobo })
+    };
+    let mut out = json!({
         "rows": rows,
-        "summary": {
-            "depositKobo": deposit_kobo,
-            "payoutKobo": payout_kobo,
-            "balanceKobo": deposit_kobo + payout_kobo
-        },
+        "summary": summary,
         "dates": dates
-    }))
+    });
+    if scoped {
+        out["outlet"] = json!(true);
+        out["outlets"] = json!(outlets);
+    }
+    Ok(out)
 }
 
 

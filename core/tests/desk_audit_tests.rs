@@ -12,6 +12,7 @@ use macsuite_core::desk::{
 use macsuite_core::accounting::{expenditure_add_impl, reports_impl, sales_analysis_impl};
 use macsuite_core::db::{org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
+use macsuite_core::pos::{pos_docket_create_impl, pos_docket_item_add_impl, pos_payment_add_impl};
 use macsuite_core::{issue_session, lagos_today, open_in_memory, room_type_add_impl, setup_complete_impl};
 use rusqlite::{params, Connection};
 use serde_json::json;
@@ -1220,4 +1221,70 @@ fn forfeited_deposit_rule_and_revenue() {
     let reception = session(&conn, "reception");
     assert!(macsuite_core::desk::payment_forfeit_impl(&mut conn, json!({ "paymentId": dep2 }), reception).is_err(),
         "only a manager or administrator forfeits a deposit");
+}
+
+// ---- Correction list #5 item 5: the payment segment opens to the service
+// outlets, scoped to their own divisions; the desk keeps the full ledger. ----
+
+#[test]
+fn payments_ledger_scopes_service_roles_to_their_outlets() {
+    let mut conn = db();
+    seed(&conn);
+    let id = make_booking(&mut conn, "r101", &day(-1), &day(1));
+    let token = session(&conn, "manager");
+    booking_check_in_impl(&mut conn, id.clone(), token.clone()).expect("check in");
+    // A folio dinner the desk posted for the guest, plus a plain deposit.
+    charge_add_impl(&mut conn, json!({
+        "bookingId": id, "category": "restaurant", "description": "dinner",
+        "amountKobo": 20000
+    }), token.clone()).expect("the folio charge posts");
+    payment_record_impl(&mut conn, json!({
+        "bookingId": id, "category": "deposit", "method": "cash",
+        "amountKobo": 155_000i64, "details": "night one", "paidAt": "2026-12-15T16:16:00Z"
+    }), token.clone()).expect("deposit records");
+    // The outlets' POS collections: one restaurant, one bar.
+    let bar = pos_docket_create_impl(&mut conn, json!({
+        "division": "bar", "customerType": "walk_in", "orderType": "dine_in", "guestName": ""
+    }), token.clone()).expect("bar docket");
+    pos_docket_item_add_impl(&mut conn, json!({
+        "docketId": bar["id"].as_str().unwrap(), "name": "Beer bottle", "unitKobo": 60000, "quantity": 1
+    }), token.clone()).expect("bar item adds");
+    pos_payment_add_impl(&mut conn, json!({
+        "docketId": bar["id"].as_str().unwrap(), "method": "cash", "amountKobo": 50000
+    }), token.clone()).expect("bar payment");
+    let rest = pos_docket_create_impl(&mut conn, json!({
+        "division": "restaurant", "customerType": "walk_in", "orderType": "dine_in", "guestName": "Ada Obi"
+    }), token.clone()).expect("restaurant docket");
+    pos_docket_item_add_impl(&mut conn, json!({
+        "docketId": rest["id"].as_str().unwrap(), "name": "Jollof plate", "unitKobo": 350000, "quantity": 1
+    }), token.clone()).expect("restaurant item adds");
+    pos_payment_add_impl(&mut conn, json!({
+        "docketId": rest["id"].as_str().unwrap(), "method": "cash", "amountKobo": 12000
+    }), token.clone()).expect("restaurant payment");
+    // A waiter signs in and reads the payment segment.
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('sw1','Waiter One','waiter1','Waiter','x','2026-12-14T00:00:00Z')", []).unwrap();
+    let waiter = issue_session(&conn, "waiter1", 1).expect("waiter session");
+
+    let led = macsuite_core::desk::payments_list_impl(&conn, json!({}), waiter)
+        .expect("the waiter reads the payment segment");
+    let rows = led["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "the waiter sees the restaurant folio charge and the restaurant POS payment: {:?}", rows);
+    assert!(
+        rows.iter().all(|r| r["category"].as_str() == Some("restaurant")),
+        "no row leaks from another outlet"
+    );
+    assert_eq!(led["summary"]["balanceKobo"].as_i64(), Some(32000), "the outlet tile totals its own collections");
+    assert_eq!(led["outlet"].as_bool(), Some(true), "the ledger reports its outlet scope so the screen swaps the tiles");
+    assert_eq!(led["outlets"].as_array().unwrap().len(), 1);
+    assert_eq!(led["outlets"].as_array().unwrap()[0].as_str(), Some("restaurant"));
+
+    let all = macsuite_core::desk::payments_list_impl(&conn, json!({}), token)
+        .expect("the desk reads the full ledger");
+    let rows = all["rows"].as_array().unwrap();
+    assert!(
+        rows.len() >= 4,
+        "the desk sees the deposit, the folio charge and both POS payments"
+    );
+    assert!(rows.iter().any(|r| r["category"].as_str() == Some("deposit")));
+    assert!(all["outlet"].is_null(), "the desk ledger is not outlet-scoped");
 }

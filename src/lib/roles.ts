@@ -20,10 +20,11 @@ export const NAV_ROLES: Record<string, string[]> = {
   housekeeping: ALL,
   guests: ALL,
   chart: ALL,
-  payments: ALL,
-  // The payment inbox is money coming in: the desk that records payments
-  // and their supervisors see it, not the service roles.
-  inbox: ["Administrator", "Manager", "Developer"],
+  // The payment segment opens to every desk role and, since correction
+  // list #5 item 5 (Benedict, Dec 17 2026), to the service outlets too:
+  // they collect money through the POS, so they read their own outlets'
+  // payments. The inbox tab stays the supervisor's, gated in the screen.
+  payments: [...ALL, "Waiter", "Cashier", "Bartender", "Laundry attendant"],
   accounting: ["Administrator", "Manager", "Accountant", "Developer"],
   administrator: ["Administrator", "Manager", "Developer"],
   organisation: ["Administrator", "Manager", "Accountant", "Developer"],

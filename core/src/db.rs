@@ -602,7 +602,7 @@ const ADMIN_ROLES: [&str; 1] = ["Administrator"];
 /// Who may read the menu items: the desk and the service roles inside the
 /// POS (correction list #4 item 4); each service role sees only its own
 /// outlets' items.
-const MENU_READ_ROLES: [&str; 9] = [
+pub const MENU_READ_ROLES: [&str; 9] = [
     "Administrator", "Manager", "Accountant", "Reception", "Developer",
     "Waiter", "Cashier", "Bartender", "Laundry attendant",
 ];
@@ -2229,10 +2229,11 @@ pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResu
     Ok(json!({ "ok": true }))
 }
 
-/// Correction list #4 item 6 (Benedict, Dec 16 2026): the desk memo on the
-/// rack's right column is one live-editable pad, not a read-only list. A
-/// save rewrites the latest memo in place (or creates the first), with the
-/// author resolved from the signed-in session, never claimed by the client.
+/// Correction list #5 item 2 (Benedict, Dec 17 2026): the desk memo is a
+/// list of published memos. Every save appends a NEW entry; the panel reads
+/// them newest first, so a memo is a record, never a notepad the next
+/// writer overwrites. The author resolves from the signed-in session, never
+/// claimed by the client.
 pub fn memo_save_impl(conn: &Connection, token: String, body: String) -> CmdResult<Value> {
     let username = require_session(conn, &token, &DESK_MEMO_ROLES)?;
     let author: String = conn
@@ -2243,35 +2244,18 @@ pub fn memo_save_impl(conn: &Connection, token: String, body: String) -> CmdResu
         )
         .unwrap_or_else(|_| username.clone());
     let now = now_utc();
-    let updated = conn
-        .execute(
-            "UPDATE memos SET body = ?1, author = ?2, created_at = ?3
-             WHERE id = (SELECT id FROM memos ORDER BY created_at DESC LIMIT 1)",
-            params![body, author, now],
-        )
-        .map_err(|e| e.to_string())?;
-    let id = if updated == 0 {
-        let id = uuid_v7();
-        conn.execute(
-            "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![id, body, author, now],
-        )
-        .map_err(|e| e.to_string())?;
-        id
-    } else {
-        conn.query_row(
-            "SELECT id FROM memos ORDER BY created_at DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?
-    };
+    let id = uuid_v7();
+    conn.execute(
+        "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![id, body, author, now],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "memo": { "id": id, "body": body, "author": author, "createdAt": now } }))
 }
 
 pub fn memo_list_impl(conn: &Connection) -> CmdResult<Value> {
     let mut stmt = conn
-        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 20")
+        .prepare("SELECT id, body, author, created_at FROM memos ORDER BY created_at DESC LIMIT 50")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {

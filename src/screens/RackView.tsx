@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dashboardStats, rackGrid, roomSetState, memoList, memoSave } from "../api";
 import { Button } from "../components/ui/button";
+import { Drawer } from "../components/ui/dialog";
 import { bookingExtend, bookingMove } from "../api";
 import { DAY_LABELS, addDays, dateLabel, fmtDateTime, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
@@ -75,12 +76,10 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
   const openRef = useRef<(() => void) | null>(null);
   const activeRef = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null);
   const [error, setError] = useState("");
-  const [memo, setMemo] = useState<Memo | null>(null);
-  const [memoBody, setMemoBody] = useState("");
-  const [memoState, setMemoState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
-  const memoBodyRef = useRef("");
-  const memoExistsRef = useRef(false);
-  const memoTimerRef = useRef<number | null>(null);
+  const [memos, setMemos] = useState<Memo[]>([]);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [memoSaving, setMemoSaving] = useState(false);
   const today = todayStr();
 
   // Calendar card cells: blanks for the first week's leading days, then one
@@ -111,37 +110,29 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
     setGrid((await rackGrid(focus, days)) as RackGrid);
   };
   useEffect(() => { load(); }, [days, focus, refreshKey]);
-  useEffect(() => { (async () => {
-    const rows = (await memoList()) as Memo[];
-    if (rows.length > 0) {
-      setMemo(rows[0]); setMemoBody(rows[0].body);
-      memoBodyRef.current = rows[0].body; memoExistsRef.current = true;
-    }
-  })(); }, []);
+  const loadMemos = useCallback(async () => {
+    try { setMemos((await memoList()) as Memo[]); } catch { /* the rack still loads when the memo list cannot */ }
+  }, []);
+  useEffect(() => { void loadMemos(); }, [loadMemos, refreshKey]);
 
-  // Correction list #4 item 6: the desk memo is one live-editable pad. It
-  // saves as you type (debounced) and on blur; the memo_save command
-  // resolves the author from the signed-in session, never the client.
-  const saveMemo = async () => {
-    if (memoTimerRef.current) { window.clearTimeout(memoTimerRef.current); memoTimerRef.current = null; }
-    const body = memoBodyRef.current;
-    if (!memoExistsRef.current && body.trim() === "") return;
-    setMemoState("saving");
+  // Correction list #5 item 2: the memo panel is a list of published memos.
+  // "New memo" opens a composer; saving appends the entry and the list reads
+  // newest first. memo_save resolves the author from the signed-in session,
+  // never claimed by the client.
+  const publishMemo = async () => {
+    const body = draft.trim();
+    if (!body || memoSaving) return;
+    setMemoSaving(true);
     try {
-      const res = (await memoSave(body)) as { memo?: Memo };
-      memoExistsRef.current = true;
-      if (res?.memo) setMemo(res.memo);
-      setMemoState("saved");
-    } catch {
-      setMemoState("failed");
+      await memoSave(body);
+      setDraft("");
+      setComposerOpen(false);
+      await loadMemos();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMemoSaving(false);
     }
-  };
-  const onMemoChange = (value: string) => {
-    setMemoBody(value);
-    memoBodyRef.current = value;
-    if (memoTimerRef.current) window.clearTimeout(memoTimerRef.current);
-    setMemoState("saving");
-    memoTimerRef.current = window.setTimeout(() => { void saveMemo(); }, 900);
   };
 
   const tiles = [
@@ -426,9 +417,9 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             </div>
           </div>
 
-          <div data-rack-grid className="h-fit max-h-full min-w-0 shrink-0 overflow-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
+          <div data-rack-grid className="h-fit max-h-full min-w-0 shrink-0 overflow-y-auto rounded-[var(--radius-card)] border border-border bg-surface shadow-sm">
             {grid && (
-              <table ref={tableRef} className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
+              <table ref={tableRef} className="w-full table-fixed border-collapse text-xs">
                 <colgroup>
                   <col className="w-[10rem]" />
                   {grid.dates.map(d => <col key={d} />)}
@@ -582,23 +573,34 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             <div className="mt-2 text-[11px] text-muted">Rack from {fmtFocus(focus)} · pick a date to move it</div>
           </div>
           <div className="flex min-h-0 flex-1 flex-col rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
-            <div className="flex min-h-0 flex-1 flex-col">
-              <textarea
-                value={memoBody}
-                onChange={(e) => onMemoChange(e.target.value)}
-                onBlur={() => { void saveMemo(); }}
-                placeholder="Type the desk memo; it saves as you type"
-                className="min-h-[60px] w-full flex-1 resize-none rounded-[var(--radius-control)] border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted/60 focus:border-brand focus:outline-none"
-              />
-              <div className="mt-1.5 shrink-0 text-[10px] text-muted">
-                {memoState === "saving" && "Saving…"}
-                {memoState === "saved" && memo && `Saved · ${memo.author} · ${fmtDateTime(memo.createdAt)} WAT`}
-                {memoState === "failed" && "Not saved yet; try again"}
-                {memoState === "idle" && (memo ? `Last edit · ${memo.author} · ${fmtDateTime(memo.createdAt)} WAT` : "Autosaves as you type")}
-              </div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
+              <Button size="sm" onClick={() => { setDraft(""); setComposerOpen(true); }}>New memo</Button>
+            </div>
+            <div className="min-h-[72px] flex-1 space-y-2 overflow-y-auto pr-1">
+              {memos.length === 0 ? (
+                <p className="text-[11px] text-muted">No memos yet. Post the first one for the desk.</p>
+              ) : memos.map((m) => (
+                <div key={m.id} className="rounded-[var(--radius-control)] border border-border bg-surface-2 px-3 py-2">
+                  <p className="whitespace-pre-wrap text-xs text-text">{m.body}</p>
+                  <p className="mt-1 text-[10px] text-muted">{m.author} · {fmtDateTime(m.createdAt)} WAT</p>
+                </div>
+              ))}
             </div>
           </div>
+          <Drawer open={composerOpen} onOpenChange={setComposerOpen} title="New desk memo" subtitle="It joins the list when you save, newest first." width="max-w-md">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={8}
+              placeholder="Type the memo; it publishes when you save"
+              className="w-full resize-none rounded-[var(--radius-control)] border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-muted/60 focus:border-brand focus:outline-none"
+            />
+            <div className="mt-3 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setComposerOpen(false)}>Cancel</Button>
+              <Button disabled={!draft.trim() || memoSaving} onClick={() => { void publishMemo(); }}>{memoSaving ? "Saving…" : "Save"}</Button>
+            </div>
+          </Drawer>
         </aside>
       </div>
       {ghost && (

@@ -1,9 +1,9 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart, Inbox } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 import { canOpen, isServiceRole } from "../lib/roles";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "inbox" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -14,7 +14,6 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "guests", label: "Guests", icon: Users },
   { key: "chart", label: "Guest chart", icon: ScrollText },
   { key: "payments", label: "Payments", icon: Wallet },
-  { key: "inbox", label: "Payment inbox", icon: Inbox },
   { key: "accounting", label: "Accounting", icon: Calculator },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "organisation", label: "Organisation", icon: Building2 },

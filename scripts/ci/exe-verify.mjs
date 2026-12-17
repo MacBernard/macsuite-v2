@@ -570,7 +570,11 @@ await step("record payment", async () => {
 
 // ---- The payment inbox: the demo feed's credit matches and posts ----
 await step("payment inbox: demo feed matches and posts", async () => {
-  await page.getByRole("button", { name: "Payment inbox" }).first().click();
+  await page.getByRole("button", { name: "Payments", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  // Correction list #5 item 4: the inbox lives behind the switch on the
+  // Payments screen, not as its own sidebar entry.
+  await page.getByRole("button", { name: "Payment inbox", exact: true }).first().click();
   await page.waitForTimeout(800);
   await shot("inbox-open");
   // Point the feed at the demo provider from the inbox itself.
@@ -1425,28 +1429,37 @@ await step("rack: no rates card, the desk memo is fully on screen", async () => 
   await shot("rack-memo-visible");
 });
 
-await step("desk memo: live-editable text", async () => {
-  const pad = page.getByPlaceholder("Type the desk memo; it saves as you type").first();
+await step("desk memo: new memos publish to the list, newest first", async () => {
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  await page.getByText("Room rack", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "New memo", exact: true }).first().click();
+  const pad = page.getByPlaceholder("Type the memo; it publishes when you save").first();
   await pad.waitFor({ timeout: 8000 });
   await pad.fill("CI memo: handover check");
-  await page.getByText("Saved ·", { exact: false }).first().waitFor({ timeout: 10000 });
-  // Off the rack and back: the pad keeps the note.
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.getByText("CI memo: handover check").first().waitFor({ timeout: 10000 });
+  // Off the rack and back: the published entry keeps its place.
   await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
   await page.waitForTimeout(700);
   await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
-  const again = page.getByPlaceholder("Type the desk memo; it saves as you type").first();
-  await again.waitFor({ timeout: 15000 });
-  // The pad loads its text from memo_list after mount; poll until it fills
-  // instead of reading once (the 0c50ae9 run lost that race and read "").
-  const note = "CI memo: handover check";
-  let value = "";
-  for (let i = 0; i < 30; i++) {
-    value = await again.inputValue();
-    if (value === note) break;
-    await page.waitForTimeout(300);
-  }
-  if (value !== note) throw new Error(`the desk memo did not keep the note across pages; it reads "${value}"`);
-  await shot("rack-memo-live-edit");
+  await page.waitForTimeout(800);
+  let body = await page.locator("body").innerText();
+  if (!/CI memo: handover check/.test(body)) throw new Error("the desk memo did not keep the published entry across pages");
+  // A second memo lands on top: the list reads newest first.
+  await page.getByRole("button", { name: "New memo", exact: true }).first().click();
+  const pad2 = page.getByPlaceholder("Type the memo; it publishes when you save").first();
+  await pad2.waitFor({ timeout: 8000 });
+  await pad2.fill("CI memo: second entry");
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.waitForTimeout(900);
+  const order = await page.evaluate(() => {
+    const lines = [...document.querySelectorAll("p")].filter((p) => /CI memo:/.test(p.textContent ?? ""));
+    return lines.map((p) => (p.textContent ?? "").trim());
+  });
+  if (order.length < 2) throw new Error(`the memo list shows ${order.length} entries; expected both`);
+  if (!order[0].includes("second entry")) throw new Error(`the memo list is not newest first: ${JSON.stringify(order)}`);
+  await shot("rack-memo-list");
 });
 
 
@@ -1663,10 +1676,24 @@ await step("service roles: bartender signs in on the POS, bar outlet only", asyn
     await page.waitForTimeout(1000);
     await shot("service-roles-landing");
     const nav = await page.locator("aside").first().innerText();
-    for (const hidden of ["Room rack", "Housekeeping", "Payments", "Accounting", "Administrator"]) {
+    // Correction list #5 item 5: Payments is no longer hidden from the
+    // outlets; it opens on their own scoped view. The desk-only tabs stay
+    // hidden.
+    for (const hidden of ["Room rack", "Housekeeping", "Accounting", "Administrator"]) {
       if (nav.includes(hidden)) throw new Error(`a bartender must not see the ${hidden} tab`);
     }
     if (!nav.includes("POS")) throw new Error("a bartender must see the POS tab");
+    if (!nav.includes("Payments")) throw new Error("a bartender must see the Payments tab (correction list #5 item 5)");
+    // The payment segment is the outlet's own view: the collected tile for
+    // its division and no inbox switch.
+    await page.getByRole("button", { name: "Payments", exact: true }).first().click();
+    await page.waitForTimeout(900);
+    const paysBody = await page.locator("body").innerText();
+    if (!/Collected \(bar\)/i.test(paysBody)) throw new Error("the bartender's payment segment must show the bar's collected tile");
+    if (await page.getByRole("button", { name: "Payment inbox", exact: true }).count() !== 0)
+      throw new Error("a bartender must not see the payment inbox switch");
+    await page.getByRole("button", { name: "POS", exact: true }).first().click();
+    await page.waitForTimeout(500);
     const body = await page.locator("body").innerText();
     // The Bar outlet is the fixed scope: the bar label stands alone, no
     // restaurant switch exists to press.

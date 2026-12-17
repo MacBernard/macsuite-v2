@@ -21,7 +21,6 @@ import Housekeeping from "./screens/Housekeeping";
 import Keycards from "./screens/Keycards";
 import GuestChart from "./screens/GuestChart";
 import Payments from "./screens/Payments";
-import PaymentInbox from "./screens/PaymentInbox";
 import Accounting from "./screens/Accounting";
 import Administrator from "./screens/Administrator";
 import ServiceDashboard from "./screens/ServiceDashboard";
@@ -43,7 +42,6 @@ const TITLES: Record<NavKey, [string, string]> = {
   guests: ["Guests", "This hotel's guest book"],
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   payments: ["Payments", "Every deposit and payout the desk recorded"],
-  inbox: ["Payment inbox", "Money the bank and providers reported; match it to a booking to post it"],
   accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
   administrator: ["Administrator", "Staff accounts and access"],
   organisation: ["Organisation", "Corporate accounts and their discount rates"],
@@ -177,7 +175,6 @@ export default function App() {
       { id: "n-guests", label: "Guests", hint: "Front desk", run: go("guests") },
       { id: "n-chart", label: "Guest chart", hint: "Front desk", run: go("chart") },
       { id: "n-payments", label: "Payments", hint: "Front desk", run: go("payments") },
-      { id: "n-inbox", label: "Payment inbox", hint: "Front desk", run: go("inbox") },
       { id: "n-accounting", label: "Accounting", hint: "Front desk", run: go("accounting") },
       { id: "n-administrator", label: "Administrator", hint: "Admin", run: go("administrator") },
       { id: "n-organisation", label: "Organisation", hint: "Manager", run: go("organisation") },
@@ -246,8 +243,7 @@ export default function App() {
           {nav === "housekeeping" && <Housekeeping role={role} />}
           {nav === "guests" && <Guests />}
           {nav === "chart" && <GuestChart profile={profile} />}
-          {nav === "payments" && <Payments />}
-          {nav === "inbox" && <PaymentInbox />}
+          {nav === "payments" && <Payments role={role} />}
           {nav === "accounting" && <Accounting />}
           {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
           {nav === "organisation" && <Organisation role={role} />}

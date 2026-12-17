@@ -463,3 +463,21 @@ fn desk_memo_is_one_live_editable_pad() {
     assert_eq!(kept.as_array().unwrap().len(), 1);
     assert_eq!(kept[0]["body"], json!("handover: generator fixed"));
 }
+
+// ---- Correction list #5 item 2: a memo is a record. Every save appends a
+// new entry; the list reads newest first and each entry carries its author. ----
+
+#[test]
+fn memo_save_publishes_new_entries_newest_first() {
+    let conn = open_in_memory().expect("test database opens");
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();
+    let tok = issue_session(&conn, "manager", 1).expect("session issues");
+    memo_save_impl(&conn, tok.clone(), "handover note".into()).expect("first memo publishes");
+    memo_save_impl(&conn, tok, "second memo".into()).expect("second memo publishes");
+    let rows = memo_list_impl(&conn).expect("the memo list reads");
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 2, "both memos survive; nothing is overwritten");
+    assert_eq!(arr[0]["body"].as_str(), Some("second memo"), "the list reads newest first");
+    assert_eq!(arr[0]["author"].as_str(), Some("Manager One"), "the author resolves from the signed-in session");
+    assert_eq!(arr[1]["body"].as_str(), Some("handover note"));
+}
