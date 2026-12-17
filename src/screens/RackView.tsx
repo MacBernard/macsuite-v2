@@ -552,7 +552,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
           </div>
         </section>
 
-        <aside className="flex min-h-0 flex-col gap-3">
+        <aside className="flex min-h-0 flex-col gap-3 self-start">
           <div className="shrink-0 rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 flex items-center justify-between">
               <button aria-label="Previous month" className="rounded-[var(--radius-control)] px-2 py-0.5 text-sm text-muted hover:bg-brand-soft" onClick={() => calStep(-1)}>‹</button>
@@ -577,7 +577,7 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
               <div className="text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
               <Button size="sm" onClick={() => { setDraft(""); setComposerOpen(true); }}>New memo</Button>
             </div>
-            <div className="min-h-[72px] flex-1 space-y-2 overflow-y-auto pr-1">
+            <div className="min-h-[72px] max-h-[45vh] flex-1 space-y-2 overflow-y-auto pr-1">
               {memos.length === 0 ? (
                 <p className="text-[11px] text-muted">No memos yet. Post the first one for the desk.</p>
               ) : memos.map((m) => (

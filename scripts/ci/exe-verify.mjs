@@ -223,39 +223,9 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b12\\b", "i").test(body)) throw new Error("database schema version is not 12");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b13\\b", "i").test(body)) throw new Error("database schema version is not 13");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
-});
-
-// Developer generates a license code (that gate is covered by the Rust
-// tests); the CI login is a Manager, so this step proves acceptance on the
-// real exe: the code is typed in, the license activates, and the licenses
-// table shows the modules it activated. ----
-await step("license acceptance", async () => {
-  await page.getByRole("button", { name: "Administrator" }).first().click();
-  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
-  await page.waitForTimeout(400);
-  await fillField("License code", LICENSE_CODE);
-  await shot("license-form");
-  await page.getByRole("button", { name: "Activate license" }).first().click();
-  await page.waitForTimeout(1200);
-  await shot("license-activated");
-  const body = await page.locator("body").innerText();
-  if (!/License activated/i.test(body))
-    throw new Error("accepting the license code did not activate the licensed modules");
-  if (!/Restaurant, Bar, Laundry/.test(body))
-    throw new Error("the licenses table does not show the activated modules");
-});
-
-// ---- Benedict, Dec 17: licensing softened to month-level. Without an
-// active subscription the Accounting section still opens and its covered
-// months stay viewable; only adding new records and uncovered months stay
-// shut. The expired-license cases are covered by the Rust tests. ----
-await step("accounting opens without an active subscription", async () => {
-  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
-  await shot("accounting-opens-no-license");
 });
 
 // ---- Benedict, Dec 17: the license gates bookings. No active
@@ -364,6 +334,36 @@ await step("booking gate: no subscription, no booking", async () => {
   await shot("booking-gate-refusal");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
+});
+
+// Developer generates a license code (that gate is covered by the Rust
+// tests); the CI login is a Manager, so this step proves acceptance on the
+// real exe: the code is typed in, the license activates, and the licenses
+// table shows the modules it activated. ----
+await step("license acceptance", async () => {
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await page.waitForTimeout(400);
+  await fillField("License code", LICENSE_CODE);
+  await shot("license-form");
+  await page.getByRole("button", { name: "Activate license" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("license-activated");
+  const body = await page.locator("body").innerText();
+  if (!/License activated/i.test(body))
+    throw new Error("accepting the license code did not activate the licensed modules");
+  if (!/Restaurant, Bar, Laundry/.test(body))
+    throw new Error("the licenses table does not show the activated modules");
+});
+
+// ---- Benedict, Dec 17: licensing softened to month-level. Without an
+// active subscription the Accounting section still opens and its covered
+// months stay viewable; only adding new records and uncovered months stay
+// shut. The expired-license cases are covered by the Rust tests. ----
+await step("accounting opens without an active subscription", async () => {
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("accounting-opens-no-license");
 });
 
 // ---- New booking, created in the UI ----
@@ -829,7 +829,7 @@ await step("reservation history: booked then no-show", async () => {
   // The save opens the booking's card; the history already reads Booked.
   await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
   let body = await page.locator("body").innerText();
-  if (!/Reservation history/.test(body)) throw new Error("the booking card does not show the reservation history");
+  if (!/Reservation history/i.test(body)) throw new Error("the booking card does not show the reservation history");
   if (!/Booked/.test(body)) throw new Error("the fresh booking's history does not read Booked");
   if (!(await page.getByRole("button", { name: "Mark no-show" }).count()))
     throw new Error("the reserved card does not offer the Mark no-show button");
@@ -839,13 +839,14 @@ await step("reservation history: booked then no-show", async () => {
   await page.getByRole("button", { name: "Yes, mark no-show" }).first().click();
   await page.waitForTimeout(1200);
   body = await page.locator("body").innerText();
-  if (!/Did not turn up/.test(body)) throw new Error("the history does not record the no-show");
+  if (!/Did not turn up/i.test(body)) throw new Error("the history does not record the no-show");
   await shot("no-show-history");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
 }, 30000);
 
 await step("menu prices control", async () => {
+  await page.keyboard.press("Escape");
   await page.getByText("Administrator", { exact: true }).first().click();
   await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
   await fillField("Item", "Jollof rice CI");
@@ -861,6 +862,7 @@ await step("menu prices control", async () => {
 });
 
 await step("laundry services control", async () => {
+  await page.keyboard.press("Escape");
   await fillField("Laundry item", "Shirt CI");
   await fillField("Price per service", "500");
   await shot("laundry-prices");
@@ -876,6 +878,7 @@ await step("laundry services control", async () => {
 // dashboards open from their own sidebar section for the higher-privilege
 // roles; the CI desk login is a Manager, so this proves the gate. ----
 await step("service dashboards", async () => {
+  await page.keyboard.press("Escape");
   await page.getByText("Restaurant", { exact: true }).first().click();
   await page.getByRole("heading", { name: "Restaurant", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.waitForTimeout(900);
@@ -1455,8 +1458,8 @@ await step("rack: no rates card, the desk memo is fully on screen", async () => 
     const rates = [...document.querySelectorAll("div")].some((d) => d.children.length === 0 && d.textContent.trim() === "Rates · incl. VAT");
     const h = [...document.querySelectorAll("div")].find((d) => d.children.length === 0 && d.textContent.trim() === "Desk memo");
     if (!h) return null;
-    const card = h.parentElement.getBoundingClientRect();
-    const list = h.nextElementSibling ? h.nextElementSibling.getBoundingClientRect() : null;
+    const card = h.parentElement.parentElement.getBoundingClientRect();
+    const list = h.parentElement.nextElementSibling ? h.parentElement.nextElementSibling.getBoundingClientRect() : null;
     return { rates, cardBottom: card.bottom, vh: window.innerHeight, listH: list ? list.height : 0 };
   });
   if (!read) throw new Error("the desk memo card was not found");
