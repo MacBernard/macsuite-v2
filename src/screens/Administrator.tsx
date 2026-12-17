@@ -15,7 +15,7 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 const ROLES = ["Administrator", "Manager", "Accountant", "Reception", "Developer", "Housekeeping", "Waiter", "Cashier", "Bartender", "Laundry attendant"];
 
 type StaffRow = { id: string; fullName: string; username: string; role: string };
-type MenuItemRow = { id: string; name: string; category: string; priceKobo: number };
+type MenuItemRow = { id: string; name: string; category: string; priceKobo: number; reorderLevel?: number; tiers?: { tier: string; priceKobo: number }[] };
 type LicenseRow = { id: string; code: string; modules: string; expiresAt: string; acceptedBy: string; acceptedAt: string; active: boolean };
 
 // Benedict's correction item 7 (Dec 16 2026): features are licensed per
@@ -180,6 +180,11 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [menuName, setMenuName] = useState("");
   const [menuCat, setMenuCat] = useState("restaurant");
   const [menuPrice, setMenuPrice] = useState("");
+  // Item 11: the reorder level behind the stock analysis and the optional
+  // per-tier prices (Majestic's Club / Lounge / Joint), both managed here
+  // with the item's base price.
+  const [menuReorder, setMenuReorder] = useState("");
+  const [menuTiers, setMenuTiers] = useState<{ tier: string; price: string }[]>([]);
   const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
   const [laundry, setLaundry] = useState<LaundryRow[]>([]);
   const [laundryName, setLaundryName] = useState("");
@@ -195,25 +200,37 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   }, []);
   useEffect(() => { loadMenu(); loadLaundry(); }, [loadMenu, loadLaundry]);
 
+  const addTierRow = () => setMenuTiers((rows) => [...rows, { tier: "", price: "" }]);
+  const setTierRow = (i: number, key: "tier" | "price", v: string) =>
+    setMenuTiers((rows) => rows.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
+  const removeTierRow = (i: number) => setMenuTiers((rows) => rows.filter((_, j) => j !== i));
+
   const saveMenuItem = async () => {
     const amt = Number(menuPrice.replace(/[^0-9.]/g, ""));
     if (!menuName.trim()) { setError("Give the item a name"); return; }
     if (!(amt > 0)) { setError("Give the item's price in naira"); return; }
+    const tiers = menuTiers
+      .filter((t) => t.tier.trim())
+      .map((t) => ({ tier: t.tier.trim(), priceKobo: Math.round(Number(t.price.replace(/[^0-9.]/g, "")) * 100) }));
+    if (tiers.some((t) => !(t.priceKobo > 0))) { setError("Every tier needs a price in naira"); return; }
+    const reorderLevel = Math.max(0, Math.round(Number(menuReorder.replace(/[^0-9]/g, "")) || 0));
     try {
       if (editingMenuId) {
-        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100) });
+        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
         setNotice("Menu item updated");
       } else {
-        await menuItemAdd({ name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100) });
+        await menuItemAdd({ name: menuName.trim(), category: menuCat, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
         setNotice(`${menuName.trim()} added to the menu`);
       }
-      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice("");
+      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]);
       await loadMenu();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   };
 
   const openMenuEdit = (r: MenuItemRow) => {
     setEditingMenuId(r.id); setMenuName(r.name); setMenuCat(r.category); setMenuPrice(String(r.priceKobo / 100));
+    setMenuReorder(r.reorderLevel ? String(r.reorderLevel) : "");
+    setMenuTiers((r.tiers ?? []).map((t) => ({ tier: t.tier, price: String(t.priceKobo / 100) })));
     setNotice(""); setError("");
   };
 
@@ -405,7 +422,14 @@ export default function Administrator({ role, onOpenHotelDetails }: {
               <tr key={r.id}>
                 <Td>{r.name}</Td>
                 <Td>{r.category === "bar" ? "Bar" : "Restaurant"}</Td>
-                <Td>₦{(r.priceKobo / 100).toLocaleString()}</Td>
+                <Td>
+                  ₦{(r.priceKobo / 100).toLocaleString()}
+                  {r.tiers && r.tiers.length > 0 ? (
+                    <div className="text-[11px] text-muted">
+                      {r.tiers.map((t) => `${t.tier} ₦${(t.priceKobo / 100).toLocaleString()}`).join(" · ")}
+                    </div>
+                  ) : null}
+                </Td>
                 <Td>
                   <div className="flex justify-end gap-3">
                     <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openMenuEdit(r)}>Edit</button>
@@ -428,14 +452,31 @@ export default function Administrator({ role, onOpenHotelDetails }: {
             </Select>
           </Field>
           <Field label="Price (naira)"><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+          <Field label="Reorder level"><Input value={menuReorder} onChange={(e) => setMenuReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
           {editingMenuId ? (
             <>
               <Button variant="primary" onClick={saveMenuItem}>Save changes</Button>
-              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); }}>Cancel edit</Button>
+              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]); }}>Cancel edit</Button>
             </>
           ) : (
             <Button variant="primary" onClick={saveMenuItem}>Add item</Button>
           )}
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-text">Tier prices (optional)</div>
+              <div className="text-[11px] text-muted">Extra prices the same item sells at, each with its own name, like Club Price, Lounge Price, Joint Price.</div>
+            </div>
+            <Button variant="ghost" size="sm" onClick={addTierRow}>+ Add tier</Button>
+          </div>
+          {menuTiers.map((t, i) => (
+            <div key={i} className="flex flex-wrap items-end gap-2">
+              <Field label="Tier name"><Input value={t.tier} onChange={(e) => setTierRow(i, "tier", e.target.value)} placeholder="e.g. Club Price" className="w-40" /></Field>
+              <Field label="Price (naira)"><Input value={t.price} onChange={(e) => setTierRow(i, "price", e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+              <Button variant="ghost" size="sm" onClick={() => removeTierRow(i)}>Remove</Button>
+            </div>
+          ))}
         </div>
       </section>
 

@@ -7,6 +7,7 @@ import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { naira, toKobo, todayStr } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
+import { DailyPosSales, DailyStock } from "./DailyReports";
 import type { Profile } from "../lib/types";
 
 // Accounting (proposal 3.4): the money the hotel spends and the monthly
@@ -279,7 +280,7 @@ const emptyItem = (): ItemDraft => ({ description: "", unit: "Litre", qty: "1", 
 type GateData = { active: boolean; month: string; covered: boolean; year: string; months: string[]; currentMonth: string; currentCovered: boolean; salesMonth: string; graceToday: boolean };
 
 export default function Accounting() {
-  const [view, setView] = useState<"reports" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("reports");
+  const [view, setView] = useState<"reports" | "posdsa" | "stockan" | "expenditures" | "credit" | "pnl" | "kpis" | "sales" | "recon">("reports");
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "yearly">("daily");
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [rprofile, setRprofile] = useState<Profile | null>(null);
@@ -706,7 +707,7 @@ export default function Accounting() {
           instead of wrapping them onto a band below. */}
       <div className="flex items-center gap-2">
         <div className="no-scrollbar flex min-w-0 gap-1 overflow-x-auto rounded-[var(--radius-control)] border border-border bg-surface p-0.5">
-          {([["reports", "Reports"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["credit", "Credit sales"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
+          {([["reports", "Reports"], ["posdsa", "POS sales"], ["stockan", "Stock analysis"], ["sales", "Sales analysis"], ["expenditures", "Expenditures"], ["credit", "Credit sales"], ["pnl", "Profit & loss"], ["kpis", "KPIs"], ["recon", "Reconciliation"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-3 py-1.5 text-sm ${view === k ? "bg-brand text-brand-ink font-semibold" : "text-muted hover:bg-brand-soft"}`}>
               {label}
@@ -845,6 +846,9 @@ export default function Accounting() {
           </DataTable>
         </div>
       ) : null}
+
+      {view === "posdsa" ? <DailyPosSales profile={rprofile} /> : null}
+      {view === "stockan" ? <DailyStock profile={rprofile} /> : null}
 
       {view === "reports" ? (
         <>

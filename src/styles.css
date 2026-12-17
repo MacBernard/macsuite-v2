@@ -112,7 +112,7 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 @media print {
   body * { visibility: hidden !important; }
   .print-sheet, .print-sheet * { visibility: visible !important; }
-  .print-sheet {
+  .print-sheet, .print-sheet-landscape {
     position: absolute !important;
     left: 0 !important;
     top: 0 !important;
@@ -121,7 +121,12 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
     box-shadow: none !important;
   }
   .no-print { display: none !important; }
+  /* Item 11: the daily sales analysis and the daily stock analysis print
+     A4 landscape (the printable-document paper policy, Dec 16 2026). The
+     named page keeps every other document on its own paper size. */
+  @page posreport-landscape { size: A4 landscape; margin: 10mm; }
 }
+.print-sheet-landscape { page: posreport-landscape; }
 
 /* ---- Housekeeping view-only gate (correction list #4 item 1) --------------
    On a Housekeeping sign-in every screen but the housekeeping tab renders

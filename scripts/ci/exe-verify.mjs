@@ -1786,6 +1786,32 @@ await step("records separated: the bartender sees only the bar's records", async
   }
 }, 120000);
 
+// ---- Item 11 stage 2: the daily sales analysis and the daily stock
+// analysis open in Accounting and the stock entry writes through on the
+// real exe. The screens are asserted on their structure, never on
+// figures: this run's database has no receipts, so the sales analysis
+// shows its empty state and the stock analysis reads the seeded menu.
+await step("reports: daily sales and stock analysis open and the stock entry writes through", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByText("POS sales", { exact: true }).first().click();
+  await page.getByText("Receipt No", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.getByText("No receipts for this day.", { exact: true }).first().waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Open document" }).first().click();
+  await page.getByText("Daily Sales Analysis — Restaurant", { exact: true }).first().waitFor({ timeout: 8000 });
+  await page.getByText("Payments reconciliation", { exact: true }).first().waitFor({ timeout: 5000 });
+  await shot("daily-sales-analysis-doc");
+  await page.getByRole("button", { name: "Close" }).first().click();
+  await page.getByText("Stock analysis", { exact: true }).first().click();
+  await page.getByText("Opening Stock", { exact: true }).first().waitFor({ timeout: 8000 });
+  const itemSel = page.locator("label", { hasText: "Item" }).first().locator("select");
+  await itemSel.selectOption({ index: 1 });
+  await fillField("Quantity", "5");
+  await page.getByRole("button", { name: "Record entry" }).first().click();
+  await page.getByText("Stock entry recorded", { exact: true }).first().waitFor({ timeout: 8000 });
+  await shot("daily-stock-analysis");
+}, 60000);
+
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");
 for (const r of results) console.log(r);
