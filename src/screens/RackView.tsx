@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { dashboardStats, rackGrid, roomSetState, memoList, memoAdd } from "../api";
+import { dashboardStats, rackGrid, roomSetState, memoList, memoSave } from "../api";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import { bookingExtend, bookingMove } from "../api";
 import { DAY_LABELS, addDays, dateLabel, fmtDateTime, todayStr } from "../lib/utils";
 import type { DashboardStats, Memo, RackGrid, RackSpan } from "../lib/types";
@@ -76,8 +75,12 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
   const openRef = useRef<(() => void) | null>(null);
   const activeRef = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null);
   const [error, setError] = useState("");
-  const [memos, setMemos] = useState<Memo[]>([]);
-  const [memoDraft, setMemoDraft] = useState("");
+  const [memo, setMemo] = useState<Memo | null>(null);
+  const [memoBody, setMemoBody] = useState("");
+  const [memoState, setMemoState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const memoBodyRef = useRef("");
+  const memoExistsRef = useRef(false);
+  const memoTimerRef = useRef<number | null>(null);
   const today = todayStr();
 
   // Calendar card cells: blanks for the first week's leading days, then one
@@ -108,7 +111,38 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
     setGrid((await rackGrid(focus, days)) as RackGrid);
   };
   useEffect(() => { load(); }, [days, focus, refreshKey]);
-  useEffect(() => { (async () => setMemos((await memoList()) as Memo[]))(); }, []);
+  useEffect(() => { (async () => {
+    const rows = (await memoList()) as Memo[];
+    if (rows.length > 0) {
+      setMemo(rows[0]); setMemoBody(rows[0].body);
+      memoBodyRef.current = rows[0].body; memoExistsRef.current = true;
+    }
+  })(); }, []);
+
+  // Correction list #4 item 6: the desk memo is one live-editable pad. It
+  // saves as you type (debounced) and on blur; the memo_save command
+  // resolves the author from the signed-in session, never the client.
+  const saveMemo = async () => {
+    if (memoTimerRef.current) { window.clearTimeout(memoTimerRef.current); memoTimerRef.current = null; }
+    const body = memoBodyRef.current;
+    if (!memoExistsRef.current && body.trim() === "") return;
+    setMemoState("saving");
+    try {
+      const res = (await memoSave(body)) as { memo?: Memo };
+      memoExistsRef.current = true;
+      if (res?.memo) setMemo(res.memo);
+      setMemoState("saved");
+    } catch {
+      setMemoState("failed");
+    }
+  };
+  const onMemoChange = (value: string) => {
+    setMemoBody(value);
+    memoBodyRef.current = value;
+    if (memoTimerRef.current) window.clearTimeout(memoTimerRef.current);
+    setMemoState("saving");
+    memoTimerRef.current = window.setTimeout(() => { void saveMemo(); }, 900);
+  };
 
   const tiles = [
     { label: "Occupied", value: stats?.occupied ?? 0, tone: "bg-room-occupied/60 text-room-ink border border-room-occupied" },
@@ -549,22 +583,20 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
           </div>
           <div className="flex min-h-0 flex-1 flex-col rounded-[var(--radius-card)] border border-border bg-surface p-4 shadow-sm">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Desk memo</div>
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-              {memos.length === 0 && <div className="text-xs text-muted">No memos yet.</div>}
-              {memos.map(m => (
-                <div key={m.id} className="rounded-[var(--radius-control)] bg-brand-soft px-3 py-2">
-                  <div className="text-xs text-text">{m.body}</div>
-                  <div className="mt-0.5 text-[10px] text-muted">{m.author} · {fmtDateTime(m.createdAt)} WAT</div>
-                </div>
-              ))}
-            </div>
-            <div className="mt-2 flex gap-2">
-              <Input value={memoDraft} onChange={e => setMemoDraft(e.target.value)} placeholder="New memo" className="h-8 text-xs" />
-              <Button size="sm" onClick={async () => {
-                if (!memoDraft.trim()) return;
-                await memoAdd(memoDraft.trim());
-                setMemos((await memoList()) as Memo[]); setMemoDraft("");
-              }}>Post</Button>
+            <div className="flex min-h-0 flex-1 flex-col">
+              <textarea
+                value={memoBody}
+                onChange={(e) => onMemoChange(e.target.value)}
+                onBlur={() => { void saveMemo(); }}
+                placeholder="Type the desk memo; it saves as you type"
+                className="min-h-[60px] w-full flex-1 resize-none rounded-[var(--radius-control)] border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted/60 focus:border-brand focus:outline-none"
+              />
+              <div className="mt-1.5 shrink-0 text-[10px] text-muted">
+                {memoState === "saving" && "Saving…"}
+                {memoState === "saved" && memo && `Saved · ${memo.author} · ${fmtDateTime(memo.createdAt)} WAT`}
+                {memoState === "failed" && "Not saved yet; try again"}
+                {memoState === "idle" && (memo ? `Last edit · ${memo.author} · ${fmtDateTime(memo.createdAt)} WAT` : "Autosaves as you type")}
+              </div>
             </div>
           </div>
         </aside>

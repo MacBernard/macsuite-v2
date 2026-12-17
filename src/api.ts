@@ -85,7 +85,7 @@ export const orgList = () => call("org_list");
 export const orgAdd = (payload: Record<string, unknown>) => call("org_add", { payload });
 export const orgUpdate = (payload: Record<string, unknown>) => call("org_update", { payload });
 export const memoList = () => call("memo_list");
-export const memoAdd = (body: string) => call("memo_add", { body });
+export const memoSave = (body: string) => call("memo_save", { body });
 
 export const guestsList = (query: string) => call("guests_list", { query });
 export const guestAdd = (payload: Record<string, unknown>) => call("guest_add", { payload });

@@ -19,7 +19,7 @@ use macsuite_core::db::{ensure_a_manager, org_add_impl, org_list_impl, org_updat
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
-    memo_list_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
+    memo_list_impl, memo_save_impl, menu_item_add_impl, menu_item_delete_impl, menu_items_list_impl,
     open_in_memory, prefs_get_impl, prefs_set_impl, profile_get_impl,
     rooms_list_impl, room_types_list_impl, setup_get_state_impl, staff_list_impl, Db,
 };
@@ -425,4 +425,38 @@ fn a_database_without_a_manager_gets_its_oldest_account_promoted() {
     ensure_a_manager(&conn2).expect("the check runs");
     let kept: String = conn2.query_row("SELECT role FROM staff WHERE username = 'rec1'", [], |r| r.get(0)).unwrap();
     assert_eq!(kept, "Reception", "a database with a manager needs no promotion");
+}
+
+/// Correction list #4 item 6 (Benedict, Dec 16 2026): the desk memo on the
+/// rack's right column is one live-editable pad, not a read-only list. A
+/// save rewrites the latest memo in place (or creates the first), the
+/// author comes from the signed-in session, and only desk roles write it.
+#[test]
+fn desk_memo_is_one_live_editable_pad() {
+    let conn = open_in_memory().expect("test database opens");
+    seed(&conn);
+    let mgr = issue_session(&conn, "manager", 1).unwrap();
+    memo_save_impl(&conn, mgr.clone(), "handover: run the generator".into()).unwrap();
+    let first = memo_list_impl(&conn).unwrap();
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    assert_eq!(first[0]["body"], json!("handover: run the generator"));
+    assert_eq!(first[0]["author"], json!("Manager One"));
+    // A second save rewrites the same pad instead of adding a row.
+    let rec = issue_session(&conn, "reception", 1).unwrap();
+    memo_save_impl(&conn, rec, "handover: generator fixed".into()).unwrap();
+    let second = memo_list_impl(&conn).unwrap();
+    assert_eq!(second.as_array().unwrap().len(), 1);
+    assert_eq!(second[0]["body"], json!("handover: generator fixed"));
+    assert_eq!(second[0]["author"], json!("Reception One"));
+    // Housekeeping and the service roles cannot write the desk memo:
+    // the housekeeper's rack access is view-only and the service roles
+    // never reach the rack.
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('hk1','Housekeeper One','housekeeper','Housekeeping','x','2026-12-14T00:00:00Z')", []).unwrap();
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('bt1','Bartender One','bartender','Bartender','x','2026-12-14T00:00:00Z')", []).unwrap();
+    assert!(memo_save_impl(&conn, issue_session(&conn, "housekeeper", 1).unwrap(), "x".into()).is_err());
+    assert!(memo_save_impl(&conn, issue_session(&conn, "bartender", 1).unwrap(), "x".into()).is_err());
+    // The refused writes left the pad untouched.
+    let kept = memo_list_impl(&conn).unwrap();
+    assert_eq!(kept.as_array().unwrap().len(), 1);
+    assert_eq!(kept[0]["body"], json!("handover: generator fixed"));
 }

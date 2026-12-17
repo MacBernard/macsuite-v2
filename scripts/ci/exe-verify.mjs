@@ -1259,6 +1259,22 @@ await step("rack: no rates card, the desk memo is fully on screen", async () => 
   await shot("rack-memo-visible");
 });
 
+await step("desk memo: live-editable text", async () => {
+  const pad = page.getByPlaceholder("Type the desk memo; it saves as you type").first();
+  await pad.waitFor({ timeout: 8000 });
+  await pad.fill("CI memo: handover check");
+  await page.getByText("Saved ·", { exact: false }).first().waitFor({ timeout: 10000 });
+  // Off the rack and back: the pad keeps the note.
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Room rack", exact: true }).first().click();
+  const again = page.getByPlaceholder("Type the desk memo; it saves as you type").first();
+  await again.waitFor({ timeout: 15000 });
+  const value = await again.inputValue();
+  if (value !== "CI memo: handover check") throw new Error(`the desk memo did not keep the note across pages; it reads "${value}"`);
+  await shot("rack-memo-live-edit");
+});
+
 
 // ---- Benedict's privilege map, verified on the real exe: the
 // receptionist sees the desk through Payments and nothing above it; the

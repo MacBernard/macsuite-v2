@@ -536,6 +536,11 @@ const MENU_READ_ROLES: [&str; 9] = [
 ];
 const MENU_SERVICE_ROLES: [&str; 3] = ["Administrator", "Manager", "Developer"];
 
+/// Who may write the desk memo (correction list #4 item 6): the desk roles
+/// the rack is a working page for. Housekeeping's rack access is view-only
+/// and the service roles never reach the rack, so neither writes here.
+const DESK_MEMO_ROLES: [&str; 5] = ["Developer", "Administrator", "Manager", "Reception", "Accountant"];
+
 /// What the Diagnostics screen shows: which build is running and exactly
 /// which schema vintage this database is on, so a support question ("is the
 /// installed build current? did this database migrate?") is answerable on
@@ -1799,6 +1804,46 @@ pub fn memo_add_impl(conn: &Connection, body: String, author: String) -> CmdResu
     )
     .map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
+}
+
+/// Correction list #4 item 6 (Benedict, Dec 16 2026): the desk memo on the
+/// rack's right column is one live-editable pad, not a read-only list. A
+/// save rewrites the latest memo in place (or creates the first), with the
+/// author resolved from the signed-in session, never claimed by the client.
+pub fn memo_save_impl(conn: &Connection, token: String, body: String) -> CmdResult<Value> {
+    let username = require_session(conn, &token, &DESK_MEMO_ROLES)?;
+    let author: String = conn
+        .query_row(
+            "SELECT full_name FROM staff WHERE username = ?1",
+            params![username],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|_| username.clone());
+    let now = now_utc();
+    let updated = conn
+        .execute(
+            "UPDATE memos SET body = ?1, author = ?2, created_at = ?3
+             WHERE id = (SELECT id FROM memos ORDER BY created_at DESC LIMIT 1)",
+            params![body, author, now],
+        )
+        .map_err(|e| e.to_string())?;
+    let id = if updated == 0 {
+        let id = uuid_v7();
+        conn.execute(
+            "INSERT INTO memos (id, body, author, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, body, author, now],
+        )
+        .map_err(|e| e.to_string())?;
+        id
+    } else {
+        conn.query_row(
+            "SELECT id FROM memos ORDER BY created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?
+    };
+    Ok(json!({ "ok": true, "memo": { "id": id, "body": body, "author": author, "createdAt": now } }))
 }
 
 pub fn memo_list_impl(conn: &Connection) -> CmdResult<Value> {

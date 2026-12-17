@@ -55,6 +55,7 @@ pub fn run() {
             db::staff_update,
             db::memo_add,
             db::memo_list,
+            db::memo_save,
             desk::guest_match,
             desk::guests_list,
             desk::guest_add,

@@ -164,3 +164,8 @@ pub fn memo_list(db: tauri::State<Db>) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     memo_list_impl(&conn)
 }
+#[tauri::command]
+pub fn memo_save(db: tauri::State<Db>, token: String, body: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    memo_save_impl(&conn, token, body)
+}
