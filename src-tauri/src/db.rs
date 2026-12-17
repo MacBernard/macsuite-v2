@@ -191,3 +191,23 @@ pub fn memo_save(db: tauri::State<Db>, token: String, body: String) -> CmdResult
     let conn = db.0.lock().unwrap();
     memo_save_impl(&conn, token, body)
 }
+#[tauri::command]
+pub fn deployment_get(db: tauri::State<Db>, token: Option<String>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    deployment_get_impl(&conn, token.unwrap_or_default())
+}
+#[tauri::command]
+pub fn deployment_unlock(db: tauri::State<Db>, password: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    deployment_unlock_impl(&conn, password)
+}
+#[tauri::command]
+pub fn deployment_set(db: tauri::State<Db>, payload: Value, token: Option<String>) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    deployment_set_impl(&mut conn, payload, token.unwrap_or_default())
+}
+#[tauri::command]
+pub fn sync_status(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    sync_status_impl(&conn, token)
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BAR_SEED, completeSetup, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
+import { BAR_SEED, completeSetup, deploymentSet, deploymentUnlock, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
@@ -102,6 +102,16 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     return "";
   };
 
+  // Stage 3a: the Developer's deployment choice, locked behind the master
+  // password so only Benedict picks how this install behaves online.
+  const [devUnlocked, setDevUnlocked] = useState(false);
+  const [devPassword, setDevPassword] = useState("");
+  const [devMode, setDevMode] = useState<"offline" | "online">("offline");
+  const [devHosting, setDevHosting] = useState("vps");
+  const [devHostUrl, setDevHostUrl] = useState("");
+  const [devHostToken, setDevHostToken] = useState("");
+  const [devError, setDevError] = useState("");
+
   const next = () => {
     const e = validate();
     if (e) { setError(e); return; }
@@ -110,6 +120,17 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     setStep(step + 1);
   };
   const back = () => { setError(""); setStep(step - 1); };
+
+  const unlockDeveloper = async () => {
+    setDevError("");
+    try {
+      const res = (await deploymentUnlock(devPassword)) as { ok: boolean; error?: string };
+      if (res.ok) setDevUnlocked(true);
+      else setDevError(res.error ?? "That password did not unlock.");
+    } catch (err) {
+      setDevError(String(err));
+    }
+  };
 
   const finish = async () => {
     const e = validate();
@@ -141,6 +162,15 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
             ]
           : []
       });
+      if (devUnlocked) {
+        await deploymentSet({
+          mode: devMode,
+          hosting: devMode === "online" ? devHosting : "vps",
+          hostUrl: devMode === "online" ? devHostUrl.trim() : undefined,
+          hostToken: devHostToken.trim() || undefined,
+          masterPassword: devPassword
+        });
+      }
       onDone();
     } catch (err) {
       setError(String(err));
@@ -435,6 +465,49 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                     <span className="shrink-0 text-muted">{k}</span><span className="text-right font-medium text-text">{v}</span>
                   </div>
                 ))}
+              </div>
+              <div className="mt-4 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+                <p className="text-sm font-semibold text-text">Developer: deployment mode</p>
+                <p className="text-xs text-muted">How this install behaves online. Locked to the Developer; changeable later in Administration.</p>
+                {!devUnlocked ? (
+                  <div className="mt-3 flex items-end gap-2">
+                    <Field label="Developer master password">
+                      <Input type="password" value={devPassword} onChange={(e) => setDevPassword(e.target.value)} />
+                    </Field>
+                    <Button variant="ghost" onClick={unlockDeveloper}>Unlock</Button>
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex flex-wrap gap-5 text-sm">
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="devMode" checked={devMode === "offline"} onChange={() => setDevMode("offline")} />
+                        100% offline
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="devMode" checked={devMode === "online"} onChange={() => setDevMode("online")} />
+                        Offline + online replication
+                      </label>
+                    </div>
+                    {devMode === "online" && (
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <Field label="Hosting preference">
+                          <Select value={devHosting} onChange={(e) => setDevHosting(e.target.value)}>
+                            <option value="vps">Central VPS (Developer's)</option>
+                            <option value="shared">The hotel's own shared hosting</option>
+                          </Select>
+                        </Field>
+                        <Field label="Sync server address">
+                          <Input value={devHostUrl} onChange={(e) => setDevHostUrl(e.target.value)} placeholder="https://sync.example.com" />
+                        </Field>
+                        <Field label="Access token (optional)">
+                          <Input value={devHostToken} onChange={(e) => setDevHostToken(e.target.value)} />
+                        </Field>
+                      </div>
+                    )}
+                    {devMode === "online" && <p className="text-xs text-muted">The online side stays dormant until this hotel subscribes for the online service.</p>}
+                    {devError && <p className="text-xs text-danger">{devError}</p>}
+                  </div>
+                )}
               </div>
               {error && <p className="mt-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
               <Button size="lg" className="mt-6" onClick={finish} disabled={saving}>{saving ? "Saving…" : "Finish setup"}</Button>

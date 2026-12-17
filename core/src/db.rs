@@ -507,6 +507,10 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
+        // The Developer master account (stage 3a): every install carries it,
+        // so Benedict signs in on a client machine without creating an
+        // account there. A rotated or removed seed is never resurrected.
+        ensure_developer_account(&conn)?;
         Ok(())
     }
 }
@@ -1415,7 +1419,10 @@ pub fn charges_summary_impl(conn: &Connection, payload: Value, token: String) ->
 // code is refused offline, with no server round-trip. ----
 
 const LICENSE_SIGNING_KEY: &[u8] = b"macsuite-v2-license-key-2026";
-const LICENSE_MODULES: [&str; 5] = ["restaurant", "bar", "laundry", "smartDoors", "accounting"];
+// Stage 3a (Benedict, Dec 16 2026): online replication joins the licensed
+// modules, so the online side of an install stays dormant until the hotel
+// subscribes for the online service.
+const LICENSE_MODULES: [&str; 6] = ["restaurant", "bar", "laundry", "smartDoors", "accounting", "online"];
 
 /// HMAC-SHA256 over the code's readable payload, first 16 bytes hexed. The
 /// key lives in the binary; this stops typos and casual forgeries, which is
@@ -1467,7 +1474,7 @@ pub fn license_generate_impl(conn: &Connection, payload: Value, token: String) -
         return Err("Pick at least one module to license.".into());
     }
     if modules.iter().any(|m| !LICENSE_MODULES.contains(&m.as_str())) {
-        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors, accounting).".into());
+        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors, accounting, online).".into());
     }
     // Deduplicate while keeping the picked order.
     let mut seen = std::collections::HashSet::new();
@@ -1564,6 +1571,258 @@ pub fn hotel_subscription_active(conn: &Connection) -> bool {
         }
     }
     false
+}
+
+// ---- Stage 3a: the Developer master login and the deployment mode -----------
+//
+// Benedict, Dec 16 2026 (~11 PM WAT): one Developer account auto-seeded on
+// every fresh install (username macbernard), one password generated once and
+// kept only by Benedict (the hash below is all the code carries; the
+// password itself is never in this repository, the docs or any other
+// machine), changeable per install in Administration. And the deployment
+// mode: during onboarding the Developer picks 100% offline or offline +
+// online replication, the online settings revealed only for the online
+// mode, and the mode stays changeable later under Administration,
+// Developer-gated. The online side also needs its subscription: an active
+// license naming the "online" module.
+
+pub const DEVELOPER_USERNAME: &str = "macbernard";
+
+/// Argon2id PHC hash of the Developer master password. The password itself
+/// lives only with Benedict.
+const DEVELOPER_SEED_HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$oY9Do32qrQk9sC4O/FFwfA$WlZt60rFZqfOMCEQLrC6CfTx7S+hPBsjG+c1s6Yq6JE";
+
+fn ensure_developer_account(conn: &Connection) -> Result<(), String> {
+    let seeded: i64 = conn
+        .query_row(
+            // Any row with this username, deleted ones included: once
+            // Benedict rotates or removes it on an install, the seed must
+            // not resurrect it on the next open.
+            "SELECT COUNT(*) FROM staff WHERE username = ?1",
+            params![DEVELOPER_USERNAME],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if seeded > 0 {
+        return Ok(());
+    }
+    let now = now_utc();
+    let node = node_id(conn);
+    // The Developer account is this install's own system config, not hotel
+    // data: keep the seed out of the replication outbox, or every install
+    // would try to copy its macbernard into every other node.
+    let outbox_before: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(rowid), 0) FROM sync_outbox",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node) \
+         VALUES (?1, 'Benedict Bernard', ?2, 'Developer', ?3, ?4, ?4, ?5)",
+        params![uuid_v7(), DEVELOPER_USERNAME, DEVELOPER_SEED_HASH, now, node],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM sync_outbox WHERE rowid > ?1",
+        params![outbox_before],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        conn,
+        "system",
+        "staff.seed_developer",
+        "staff",
+        DEVELOPER_USERNAME,
+        "the Developer master account was seeded on this install",
+        None,
+        Some(&json!({ "role": "Developer" })),
+    )
+}
+
+fn meta_get(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0))
+        .ok()
+}
+
+fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+        params![key, value],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The deployment mode of this install: "offline" (the default) or "online".
+pub fn deployment_mode(conn: &Connection) -> String {
+    meta_get(conn, "deployment_mode").unwrap_or_else(|| "offline".to_string())
+}
+
+/// True while an accepted, active license names the module; an empty expiry
+/// is perpetual. Superseded (active = 0) rows never count.
+pub fn license_covers_module(conn: &Connection, module: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare("SELECT modules, expires_at FROM licenses WHERE active = 1") else { return false };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return false };
+    let Ok(today) = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d") else { return false };
+    for row in rows.flatten() {
+        let (modules, expiry) = row;
+        if !modules.split(',').any(|m| m.trim() == module) {
+            continue;
+        }
+        if expiry.is_empty() {
+            return true;
+        }
+        if let Ok(e) = chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d") {
+            if e >= today {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The gate every online-side action passes (stage 3a): the install must run
+/// in the online mode the Developer chose, and the hotel must be subscribed
+/// to the online service (an active license naming the online module).
+pub fn sync_allowed(conn: &Connection) -> Result<(), String> {
+    if deployment_mode(conn) != "online" {
+        return Err("This hotel runs 100% offline; online replication is switched off.".into());
+    }
+    if !license_covers_module(conn, "online") {
+        return Err("Online replication starts once the hotel subscribes for the online service.".into());
+    }
+    Ok(())
+}
+
+/// Read the deployment settings. The mode, the hosting preference and
+/// whether the online service is subscribed go to any signed-in session,
+/// and to the setup wizard (which runs before any session exists); the sync
+/// server address and whether its token is set go only to the Developer.
+pub fn deployment_get_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    let is_developer = if token.trim().is_empty() {
+        false
+    } else {
+        let username = require_session(conn, &token, &MENU_READ_ROLES)?;
+        staff_role(conn, &username).unwrap_or_default() == "Developer"
+    };
+    let mode = deployment_mode(conn);
+    let hosting = meta_get(conn, "sync_hosting").unwrap_or_else(|| "vps".to_string());
+    let online_licensed = license_covers_module(conn, "online");
+    let (host_url, has_host_token) = if is_developer {
+        (
+            meta_get(conn, "sync_host_url").unwrap_or_default(),
+            !meta_get(conn, "sync_host_token").unwrap_or_default().is_empty(),
+        )
+    } else {
+        (String::new(), false)
+    };
+    Ok(json!({
+        "mode": mode,
+        "hosting": hosting,
+        "onlineLicensed": online_licensed,
+        "hostUrl": host_url,
+        "hasHostToken": has_host_token
+    }))
+}
+
+fn developer_password_ok(conn: &Connection, password: &str) -> bool {
+    let stored = conn
+        .query_row(
+            "SELECT password_hash FROM staff WHERE username = ?1 AND deleted_at IS NULL",
+            params![DEVELOPER_USERNAME],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    match stored {
+        Some(hash) => verify_and_upgrade(conn, password, DEVELOPER_USERNAME, &hash),
+        None => false,
+    }
+}
+
+/// The setup wizard's Developer section unlocks with the Developer master
+/// password, verified against the account this install carries, so a
+/// per-install rotation is honored here too.
+pub fn deployment_unlock_impl(conn: &Connection, password: String) -> CmdResult<Value> {
+    if developer_password_ok(conn, &password) {
+        Ok(json!({ "ok": true }))
+    } else {
+        Ok(json!({ "ok": false, "error": "That is not the Developer master password." }))
+    }
+}
+
+/// Write the deployment settings. Two keys open this door: a Developer
+/// session (the Administration screen after setup), or the Developer master
+/// password (the setup wizard, which runs before any account signs in).
+pub fn deployment_set_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = if !token.trim().is_empty() {
+        let username = require_session(conn, &token, &MENU_READ_ROLES)?;
+        if staff_role(conn, &username).unwrap_or_default() != "Developer" {
+            return Err("Only the Developer changes the deployment settings.".into());
+        }
+        username
+    } else {
+        let password = payload["masterPassword"].as_str().unwrap_or("");
+        if password.is_empty() || !developer_password_ok(conn, password) {
+            return Err("Only the Developer changes the deployment settings.".into());
+        }
+        DEVELOPER_USERNAME.to_string()
+    };
+    let mode = payload["mode"].as_str().unwrap_or("").trim().to_string();
+    if mode != "offline" && mode != "online" {
+        return Err("Pick a deployment mode: offline or online.".into());
+    }
+    let hosting = payload["hosting"].as_str().unwrap_or("vps").trim().to_string();
+    if hosting != "vps" && hosting != "shared" {
+        return Err("The hosting preference is vps or shared.".into());
+    }
+    let host_url = payload["hostUrl"].as_str().unwrap_or("").trim().to_string();
+    if mode == "online" && host_url.is_empty() && meta_get(conn, "sync_host_url").unwrap_or_default().is_empty() {
+        return Err("Online replication needs the sync server address.".into());
+    }
+    let host_token = payload["hostToken"].as_str().unwrap_or("").trim().to_string();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    meta_set(&tx, "deployment_mode", &mode)?;
+    meta_set(&tx, "sync_hosting", &hosting)?;
+    if !host_url.is_empty() {
+        meta_set(&tx, "sync_host_url", &host_url)?;
+    }
+    if !host_token.is_empty() {
+        meta_set(&tx, "sync_host_token", &host_token)?;
+    }
+    audit(
+        &tx,
+        &actor,
+        "deployment.set",
+        "meta",
+        "deployment",
+        &format!("deployment mode set to {mode}, hosting preference {hosting}"),
+        None,
+        Some(&json!({ "mode": mode, "hosting": hosting })),
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+/// The online side's own status: what the Administration card and any sync
+/// surface read before they show themselves.
+pub fn sync_status_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    require_session(conn, &token, &MENU_READ_ROLES)?;
+    let mode = deployment_mode(conn);
+    let online_licensed = license_covers_module(conn, "online");
+    let pending: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+        .unwrap_or(0);
+    Ok(json!({
+        "mode": mode,
+        "onlineLicensed": online_licensed,
+        "allowed": mode == "online" && online_licensed,
+        "pending": pending
+    }))
 }
 
 pub fn licenses_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
@@ -2022,7 +2281,9 @@ pub fn ensure_a_manager(conn: &Connection) -> Result<(), String> {
     }
     let oldest: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT id, full_name, username FROM staff WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 1",
+            // The Developer master account (stage 3a) is never the
+            // fallback Manager: it stays exactly what it is.
+            "SELECT id, full_name, username FROM staff WHERE deleted_at IS NULL AND role != 'Developer' ORDER BY created_at ASC, id ASC LIMIT 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

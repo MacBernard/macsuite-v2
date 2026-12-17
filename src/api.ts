@@ -68,6 +68,14 @@ export const login = (username: string, password: string) =>
 export const profileGet = () => call("profile_get");
 export const prefsGet = (username: string) => call("prefs_get", { username });
 export const prefsSet = (username: string, key: string, value: string) => call("prefs_set", { username, key, value });
+
+// Stage 3a: the Developer's deployment settings (onboarding + Administration).
+export type DeploymentInfo = { mode: string; hosting: string; onlineLicensed: boolean; hostUrl: string; hasHostToken: boolean };
+export const deploymentGet = () => call<DeploymentInfo>("deployment_get");
+export const deploymentUnlock = (password: string) => call<{ ok: boolean; error?: string }>("deployment_unlock", { password });
+export const deploymentSet = (payload: { mode: string; hosting?: string; hostUrl?: string; hostToken?: string; masterPassword?: string }) =>
+  call<{ ok: boolean }>("deployment_set", { payload });
+export const syncStatus = () => call<{ mode: string; onlineLicensed: boolean; allowed: boolean; pending: number }>("sync_status");
 export const dashboardStats = () => call("dashboard_stats");
 export const roomsList = () => call("rooms_list");
 export const roomTypesList = () => call("room_types_list");

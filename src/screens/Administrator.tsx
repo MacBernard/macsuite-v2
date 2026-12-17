@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
+import { deploymentGet, deploymentSet, laundryServiceAdd, laundryServiceDelete, laundryServicesList, laundryServiceUpdate, licenseAccept, licenseGenerate, licensesList, menuItemAdd, menuItemDelete, menuItemUpdate, menuItemsList, roomAdd, roomTypeAdd, roomTypesList, roomsList, sessionUser, staffAdd, staffList, staffUpdate } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -22,9 +22,9 @@ type LicenseRow = { id: string; code: string; modules: string; expiresAt: string
 // module. Only the Developer generates a license code (the backend refuses
 // everyone else); the Administrator or the Manager accepts a code by typing
 // it in, and each licensed module activates from the accepted code.
-const KNOWN_MODULES = ["restaurant", "bar", "laundry", "accounting", "smartDoors"];
+const KNOWN_MODULES = ["restaurant", "bar", "laundry", "accounting", "smartDoors", "online"];
 const MODULE_LABELS: Record<string, string> = {
-  restaurant: "Restaurant", bar: "Bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors"
+  restaurant: "Restaurant", bar: "Bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors", online: "Online replication"
 };
 type LaundryRow = { id: string; name: string; service: string; priceKobo: number };
 
@@ -47,6 +47,16 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [editRole, setEditRole] = useState("Reception");
   const [editPassword, setEditPassword] = useState("");
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  // Stage 3a: the deployment settings, visible on this screen to the
+  // Developer only. The mode the onboarding wizard chose shows here too, so
+  // an upgrade from offline to online never needs a reinstall.
+  const [deployment, setDeployment] = useState<{ mode: string; hosting: string; onlineLicensed: boolean; hostUrl: string; hasHostToken: boolean } | null>(null);
+  const [depMode, setDepMode] = useState("offline");
+  const [depHosting, setDepHosting] = useState("vps");
+  const [depHostUrl, setDepHostUrl] = useState("");
+  const [depHostToken, setDepHostToken] = useState("");
+  const [depNotice, setDepNotice] = useState("");
+  const [depError, setDepError] = useState("");
   // The strict privilege order: the dropdowns only offer roles at or below
   // the signed-in role, so a manager never sees Administrator or Developer
   // and an Administrator never sees Developer. The backend enforces the
@@ -72,6 +82,43 @@ export default function Administrator({ role, onOpenHotelDetails }: {
       setLoading(false);
     }
   }, []);
+
+  // Stage 3a: the Developer reads the deployment settings on this screen.
+  useEffect(() => {
+    if (role !== "Developer") return;
+    (async () => {
+      try {
+        const fresh = await deploymentGet();
+        setDeployment(fresh);
+        setDepMode(fresh.mode);
+        setDepHosting(fresh.hosting);
+        setDepHostUrl(fresh.hostUrl);
+      } catch {
+        // the card still renders with the defaults the backend reports
+      }
+    })();
+  }, [role]);
+
+  const saveDeployment = async () => {
+    setDepError("");
+    setDepNotice("");
+    try {
+      await deploymentSet({
+        mode: depMode,
+        hosting: depMode === "online" ? depHosting : "vps",
+        hostUrl: depMode === "online" ? depHostUrl.trim() : undefined,
+        hostToken: depHostToken.trim() || undefined
+      });
+      const fresh = (await deploymentGet()) as { mode: string; hosting: string; onlineLicensed: boolean; hostUrl: string; hasHostToken: boolean };
+      setDeployment(fresh);
+      setDepHostUrl(fresh.hostUrl);
+      setDepHostToken("");
+      setDepNotice("Deployment settings saved.");
+    } catch (err) {
+      setDepError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
 
   useEffect(() => { load(); }, [load]);
   const loadRooms = useCallback(async () => {
@@ -590,6 +637,40 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           </tbody>
         </DataTable>
       </section>
+
+      {role === "Developer" && (
+        <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Deployment</h2>
+          <p className="text-xs text-muted">
+            {deployment
+              ? `Mode: ${deployment.mode === "online" ? "Offline + online replication" : "100% offline"}. Hosting: ${deployment.hosting === "shared" ? "the hotel's own shared hosting" : "central VPS"}. Online service: ${deployment.onlineLicensed ? "subscribed" : "not subscribed (activate an online license below)"}.`
+              : "Loading…"}
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Mode">
+              <Select value={depMode} onChange={(e) => setDepMode(e.target.value)}>
+                <option value="offline">100% offline</option>
+                <option value="online">Offline + online replication</option>
+              </Select>
+            </Field>
+            <Field label="Hosting preference">
+              <Select value={depHosting} onChange={(e) => setDepHosting(e.target.value)} disabled={depMode !== "online"}>
+                <option value="vps">Central VPS (Developer's)</option>
+                <option value="shared">The hotel's own shared hosting</option>
+              </Select>
+            </Field>
+            <Field label="Sync server address">
+              <Input value={depHostUrl} onChange={(e) => setDepHostUrl(e.target.value)} placeholder="https://sync.example.com" />
+            </Field>
+            <Field label={deployment?.hasHostToken ? "Access token (set; leave blank to keep)" : "Access token (optional)"}>
+              <Input value={depHostToken} onChange={(e) => setDepHostToken(e.target.value)} />
+            </Field>
+          </div>
+          {depError && <p className="mt-2 text-xs text-danger">{depError}</p>}
+          {depNotice && <p className="mt-2 text-xs text-muted">{depNotice}</p>}
+          <Button variant="primary" className="mt-3" onClick={saveDeployment}>Save deployment</Button>
+        </section>
+      )}
 
       <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
