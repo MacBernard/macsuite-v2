@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO, accountingGate } from "./api";
+import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
 import { canOpen, isServiceRole } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
@@ -165,32 +165,6 @@ export default function App() {
     if (phase === "app" && role && !canOpen(role, nav)) setNav(isServiceRole(role) ? "pos" : "rack");
   }, [phase, role, nav]);
 
-  // Benedict's correction item 2 (Dec 16 2026): the Accounting section is
-  // not clickable when no accounting subscription is active. The gate is
-  // re-read on every screen change, so accepting a license in
-  // Administration unlocks Accounting on the way back.
-  const [accountingLock, setAccountingLock] = useState<boolean | null>(null);
-  // Accepting a license changes the books, not the screen, so the gate is
-  // also re-read on this counter: the very click that activates a license
-  // re-opens Accounting without the user having to leave the screen.
-  const [licenseVersion, setLicenseVersion] = useState(0);
-  useEffect(() => {
-    if (phase !== "app") return;
-    let alive = true;
-    (async () => {
-      try {
-        const g = (await accountingGate()) as { active?: boolean };
-        if (alive) setAccountingLock(!(g.active ?? false));
-      } catch {
-        if (alive) setAccountingLock(true);
-      }
-    })();
-    return () => { alive = false; };
-  }, [phase, role, nav, licenseVersion]);
-  useEffect(() => {
-    if (accountingLock === true && nav === "accounting") setNav("rack");
-  }, [accountingLock, nav]);
-
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const go = (k: NavKey) => () => setNav(k);
     const items: PaletteItem[] = [
@@ -219,10 +193,9 @@ export default function App() {
       // A service role's palette has no desk actions (correction list #4
       // item 3): everything outside the station is removed, not hidden.
       if (!i.id.startsWith("n-")) return !isServiceRole(role);
-      if (i.id === "n-accounting" && accountingLock !== false) return false;
       return canOpen(role, i.id.slice(2));
     });
-  }, [features.smartDoors, role, accountingLock]);
+  }, [features.smartDoors, role]);
 
   if (phase === "loading") {
     return <div className="grid h-screen place-items-center bg-brand-hover text-brand-ink"><div className="text-sm text-brand-ink/70">Starting MacSuite…</div></div>;
@@ -239,7 +212,7 @@ export default function App() {
     <div className="flex h-screen overflow-hidden bg-bg">
       <Sidebar hotelName={hotelName} user={user} nav={nav} onNav={setNav}
         onSearch={() => setPaletteOpen(true)} onExit={() => setPhase("login")} features={features}
-        mode={mode} onMode={setMode} role={role} accountingLocked={accountingLock === true} />
+        mode={mode} onMode={setMode} role={role} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-4 border-b border-border bg-surface-2 px-6 py-3">
@@ -248,9 +221,9 @@ export default function App() {
             <p className="truncate text-xs text-muted">{subtitle}</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            {/* The New booking button is desk work; a service role's session
-                (correction list #4 item 3) does not show it. */}
-            {!isServiceRole(role) && <Button variant="primary" size="sm" onClick={() => { setBookingPrefill(null); setQuickBook(true); }}>New booking</Button>}
+            {/* The header stays empty until something is genuinely needed
+                here (correction Dec 17, item 8): the New booking button is
+                gone from every screen. */}
             <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{VERSION_LABEL}</span>
           </div>
         </header>
@@ -272,7 +245,7 @@ export default function App() {
           {nav === "chart" && <GuestChart profile={profile} />}
           {nav === "payments" && <Payments />}
           {nav === "accounting" && <Accounting />}
-          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} onLicensesChanged={() => setLicenseVersion((v) => v + 1)} />}
+          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
           {nav === "organisation" && <Organisation role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
           {nav === "diagnostics" && <Diagnostics />}

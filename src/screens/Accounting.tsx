@@ -694,6 +694,11 @@ export default function Accounting() {
           The accounting subscription ends today. Renew it to keep the accounting section open after today.
         </div>
       ) : null}
+      {gate && !gate.active ? (
+        <div className="border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
+          The subscription is not active. Months it covered stay viewable; renew it to add new records or view uncovered months.
+        </div>
+      ) : null}
 
       {/* Correction list #2 item 5: the month navigator and the section's
           action button stay on the tabs' own visual row at any window width;
@@ -719,8 +724,11 @@ export default function Accounting() {
               <Button variant="ghost" size="sm" onClick={() => setPnlYear(String(Number(pnlYear) + 1))} aria-label="Next year">›</Button>
             </>
           ) : null}
-          {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)} disabled={gate ? !gate.currentCovered : false}>New expenditure</Button> : null}
-          {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)} disabled={gate ? !gate.currentCovered : false}>New credit sale</Button> : null}
+          {/* Correction Dec 17 (item 6): adding new records needs a CURRENT
+              subscription, so the buttons key off gate.active, not month
+              coverage; a covered month stays viewable either way. */}
+          {view === "expenditures" ? <Button variant="primary" onClick={() => setOpenNew(true)} disabled={gate ? !gate.active : false} title={gate && !gate.active ? "Renew the subscription to add new records" : undefined}>New expenditure</Button> : null}
+          {view === "credit" ? <Button variant="primary" onClick={() => setOpenCredit(true)} disabled={gate ? !gate.active : false} title={gate && !gate.active ? "Renew the subscription to add new records" : undefined}>New credit sale</Button> : null}
         </div>
       </div>
 

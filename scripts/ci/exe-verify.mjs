@@ -212,6 +212,60 @@ await step("diagnostics page", async () => {
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
 
+// Developer generates a license code (that gate is covered by the Rust
+// tests); the CI login is a Manager, so this step proves acceptance on the
+// real exe: the code is typed in, the license activates, and the licenses
+// table shows the modules it activated. ----
+await step("license acceptance", async () => {
+  await page.getByRole("button", { name: "Administrator" }).first().click();
+  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
+  await page.waitForTimeout(400);
+  await fillField("License code", LICENSE_CODE);
+  await shot("license-form");
+  await page.getByRole("button", { name: "Activate license" }).first().click();
+  await page.waitForTimeout(1200);
+  await shot("license-activated");
+  const body = await page.locator("body").innerText();
+  if (!/License activated/i.test(body))
+    throw new Error("accepting the license code did not activate the licensed modules");
+  if (!/Restaurant, Bar, Laundry/.test(body))
+    throw new Error("the licenses table does not show the activated modules");
+});
+
+// ---- Benedict, Dec 17: licensing softened to month-level. Without an
+// active subscription the Accounting section still opens and its covered
+// months stay viewable; only adding new records and uncovered months stay
+// shut. The expired-license cases are covered by the Rust tests. ----
+await step("accounting opens without an active subscription", async () => {
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await shot("accounting-opens-no-license");
+});
+
+// ---- Benedict, Dec 17: the license gates bookings. No active
+// subscription, no new booking or reservation, however it is raised: the
+// drawer refuses with the renewal warning and nothing is created. ----
+await step("booking gate: no subscription, no booking", async () => {
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "CI Gate");
+  await fillField("Phone", "08099990000");
+  await fillField("State", "Gombe");
+  await page.getByRole("button", { name: /101 ·/ }).first().click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.waitForTimeout(1500);
+  const body = await page.locator("body").innerText();
+  if (!/subscription is not active/i.test(body))
+    throw new Error("saving a booking without an active subscription did not show the renewal warning");
+  await shot("booking-gate-refusal");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
 // ---- New booking, created in the UI ----
 await step("new booking", async () => {
   await page.getByText("Bookings", { exact: true }).first().click();
@@ -671,25 +725,6 @@ await step("service dashboards", async () => {
 });
 
 // ---- Benedict's correction item 7: per-module licensing. Only the
-// Developer generates a license code (that gate is covered by the Rust
-// tests); the CI login is a Manager, so this step proves acceptance on the
-// real exe: the code is typed in, the license activates, and the licenses
-// table shows the modules it activated. ----
-await step("license acceptance", async () => {
-  await page.getByRole("button", { name: "Administrator" }).first().click();
-  await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });
-  await page.waitForTimeout(400);
-  await fillField("License code", LICENSE_CODE);
-  await shot("license-form");
-  await page.getByRole("button", { name: "Activate license" }).first().click();
-  await page.waitForTimeout(1200);
-  await shot("license-activated");
-  const body = await page.locator("body").innerText();
-  if (!/License activated/i.test(body))
-    throw new Error("accepting the license code did not activate the licensed modules");
-  if (!/Restaurant, Bar, Laundry/.test(body))
-    throw new Error("the licenses table does not show the activated modules");
-});
 
 // ---- Accounting: post an expenditure on the real exe and read it back in
 // the month's list and the profit-and-loss statement. ----

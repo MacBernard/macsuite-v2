@@ -1452,6 +1452,23 @@ pub fn license_accept_impl(conn: &mut Connection, payload: Value, token: String)
 }
 
 
+/// Is any license active today, whatever its module (correction Dec 17,
+/// item 7): no active subscription, no new booking or reservation. An
+/// empty expiry is perpetual.
+pub fn hotel_subscription_active(conn: &Connection) -> bool {
+    let Ok(mut stmt) = conn.prepare("SELECT expires_at FROM licenses WHERE active = 1") else { return false; };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else { return false; };
+    let Ok(today) = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d") else { return false; };
+    for row in rows {
+        let Ok(expiry) = row else { continue };
+        if expiry.is_empty() { return true; }
+        if let Ok(e) = chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d") {
+            if e >= today { return true; }
+        }
+    }
+    false
+}
+
 pub fn licenses_list_impl(conn: &Connection, token: String) -> CmdResult<Value> {
     require_session(conn, &token, &MENU_SERVICE_ROLES)?;
     let mut stmt = conn

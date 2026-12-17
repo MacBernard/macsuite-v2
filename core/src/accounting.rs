@@ -121,13 +121,14 @@ pub fn accounting_subscription_active(conn: &Connection) -> bool {
         .unwrap_or(false)
 }
 
-/// Is a YYYY-MM month covered: the subscription is active and ANY accepted
-/// accounting license's period overlaps that month (v1's IsMonthCovered
-/// reads every subscription row, past and current, not just the newest).
+/// Is a YYYY-MM month covered: ANY accepted accounting license's period
+/// overlaps that month (v1's IsMonthCovered reads every subscription row,
+/// past and current, not just the newest). Correction Dec 17 (item 6):
+/// licensing is softened to month-level, so there is no subscription-active
+/// precheck here: a month an expired license once covered stays covered,
+/// and only adding new records and uncovered months still check the
+/// current subscription (accounting_subscription_active).
 pub fn accounting_month_covered(conn: &Connection, month: &str) -> bool {
-    if !accounting_subscription_active(conn) {
-        return false;
-    }
     let Ok(first) = chrono::NaiveDate::parse_from_str(&format!("{}-01", month), "%Y-%m-%d") else { return false; };
     let (y, m) = (chrono::Datelike::year(&first), chrono::Datelike::month(&first));
     let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
@@ -240,6 +241,13 @@ fn subscription_error() -> String {
     "The subscription does not cover that month.".to_string()
 }
 
+/// The refusal for adding new records without a current subscription
+/// (correction Dec 17, item 6): a month an expired license once covered
+/// stays viewable, but nothing new posts into the books until renewal.
+fn subscription_inactive_error() -> String {
+    "The subscription is not active. Renew it to add new records.".to_string()
+}
+
 /// Post one expenditure entry with its line items. The subtotal of every
 /// line and the entry total are computed here, in integer kobo, so the
 /// client can never post an arithmetic that disagrees with the books.
@@ -253,6 +261,11 @@ pub fn expenditure_add_impl(conn: &mut Connection, payload: Value, token: String
             .map_err(|_| "Date posted must be YYYY-MM-DD".to_string())?;
         d
     };
+    // Correction Dec 17 (item 6): adding a new record needs a CURRENT
+    // subscription, even into a month an expired license once covered.
+    if !accounting_subscription_active(conn) {
+        return Err(subscription_inactive_error());
+    }
     // Correction item 2: a new expenditure posts only into a month the
     // subscription covers.
     let day_month: String = day.chars().take(7).collect();
@@ -436,6 +449,11 @@ pub fn credit_sale_add_impl(conn: &mut Connection, payload: Value, token: String
             .map_err(|_| "Date must be YYYY-MM-DD".to_string())?;
         d
     };
+    // Correction Dec 17 (item 6): adding a new record needs a CURRENT
+    // subscription, even into a month an expired license once covered.
+    if !accounting_subscription_active(conn) {
+        return Err(subscription_inactive_error());
+    }
     // Correction item 2: a credit sale posts only into a month the
     // subscription covers.
     let day_month: String = day.chars().take(7).collect();
@@ -1772,7 +1790,7 @@ mod subscription_tests {
     }
 
     #[test]
-    fn expired_license_locks_the_books() {
+    fn expired_license_keeps_its_covered_month_viewable() {
         let conn = open_in_memory().unwrap();
         let token = manager_session(&conn);
         let yesterday = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d")
@@ -1782,8 +1800,12 @@ mod subscription_tests {
             .to_string();
         add_license(&conn, "accounting", &yesterday);
         let gate = accounting_gate_impl(&conn, json!({}), token).unwrap();
+        // Correction Dec 17 (item 6): an expired license leaves the
+        // subscription inactive, but the month its period overlaps stays
+        // covered, so its documents stay viewable; only adding new records
+        // and uncovered months stay blocked.
         assert_eq!(gate["active"], json!(false));
-        assert_eq!(gate["currentCovered"], json!(false));
+        assert_eq!(gate["currentCovered"], json!(true));
     }
 
     #[test]

@@ -4,8 +4,9 @@
 //! HMAC-signed and verified offline; forged, tampered and expired codes are
 //! refused.
 
-use macsuite_core::accounting::{accounting_grace_today, accounting_last_covered_month, accounting_month_covered};
+use macsuite_core::accounting::{accounting_grace_today, accounting_last_covered_month, accounting_month_covered, credit_sale_add_impl, expenditure_add_impl, profit_and_loss_impl, sales_analysis_impl};
 use macsuite_core::db::{license_accept_impl, license_generate_impl, licenses_list_impl};
+use macsuite_core::desk::booking_create_impl;
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
 use serde_json::json;
@@ -211,4 +212,53 @@ fn the_grace_notice_fires_only_on_the_last_day() {
     let tomorrow = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap().succ_opt().unwrap().to_string();
     conn.execute("UPDATE licenses SET expires_at = ?1 WHERE id = 'lic-grace'", [tomorrow]).unwrap();
     assert!(!accounting_grace_today(&conn), "the warning holds until the last day");
+}
+
+// Benedict, Dec 17 (item 6): licensing softened to month-level. A month
+// an expired license once covered keeps its documents viewable; only
+// adding new records and uncovered months still need a current
+// subscription.
+#[test]
+fn an_expired_license_keeps_its_months_viewable_but_blocks_new_records() {
+    let mut conn = db();
+    seed(&conn);
+    // Accepted inside November, expired at November's end: the month is
+    // covered forever, the subscription is not active today.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-exp', 'MS2:accounting:2026-11-30:old', 'accounting', '2026-11-30', '2026-10-31T00:00:00Z', 'manager', '2026-11-05T09:00:00Z', 1)", []).unwrap();
+    assert!(accounting_month_covered(&conn, "2026-11"), "November stays covered after the license expired");
+    assert!(!accounting_month_covered(&conn, "2026-12"), "December was never covered");
+    // The covered month's documents open after the expiry...
+    let tok = session(&conn, "manager");
+    assert!(profit_and_loss_impl(&conn, json!({ "month": "2026-11" }), tok.clone()).is_ok(), "the covered month's profit and loss opens");
+    assert!(sales_analysis_impl(&conn, json!({ "month": "2026-11" }), tok.clone()).is_ok(), "the covered month's sales analysis opens");
+    // ...but nothing new posts into the books without a current subscription.
+    let err = expenditure_add_impl(&mut conn, json!({ "day": "2026-11-20" }), tok.clone()).unwrap_err();
+    assert!(err.contains("not active"), "the expenditure is refused with the renewal warning, got: {err}");
+    let err = credit_sale_add_impl(&mut conn, json!({ "organisation": "Test Corp", "day": "2026-11-20", "amountKobo": 5000 }), tok).unwrap_err();
+    assert!(err.contains("not active"), "the credit sale is refused with the renewal warning, got: {err}");
+}
+
+// Benedict, Dec 17 (item 7): the license gates bookings. No active
+// subscription, no new booking or reservation; an active license reopens
+// the desk.
+#[test]
+fn no_active_subscription_no_new_booking() {
+    let mut conn = db();
+    seed(&conn);
+    conn.execute("INSERT INTO room_types (id, name, rate_kobo) VALUES ('rt','Standard',20000)", []).unwrap();
+    conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r1','101','rt','ready')", []).unwrap();
+    let today = lagos_today_date();
+    let payload = json!({
+        "checkIn": today.to_string(),
+        "checkOut": today.succ_opt().unwrap().to_string(),
+        "rooms": [{ "roomId": "r1" }],
+        "guest": { "fullName": "Gate Guest" }
+    });
+    let tok = session(&conn, "manager");
+    let err = booking_create_impl(&mut conn, payload.clone(), tok.clone()).unwrap_err();
+    assert!(err.contains("subscription is not active"), "the booking is refused without an active subscription, got: {err}");
+    // An active license reopens the desk.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-live', 'MS2:accounting:', 'accounting', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
+    let ok = booking_create_impl(&mut conn, payload, tok).expect("the booking saves with an active subscription");
+    assert!(ok.is_object());
 }
