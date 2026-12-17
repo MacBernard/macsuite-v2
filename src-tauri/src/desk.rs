@@ -46,6 +46,11 @@ pub fn booking_check_out(db: tauri::State<Db>, id: String, token: String) -> Cmd
     booking_check_out_impl(&mut conn, id, token)
 }
 #[tauri::command]
+pub fn booking_no_show(db: tauri::State<Db>, id: String, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    booking_no_show_impl(&mut conn, id, token)
+}
+#[tauri::command]
 pub fn desk_autoclose(db: tauri::State<Db>) -> CmdResult<Value> {
     let mut conn = db.0.lock().unwrap();
     desk_autoclose_impl(&mut conn)
