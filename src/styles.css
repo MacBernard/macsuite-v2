@@ -128,6 +128,20 @@ body { margin: 0; -webkit-font-smoothing: antialiased; }
 }
 .print-sheet-landscape { page: posreport-landscape; }
 
+/* ---- The letterhead template system (Benedict, Dec 18 2026) --------------
+   The chosen design's page furniture sits behind the sheet's content: the
+   client's logo watermark, the side-bar strip, the page frame and the
+   footer band. Printing keeps their colour; browsers otherwise strip
+   background colour on the way to paper. */
+.print-sheet { position: relative; }
+.print-sheet > .lh-watermark, .print-sheet > .lh-edge, .print-sheet > .lh-frame, .print-sheet > .lh-footer-band { z-index: 0; }
+.print-sheet > *:not(.lh-watermark):not(.lh-edge):not(.lh-frame):not(.lh-footer-band) { position: relative; z-index: 1; }
+.lh-watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.lh-watermark img { max-width: 62%; max-height: 62%; opacity: 0.06; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lh-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lh-frame { position: absolute; inset: 8px; border: 2px solid; pointer-events: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lh-footer-band { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 9px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
 /* ---- Housekeeping view-only gate (correction list #4 item 1) --------------
    On a Housekeeping sign-in every screen but the housekeeping tab renders
    view-only: buttons, inputs and selects refuse the pointer, so nothing

@@ -256,9 +256,37 @@ await step("diagnostics under settings", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b14\\b", "i").test(body)) throw new Error("database schema version is not 14");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b15\\b", "i").test(body)) throw new Error("database schema version is not 15");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
+});
+
+// ---- Benedict, Dec 18 2026: the letterhead template system. Settings
+// carries the design gallery; the chosen design leads every printed and
+// emailed document. The walk switches the design, saves it, and proves a
+// real sheet renders with it. ----
+await step("letterhead: the chosen template leads every document", async () => {
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Letterhead" }).first().waitFor({ state: "visible", timeout: 15000 });
+  await page.waitForTimeout(900);
+  await shot("letterhead-panel");
+  await page.getByRole("button", { name: /Serif double rule/ }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save letterhead" }).first().click();
+  await page.waitForTimeout(1000);
+  const body = await page.locator("body").innerText();
+  if (!/letterhead saved/i.test(body)) throw new Error("the letterhead choice did not save");
+  // A real document: the KPIs analysis sheet must lead with the chosen design.
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("button", { name: "KPIs" }).first().click();
+  await page.waitForTimeout(1400);
+  await page.getByRole("button", { name: "Print report" }).first().click();
+  await page.waitForTimeout(1600);
+  const marked = await page.locator('[data-lh="serif-double"]').count();
+  if (marked < 1) throw new Error("the printed sheet does not carry the chosen letterhead design");
+  await shot("letterhead-on-sheet");
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await page.waitForTimeout(400);
 });
 
 // ---- Benedict, Dec 17: the license gates bookings. No active

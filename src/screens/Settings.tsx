@@ -6,6 +6,9 @@
 import { useEffect, useState } from "react";
 import { feedConfigGet, feedConfigSave, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
+import Letterhead from "../components/Letterhead";
+import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE } from "../lib/letterheadTemplates";
+import { extractPrimaryColor } from "../lib/logoColor";
 import { DiagnosticsPanels } from "./Diagnostics";
 import { canManageHotel } from "../lib/roles";
 import { Button } from "../components/ui/button";
@@ -37,6 +40,11 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const canDiagnostics = role === "Administrator" || role === "Manager" || role === "Developer";
   const [brand, setBrand] = useState(profile?.paletteBrand ?? "#1E5B3F");
   const [accent, setAccent] = useState(profile?.paletteAccent ?? "#B8892B");
+  // The letterhead template system (Benedict, Dec 18 2026): the design the
+  // client chose, its accent line colour and the watermark switch.
+  const [lhTemplate, setLhTemplate] = useState(profile?.lhTemplate ?? DEFAULT_LETTERHEAD_TEMPLATE);
+  const [lhAccentHex, setLhAccentHex] = useState(profile?.lhAccent || profile?.paletteAccent || "#B8892B");
+  const [lhWm, setLhWm] = useState((profile?.lhWatermark ?? 1) === 1);
   const [feat, setFeat] = useState<Profile["features"]>({
     accommodation: false, bar: false, restaurant: false, laundry: false, smartDoors: false,
   });
@@ -53,6 +61,9 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
     if (!profile) return;
     setBrand(profile.paletteBrand);
     setAccent(profile.paletteAccent);
+    setLhTemplate(profile.lhTemplate ?? DEFAULT_LETTERHEAD_TEMPLATE);
+    setLhAccentHex(profile.lhAccent || profile.paletteAccent);
+    setLhWm((profile.lhWatermark ?? 1) === 1);
     setFeat({ ...profile.features });
   }, [profile]);
 
@@ -87,6 +98,30 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
       await settingsUpdate({ paletteBrand: brand.trim(), paletteAccent: accent.trim() });
       if (profile) onSaved({ ...profile, paletteBrand: brand.trim(), paletteAccent: accent.trim() });
       setNote("Branding saved. The colours apply across the app.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  const saveLetterhead = async () => {
+    if (!hexOk(lhAccentHex)) { setError("The accent colour must be a hex value, like #1F3B2C."); return; }
+    setBusy("lh"); setError(""); setNote("");
+    try {
+      await settingsUpdate({ letterheadTemplate: lhTemplate, letterheadAccent: lhAccentHex.trim(), letterheadWatermark: lhWm ? 1 : 0 });
+      if (profile) onSaved({ ...profile, lhTemplate, lhAccent: lhAccentHex.trim(), lhAccentManual: 1, lhWatermark: lhWm ? 1 : 0 });
+      setNote("Letterhead saved. Every document now leads with this design.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  // The accent line takes the logo's own primary colour, read off the image.
+  const autoFromLogo = async () => {
+    if (!profile?.logoDataUrl) return;
+    setBusy("lh-auto"); setError(""); setNote("");
+    try {
+      const colour = await extractPrimaryColor(profile.logoDataUrl);
+      if (!colour) { setNote("Could not read a colour from the logo; pick the accent by hand."); return; }
+      await settingsUpdate({ letterheadAccent: colour });
+      setLhAccentHex(colour);
+      if (profile) onSaved({ ...profile, lhAccent: colour, lhAccentManual: 1 });
+      setNote(`Accent set from the logo: ${colour}.`);
     } catch (e) { setError(String(e)); } finally { setBusy(""); }
   };
 
@@ -157,6 +192,46 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             <Field label="Accent colour"><input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} className="h-9 w-14 cursor-pointer rounded-[var(--radius-control)] border border-border bg-surface p-1" /></Field>
             <Field label="Accent (hex)"><Input value={accent} onChange={(e) => setAccent(e.target.value)} className="w-28" /></Field>
             <Button onClick={savePalette} disabled={busy === "palette"}>{busy === "palette" ? "Saving..." : "Save branding"}</Button>
+          </div>
+        </section>
+      )}
+
+      {manage && profile && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Letterhead</h2>
+          <p className="text-xs text-muted">The design every printed document, export and emailed copy leads with. The previews draw with this hotel's own details.</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {LETTERHEAD_TEMPLATES.map((t) => (
+              <button key={t.id} type="button" onClick={() => setLhTemplate(t.id)}
+                className={`rounded-[var(--radius-sm)] border p-2 text-left transition hover:bg-surface-2 ${lhTemplate === t.id ? "border-2 border-current" : "border-border"}`}
+                style={lhTemplate === t.id ? { borderColor: lhAccentHex } : undefined}>
+                <div className="relative h-28 overflow-hidden rounded-[var(--radius-sm)] border border-border bg-white">
+                  <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={{ transform: "scale(0.3)", width: "333.4%" }}>
+                    <div className="p-6">
+                      <Letterhead profile={{ ...profile, lhTemplate: t.id, lhWatermark: 0 }} documentTitle="Invoice" meta={[{ label: "Document no", value: "INV-0001" }]} />
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-1.5 text-xs font-semibold text-text">{t.name}{t.id === DEFAULT_LETTERHEAD_TEMPLATE && <span className="ml-1 font-normal text-muted">(default)</span>}</div>
+                <div className="text-[10px] leading-4 text-muted">{t.hint}</div>
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Accent line colour">
+              <input type="color" value={lhAccentHex} onChange={(e) => setLhAccentHex(e.target.value)} className="h-9 w-14 cursor-pointer rounded-[var(--radius-control)] border border-border bg-surface p-1" />
+            </Field>
+            <Field label="Accent (hex)">
+              <Input value={lhAccentHex} onChange={(e) => setLhAccentHex(e.target.value)} className="w-28" />
+            </Field>
+            <Button variant="ghost" onClick={autoFromLogo} disabled={busy === "lh-auto" || !profile.logoDataUrl}>
+              {busy === "lh-auto" ? "Reading..." : "Auto from logo"}
+            </Button>
+            <label className="flex items-center gap-2 text-xs text-text">
+              <input type="checkbox" checked={lhWm} onChange={(e) => setLhWm(e.target.checked)} />
+              Watermark the full sheets with the logo
+            </label>
+            <Button onClick={saveLetterhead} disabled={busy === "lh"}>{busy === "lh" ? "Saving..." : "Save letterhead"}</Button>
           </div>
         </section>
       )}

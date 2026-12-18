@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
 import { PRESETS, applyTheme, contrast, type Palette } from "../theme";
+import { extractFromCanvas } from "../lib/logoColor";
 
 const STEPS = ["Hotel identity", "Colours", "Features", "Rooms", "Starter menus", "Staff", "Finish"];
 
@@ -27,6 +28,9 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [bankAccountName, setBankAccountName] = useState("");
   const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [logo, setLogo] = useState("");
+  // The accent line colour, auto-read from the logo's primary colour
+  // (Benedict, Dec 18 2026); the admin can still pick it by hand later.
+  const [lhAccent, setLhAccent] = useState("");
   const logoInput = useRef<HTMLInputElement>(null);
   // The manager's signature and the hotel stamp are e-signature/e-stamp
   // images: uploaded at onboarding like the logo, stored on the profile.
@@ -57,7 +61,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   // the login portal and every document's letterhead. It is downscaled to at
   // most 512px on the long edge so terminals load it instantly and the
   // database row stays small; transparency survives because PNG is kept.
-  const pickImage = (file: File | undefined, label: string, apply: (dataUrl: string) => void) => {
+  const pickImage = (file: File | undefined, label: string, apply: (dataUrl: string) => void, onCanvas?: (canvas: HTMLCanvasElement) => void) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) { setError(`The ${label} must be an image file (PNG or JPG).`); return; }
     if (file.size > 4 * 1024 * 1024) { setError(`That image is too large. Choose a ${label} under 4 MB.`); return; }
@@ -74,6 +78,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
         const ctx = canvas.getContext("2d");
         if (!ctx) { setError("Could not read that image. Try a PNG or JPG."); return; }
         ctx.drawImage(img, 0, 0, w, h);
+        if (onCanvas) onCanvas(canvas);
         apply(canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.92));
         setError("");
       };
@@ -82,7 +87,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     };
     reader.readAsDataURL(file);
   };
-  const pickLogo = (file: File | undefined) => pickImage(file, "logo", setLogo);
+  const pickLogo = (file: File | undefined) => pickImage(file, "logo", setLogo, (c) => setLhAccent(extractFromCanvas(c) ?? ""));
 
   const ink = contrast(palette.brand, "#FFFFFF") >= contrast(palette.brand, "#111111") ? "#FFFFFF" : "#111111";
   const contrastRatio = contrast(palette.brand, ink);
@@ -147,7 +152,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     try {
       await completeSetup({
         profile: {
-          hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined,
+          hotelName, tagline, address, phone, email, logoDataUrl: logo || undefined, lhAccent: lhAccent || undefined,
           paletteBrand: palette.brand, paletteAccent: palette.accent, bankName, bankAccountName, bankAccountNumber,
           directorEmail: directorEmail.trim() || undefined,
           managerSignatureDataUrl: managerSignature || undefined,

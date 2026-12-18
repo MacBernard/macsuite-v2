@@ -119,6 +119,7 @@ export type Ok = { ok: boolean; id?: string; code?: string; matched?: boolean; e
 export type Profile = {
   hotelName: string; tagline: string; address: string; phone: string; email: string;
   logoDataUrl: string | null; paletteBrand: string; paletteAccent: string;
+  lhTemplate?: string; lhAccent?: string; lhAccentManual?: number; lhWatermark?: number;
   bankName: string; bankAccountName: string; bankAccountNumber: string; rcNumber?: string;
   directorEmail?: string; managerSignature?: string; hotelStamp?: string;
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };

@@ -13,7 +13,7 @@ use crate::reports::{item_qty_on_hand, today_lagos};
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "14";
+pub const SCHEMA_VERSION: &str = "15";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -102,6 +102,10 @@ CREATE TABLE IF NOT EXISTS hotel_profile (
   logo_data_url TEXT NOT NULL DEFAULT '',
   palette_brand TEXT NOT NULL DEFAULT '#1E5B3F',
   palette_accent TEXT NOT NULL DEFAULT '#B8892B',
+  lh_template TEXT NOT NULL DEFAULT 'classic',
+  lh_accent TEXT NOT NULL DEFAULT '',
+  lh_accent_manual INTEGER NOT NULL DEFAULT 0,
+  lh_watermark INTEGER NOT NULL DEFAULT 1,
   vat_rate REAL NOT NULL DEFAULT 0.075,
   discount_basis TEXT NOT NULL DEFAULT 'per_night',
   currency TEXT NOT NULL DEFAULT 'NGN',
@@ -527,6 +531,13 @@ impl Db {
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN director_email TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN manager_signature TEXT NOT NULL DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN hotel_stamp TEXT NOT NULL DEFAULT ''", []);
+        // The letterhead template system (Benedict, Dec 18 2026): the chosen
+        // design, its accent line colour and the watermark switch ride on
+        // the profile, so every document renders from the one choice.
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN lh_template TEXT NOT NULL DEFAULT 'classic'", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN lh_accent TEXT NOT NULL DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN lh_accent_manual INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN lh_watermark INTEGER NOT NULL DEFAULT 1", []);
         // The charges table gained created_at when the booking card, folio
         // and guest chart started ordering other charges by it. Databases
         // created before that do not have the column, so every card read
@@ -709,6 +720,10 @@ pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<V
     }
     let palette_brand = profile["paletteBrand"].as_str().unwrap_or("#1E5B3F").to_string();
     let palette_accent = profile["paletteAccent"].as_str().unwrap_or("#B8892B").to_string();
+    // The accent line colour, auto-read from the logo's primary colour at
+    // setup (Benedict, Dec 18 2026). An empty value keeps any colour already
+    // on the profile: editing the details never wipes the choice.
+    let lh_accent = profile["lhAccent"].as_str().unwrap_or("").to_string();
     let features = payload["features"].clone();
     let mut lock_vendor = payload["lockVendor"].as_str().unwrap_or("").to_string();
     let smart = features["smartDoors"].as_bool().unwrap_or(false);
@@ -724,10 +739,10 @@ pub fn setup_complete_impl(conn: &mut Connection, payload: Value) -> CmdResult<V
     let now = now_utc();
     let pid = uuid_v7();
     tx.execute(
-        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1, ?19, ?19, ?20)
-         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, bank_name=?10, bank_account_name=?11, bank_account_number=?12, rc_number=?13, director_email=?14, manager_signature=?15, hotel_stamp=?16, features=?17, lock_vendor=?18, setup_complete=1, updated_at=?19",
-        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent,
+        "INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, lh_template, lh_accent, lh_accent_manual, lh_watermark, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, features, lock_vendor, setup_complete, created_at, updated_at, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'classic', ?10, 0, 1, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, 1, ?20, ?20, ?21)
+         ON CONFLICT(id) DO UPDATE SET hotel_name=?2, tagline=?3, address=?4, phone=?5, email=?6, logo_data_url=?7, palette_brand=?8, palette_accent=?9, lh_accent = CASE WHEN ?10 != '' THEN ?10 ELSE lh_accent END, bank_name=?11, bank_account_name=?12, bank_account_number=?13, rc_number=?14, director_email=?15, manager_signature=?16, hotel_stamp=?17, features=?18, lock_vendor=?19, setup_complete=1, updated_at=?20",
+        params![pid, name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, lh_accent,
                 profile["bankName"].as_str().unwrap_or(""), profile["bankAccountName"].as_str().unwrap_or(""),
                 profile["bankAccountNumber"].as_str().unwrap_or(""), profile["rcNumber"].as_str().unwrap_or(""),
                 director_email, manager_signature, hotel_stamp,
@@ -904,7 +919,7 @@ pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdR
 
 pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, lh_template, lh_accent, lh_accent_manual, lh_watermark FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
@@ -924,7 +939,11 @@ pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
                 "rcNumber": r.get::<_, String>(13)?,
                 "directorEmail": r.get::<_, String>(14)?,
                 "managerSignature": r.get::<_, String>(15)?,
-                "hotelStamp": r.get::<_, String>(16)?
+                "hotelStamp": r.get::<_, String>(16)?,
+                "lhTemplate": r.get::<_, String>(18)?,
+                "lhAccent": r.get::<_, String>(19)?,
+                "lhAccentManual": r.get::<_, i64>(20)?,
+                "lhWatermark": r.get::<_, i64>(21)?
             }))
         },
     );
@@ -1181,10 +1200,29 @@ pub fn settings_update_impl(conn: &mut Connection, payload: Value, token: String
     let features = payload.get("features").filter(|v| v.is_object());
     let brand = payload["paletteBrand"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let accent = payload["paletteAccent"].as_str().map(str::trim).filter(|s| !s.is_empty());
-    if features.is_none() && brand.is_none() && accent.is_none() {
-        return Err("Nothing to update: send the module switches or a palette".into());
+    // The letterhead template system (Benedict, Dec 18 2026): the chosen
+    // design, its accent line colour and the watermark switch. The accent
+    // also records the manual flag, so a colour chosen by hand is marked.
+    let lh_template = payload["letterheadTemplate"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let lh_accent = payload["letterheadAccent"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let lh_watermark = match payload.get("letterheadWatermark") {
+        Some(v) if v.is_i64() && (*v == 0 || *v == 1) => Some(v.as_i64().unwrap()),
+        Some(_) => return Err("letterheadWatermark must be 0 or 1".into()),
+        None => None,
+    };
+    let letterhead = lh_template.is_some() || lh_accent.is_some() || lh_watermark.is_some();
+    if features.is_none() && brand.is_none() && accent.is_none() && !letterhead {
+        return Err("Nothing to update: send the module switches, a palette or the letterhead choice".into());
     }
-    for colour in [brand, accent].into_iter().flatten() {
+    if let Some(t) = lh_template {
+        let known = !t.is_empty()
+            && t.len() <= 40
+            && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !known {
+            return Err("That letterhead template id is not known".into());
+        }
+    }
+    for colour in [brand, accent, lh_accent].into_iter().flatten() {
         if !settings_palette_ok(colour) {
             return Err(format!("{} is not a colour; use a hex value like #1E5B3F", colour));
         }
@@ -1194,6 +1232,8 @@ pub fn settings_update_impl(conn: &mut Connection, payload: Value, token: String
         // Administrator's door (the Developer passes every gate).
         require_session(conn, &token, &[])?
     } else {
+        // Branding and the letterhead choice belong to the manager and
+        // above; the Developer passes every gate.
         require_session(conn, &token, &SETTINGS_BRAND_ROLES)?
     };
     let mut tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -1236,6 +1276,26 @@ pub fn settings_update_impl(conn: &mut Connection, payload: Value, token: String
             "settings",
             "branding",
             &format!("brand palette set to {} on {}", brand.unwrap_or(""), accent.unwrap_or("")),
+            None,
+            Some(&payload),
+        )?;
+    }
+    if letterhead {
+        tx.execute(
+            "UPDATE hotel_profile SET lh_template = COALESCE(?1, lh_template), lh_accent = COALESCE(?2, lh_accent), lh_accent_manual = CASE WHEN ?2 IS NULL THEN lh_accent_manual ELSE 1 END, lh_watermark = COALESCE(?3, lh_watermark), updated_at = ?4 WHERE id = (SELECT id FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1)",
+            params![lh_template, lh_accent, lh_watermark, now_utc()],
+        )
+        .map_err(|e| e.to_string())?;
+        audit(
+            &tx,
+            &actor,
+            "settings.update",
+            "settings",
+            "letterhead",
+            &format!(
+                "letterhead set: template {:?}, accent {:?}, watermark {:?}",
+                lh_template, lh_accent, lh_watermark
+            ),
             None,
             Some(&payload),
         )?;

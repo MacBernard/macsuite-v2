@@ -48,7 +48,7 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
 }
 
 export type ProfilePayload = {
-  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string; directorEmail?: string; managerSignatureDataUrl?: string; hotelStampDataUrl?: string };
+  profile: { hotelName: string; tagline?: string; address?: string; phone?: string; email?: string; logoDataUrl?: string; paletteBrand?: string; paletteAccent?: string; bankName?: string; bankAccountName?: string; bankAccountNumber?: string; directorEmail?: string; managerSignatureDataUrl?: string; hotelStampDataUrl?: string; lhAccent?: string };
   features: { accommodation: boolean; bar: boolean; restaurant: boolean; laundry: boolean; smartDoors: boolean };
   lockVendor: string; roomTypes?: { name: string; rateKobo: number }[];
   rooms?: { number: string; typeName: string }[]; staff?: { fullName: string; username: string; role: string }[];

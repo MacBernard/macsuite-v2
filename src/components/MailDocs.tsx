@@ -36,20 +36,53 @@ const DOC_NOS: Record<"folio" | "invoice" | "bill" | "receipt" | "proforma", (co
   proforma: (c) => `PRF-${c}`,
 };
 
+// The emailed copy leads with the same letterhead design the printed sheet
+// carries (Benedict, Dec 18 2026): the chosen template's arrangement, drawn
+// in the client's accent colour. Email clients strip style sheets, so every
+// rule here is inline; the watermark stays a print-only touch.
+function shellHeader(profile: Profile): { html: string; footerBand: boolean; accent: string; contacts: string } {
+  const accent = (profile.lhAccent && /^#[0-9a-fA-F]{3,8}$/.test(profile.lhAccent) ? profile.lhAccent : "") || profile.paletteAccent || "#B8892B";
+  const contacts = [profile.address, profile.phone, profile.email].filter(Boolean).map(esc).join(" \u00b7 ");
+  const name = esc(profile.hotelName || "");
+  const rc = profile.rcNumber ? `<div style="font-size:10px;color:#444444;margin-top:2px">RC No: ${esc(profile.rcNumber)}</div>` : "";
+  const logo = profile.logoDataUrl ? `<img src="${profile.logoDataUrl}" alt="" style="height:56px;width:56px;object-fit:contain;display:block"/>` : "";
+  const contactsRows = [profile.address, profile.phone, profile.email].filter(Boolean).map(esc).map((c) => `<div>${c}</div>`).join("");
+  const nameBlock = (align: string, size: number) =>
+    `<div style="text-align:${align}"><div style="font-size:${size}px;font-weight:600">${name}</div>${rc}<div style="font-size:11px;color:#444444;margin-top:3px">${contacts}</div></div>`;
+  const t = profile.lhTemplate || "classic";
+  switch (t) {
+    case "band-top":
+      return { html: `<div style="background:${accent};color:#FFFFFF;padding:14px 20px;display:flex;align-items:center;gap:12px">${profile.logoDataUrl ? `<span style="background:#FFFFFF;border-radius:4px;padding:3px"><img src="${profile.logoDataUrl}" alt="" style="height:40px;width:40px;object-fit:contain;display:block"/></span>` : ""}<div style="flex:1"><div style="font-size:20px;font-weight:700">${name}</div>${profile.rcNumber ? `<div style="font-size:10px;opacity:.85">RC No: ${esc(profile.rcNumber)}</div>` : ""}</div><div style="font-size:10px;text-align:right;line-height:1.5">${contactsRows}</div></div>`, footerBand: false, accent, contacts };
+    case "side-bar":
+      return { html: `<div style="display:flex;align-items:flex-start;gap:14px;border-left:8px solid ${accent};padding-left:14px">${logo}<div style="flex:1">${nameBlock("left", 20)}</div></div>`, footerBand: false, accent, contacts };
+    case "frame-box":
+      return { html: `<div style="border:2px solid ${accent};padding:12px 16px"><div style="display:flex;align-items:flex-start;gap:14px">${logo}<div style="flex:1">${nameBlock("right", 20)}</div></div></div>`, footerBand: false, accent, contacts };
+    case "footer-band":
+      return { html: `<div style="display:flex;align-items:center;gap:12px">${logo}<div style="font-size:20px;font-weight:600">${name}</div><div style="flex:1;text-align:right;font-size:11px;color:#444444">${contacts}</div></div><div style="border-bottom:1px solid ${accent};margin-top:10px"></div>`, footerBand: true, accent, contacts };
+    case "serif-double":
+    case "stacked-centered":
+      return { html: `<div style="text-align:center">${logo}<div style="font-size:22px;font-weight:600;margin-top:4px">${name}</div>${rc}<div style="font-size:11px;color:#444444;margin-top:3px">${contacts}</div><div style="border-bottom:4px solid ${accent};margin-top:10px"></div><div style="border-bottom:1px solid ${accent};margin-top:3px"></div></div>`, footerBand: false, accent, contacts };
+    case "mirror-right":
+    case "compact-left":
+    case "centered-right-logo":
+      return { html: `<div style="display:flex;align-items:flex-start;gap:14px;border-bottom:2px solid ${accent};padding-bottom:12px"><div style="flex:1">${nameBlock("center", 20)}</div>${logo}</div>`, footerBand: false, accent, contacts };
+    default:
+      // classic, badge-left-centered, split-block: logo left, text right.
+      return { html: `<div style="display:flex;align-items:flex-start;gap:14px;border-bottom:2px solid ${accent};padding-bottom:12px">${logo}<div style="flex:1">${nameBlock("right", 20)}</div></div>`, footerBand: false, accent, contacts };
+  }
+}
+
 function shell(profile: Profile, title: string, docNo: string, inner: string): string {
-  const brand = profile.paletteBrand || "#1E5B3F";
-  const accent = profile.paletteAccent || "#B8892B";
+  const { html: header, footerBand, accent, contacts } = shellHeader(profile);
+  const footBand = footerBand ? `<div style="background:${accent};color:#FFFFFF;font-size:10px;text-align:center;padding:8px 20px">${esc(contacts)}</div>` : "";
   return `<div style="font-family:Georgia,'Times New Roman',serif;background:#FFFFFF;max-width:720px;margin:0 auto;color:#111111;border:1px solid #DDDDDD">
-  <div style="background:${esc(brand)};color:#FFFFFF;padding:18px 28px;border-bottom:3px solid ${esc(accent)}">
-    <div style="font-size:22px;letter-spacing:1px">${esc(profile.hotelName || "")}</div>
-    ${profile.tagline ? `<div style="font-size:12px;opacity:.85">${esc(profile.tagline)}</div>` : ""}
-    <div style="font-size:11px;opacity:.8;margin-top:4px">${[profile.address, profile.phone, profile.email].filter(Boolean).map(esc).join(" · ")}</div>
-  </div>
+  ${header}
   <div style="padding:24px 28px">
     <div style="font-size:13px;font-weight:600;color:#666666;text-transform:uppercase;letter-spacing:2px;margin-bottom:12px">${esc(title)} · ${esc(docNo)}</div>
     ${inner}
     <div style="margin-top:24px;border-top:1px solid #DDDDDD;padding-top:10px;font-size:10px;color:#666666">Generated by MacSuite on ${esc(fmtDateTime(new Date().toISOString()))}. All rates are VAT-inclusive; VAT is extracted once from the folio total.</div>
   </div>
+  ${footBand}
 </div>`;
 }
 
