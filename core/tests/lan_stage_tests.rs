@@ -90,14 +90,19 @@ fn the_host_serves_the_shell_commands_over_http() {
     let token = login["token"].as_str().expect("a session token").to_string();
     assert!(!token.is_empty());
 
-    // Reads and gated writes answer exactly as the shell's path would.
-    let (_, rooms) = post(port, r#"{"cmd":"rooms_list","args":{}}"#);
+    // Reads and gated writes answer exactly as the shell's path would. A
+    // request without a session reaches only the pre-login commands; a
+    // signed-in session reads like the shell does.
+    let (_, stranger) = post(port, r#"{"cmd":"rooms_list","args":{}}"#);
+    assert_eq!(stranger["ok"].as_bool(), Some(false), "{stranger}");
+    assert!(stranger["error"].as_str().unwrap().contains("Sign in"), "{stranger}");
+    let (_, rooms) = post(port, &format!(r#"{{"cmd":"rooms_list","args":{{"token":"{token}"}}}}"#));
     assert_eq!(rooms["ok"].as_bool(), Some(true), "{rooms}");
     let (_, staff) = post(port, &format!(r#"{{"cmd":"staff_list","args":{{"token":"{token}"}}}}"#));
     assert_eq!(staff["ok"].as_bool(), Some(true), "{staff}");
     let (_, bad) = post(port, r#"{"cmd":"staff_list","args":{"token":"not-a-token"}}"#);
     assert_eq!(bad["ok"].as_bool(), Some(false), "{bad}");
-    assert!(bad["error"].as_str().unwrap().contains("Sign in again"), "{bad}");
+    assert!(bad["error"].as_str().unwrap().contains("Sign in"), "{bad}");
 
     // The unknown and the malformed are refused, never guessed.
     let (_, unknown) = post(port, r#"{"cmd":"nah","args":{}}"#);

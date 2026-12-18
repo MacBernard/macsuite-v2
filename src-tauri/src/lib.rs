@@ -169,7 +169,11 @@ pub fn run() {
             lan::lan_discover,
             lan::lan_client_connect,
             lan::lan_client_get,
-            lan::lan_join_code_get
+            lan::lan_join_code_get,
+            lan::lan_cloud_get,
+            lan::lan_cloud_set,
+            lan::lan_sync_run,
+            lan::lan_online_join
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");

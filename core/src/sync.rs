@@ -763,3 +763,54 @@ pub fn deferred_count(conn: &Connection) -> Result<i64, String> {
     conn.query_row("SELECT COUNT(*) FROM sync_deferred", [], |r| r.get(0))
         .map_err(|e| e.to_string())
 }
+
+/// A full snapshot of every replicated table as one batch: what a fresh
+/// peer applies to hold the hotel from nothing. Parents before children
+/// (the same order the apply pass walks), one upsert entry per live row;
+/// rows already soft-deleted do not travel. Rowids here are the seed's own
+/// counting, not outbox rowids: the peer takes its pull cursor from the
+/// hub's live cursor, which travels beside the batch.
+pub fn export_seed(conn: &Connection) -> Result<Value, String> {
+    let mut entries: Vec<Value> = Vec::new();
+    let mut rowid = 0i64;
+    for t in SYNC_TABLES {
+        let s = schema_for(conn, t)?;
+        let collist = s.cols.iter().map(|c| format!("\"{}\"", c.name)).collect::<Vec<_>>().join(", ");
+        let mut stmt = conn
+            .prepare(&format!("SELECT {} FROM \"{}\" WHERE deleted_at IS NULL", collist, t))
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let mut payload = Map::new();
+            payload.insert("__v".into(), json!(1));
+            for (i, c) in s.cols.iter().enumerate() {
+                let v = match row.get_ref(i).map_err(|e| e.to_string())? {
+                    rusqlite::types::ValueRef::Null => Value::Null,
+                    rusqlite::types::ValueRef::Integer(x) => json!(x),
+                    rusqlite::types::ValueRef::Real(x) => json!(x),
+                    rusqlite::types::ValueRef::Text(txt) => {
+                        Value::String(String::from_utf8_lossy(txt).into_owned())
+                    }
+                    rusqlite::types::ValueRef::Blob(_) => Value::Null,
+                };
+                payload.insert(c.name.clone(), v);
+            }
+            let ids: Vec<String> = s.pk.iter().map(|pk| as_text(payload.get(pk.as_str()))).collect();
+            rowid += 1;
+            entries.push(json!({
+                "rowid": rowid,
+                "entity": t,
+                "entityId": ids.join("|"),
+                "op": "upsert",
+                "payload": payload
+            }));
+        }
+    }
+    Ok(json!({
+        "nodeId": node_id(conn),
+        "sinceRowid": 0,
+        "maxRowid": rowid,
+        "seed": true,
+        "entries": entries
+    }))
+}

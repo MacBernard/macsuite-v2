@@ -186,6 +186,18 @@ export const lanClientConnect = async (payload: { addr: string; port?: number; h
 };
 export const lanClientGet = () => call<{ ok: boolean; client: LanClientRecord | null }>("lan_client_get");
 export const lanJoinCodeGet = () => call<{ ok: boolean; code: string; hotelName: string; port: number }>("lan_join_code_get");
+// Stage 3: online replication. A machine joined to the hotel's mirror
+// keeps a full local copy and pushes and pulls changes; the thin LAN
+// client from stage 2 keeps routing its commands to the host instead.
+export type LanSyncTarget = { ok: boolean; configured: boolean; url?: string; hasCode?: boolean; joined?: boolean; hotelName?: string; hotelId?: string };
+export type LanSyncStats = { ok: boolean; pushed: number; pulled: number; seeded: boolean; cursor: number; applied?: { applied?: number; skipped?: number; conflicts?: number; deferred?: number } };
+export const lanSyncTargetGet = () => call<LanSyncTarget>("lan_cloud_get");
+export const lanCloudSet = (payload: { url: string; joinCode?: string; clear?: boolean }) =>
+  call<{ ok: boolean; url?: string; cleared?: boolean }>("lan_cloud_set", { payload });
+export const lanSyncRun = (payload?: { url?: string; addr?: string; port?: number }) =>
+  call<LanSyncStats>("lan_sync_run", payload ?? {});
+export const lanOnlineJoin = (payload: { url?: string; addr?: string; port?: number; joinCode: string }) =>
+  call<{ ok: boolean; hotelName: string; hotelId: string; sync: LanSyncStats }>("lan_online_join", { payload });
 // Mail (correction list #6 items 2, 3): the SMTP settings the Administrator
 // saves and every send of a document or confirmation through that server.
 export const mailConfigGet = () => call<Record<string, unknown>>("mail_config_get");

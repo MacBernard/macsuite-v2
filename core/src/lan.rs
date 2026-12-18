@@ -35,6 +35,7 @@ use crate::feed;
 use crate::pos::*;
 use crate::reports::*;
 use crate::statistics::statistics_overview_impl;
+use crate::sync::{ack_pushed, apply_batch, apply_batch_relay, export_batch, export_seed, pull_since};
 
 /// The port the host serves on. Fixed, so a client only needs the host's
 /// address, never a port hunt (Benedict's spec: one tap, no questions).
@@ -306,6 +307,7 @@ pub fn dispatch(conn: &mut Connection, cmd: &str, args: &Value) -> CmdResult<Val
         // ---- lan: the switch read-only over the network; the switch itself
         // stays machine-local (see the module head). ----
         "lan_host_get" => lan_host_get_impl(conn, s(args, "token")?),
+        "lan_sync" => lan_sync_hub_impl(conn, args),
         other => Err(format!("Unknown command: {other}")),
     }
 }
@@ -441,17 +443,45 @@ pub fn lan_client_get_impl(conn: &Connection) -> CmdResult<Value> {
 /// only, so the core crate stays as light as stage 1 left it. HTTP/1.0
 /// keeps the reply a plain, non-chunked body.
 fn http_post_json(addr: &str, port: u16, path: &str, body: &Value, timeout: std::time::Duration) -> Result<Value, String> {
+    http_post_json_url(&format!("http://{addr}:{port}"), path, body, timeout)
+}
+
+/// The same one-POST client against a full base URL (the mirror's
+/// address, which may carry its own port or path). Plain http for now;
+/// https arrives with the hosted mirror stage.
+fn http_post_json_url(base: &str, path: &str, body: &Value, timeout: std::time::Duration) -> Result<Value, String> {
     use std::io::{Read as _, Write as _};
+    if base.trim().starts_with("https://") {
+        return Err("Secure https to the mirror arrives with the hosted mirror stage; use its http address for now.".into());
+    }
+    let b = base.trim().trim_end_matches('/');
+    let rest = b.strip_prefix("http://").unwrap_or(b);
+    let (hostport, prefix) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    if hostport.is_empty() {
+        return Err("The mirror's address needs a host, e.g. 192.168.1.20 or hotel.example.com:8080.".into());
+    }
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() => (
+            h.to_string(),
+            p.parse::<u16>()
+                .map_err(|_| "The port in the mirror's address is not a number.".to_string())?,
+        ),
+        _ => (hostport.to_string(), 80u16),
+    };
+    let full_path = format!("{prefix}{path}");
     let payload = body.to_string();
-    let mut stream = std::net::TcpStream::connect((addr, port)).map_err(|e| {
+    let mut stream = std::net::TcpStream::connect((host.as_str(), port)).map_err(|e| {
         format!(
-            "The host did not answer at {addr}:{port} ({e}). Check that the host computer is on, MacSuite is running there, and both computers are on the same network."
+            "The mirror did not answer at {b} ({e}). Check the address, and that the mirror is running."
         )
     })?;
     stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
     let request = format!(
-        "POST {path} HTTP/1.0\r\nHost: {addr}:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        "POST {full_path} HTTP/1.0\r\nHost: {hostport}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
         payload.len(),
         payload
     );
@@ -566,6 +596,338 @@ pub fn lan_discover(timeout_ms: u64) -> Vec<Value> {
     found
 }
 
+// ---- Stage 3: online replication over the same transport (Benedict,
+// Dec 18 2026). The change engine in crate::sync already turns every
+// business change into outbox entries and applies a peer's batch with
+// last-writer-wins. This stage is the transport and the onboarding's
+// online path: a machine joins the hotel's mirror by address, seeds a
+// full copy from a snapshot, then pushes and pulls changes in one round
+// trip, working offline between syncs. ----
+
+const LAN_CLOUD_META_KEY: &str = "lan_cloud";
+const SYNC_SEEDED_KEY: &str = "sync_seeded";
+
+/// This machine's replication target, or none: where its changes go and
+/// where its copy of the hotel comes from.
+pub fn lan_cloud_read(conn: &Connection) -> Value {
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        params![LAN_CLOUD_META_KEY],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+    .unwrap_or(Value::Null)
+}
+
+fn lan_cloud_write(conn: &Connection, record: &Value) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+        params![LAN_CLOUD_META_KEY, record.to_string()],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+fn normalize_base(url: &str) -> String {
+    let u = url.trim().trim_end_matches('/');
+    if u.contains("://") {
+        u.to_string()
+    } else {
+        format!("http://{u}")
+    }
+}
+
+/// Read the sync target's presence for the shell: before setup the wizard
+/// may ask; afterwards any signed-in role (every machine in an online
+/// hotel syncs, whatever the staff member's role). The join code itself
+/// never leaves the machine.
+pub fn lan_sync_target_get_impl(conn: &Connection, token: &str) -> CmdResult<Value> {
+    if !token.is_empty() {
+        session_viewer_role(conn, token)?;
+    } else {
+        let done: Option<i64> = conn
+            .query_row("SELECT 1 FROM hotel_profile WHERE setup_complete = 1 LIMIT 1", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if done.is_some() {
+            return Err("Sign in to see this machine's sync target.".into());
+        }
+    }
+    let cloud = lan_cloud_read(conn);
+    if cloud.is_null() {
+        return Ok(json!({ "ok": true, "configured": false }));
+    }
+    Ok(json!({
+        "ok": true,
+        "configured": true,
+        "url": cloud["url"].as_str().unwrap_or(""),
+        "hasCode": !cloud["code"].as_str().unwrap_or("").is_empty(),
+        "joined": cloud["joined"].as_bool().unwrap_or(false),
+        "hotelName": cloud["hotelName"].as_str().unwrap_or(""),
+        "hotelId": cloud["hotelId"].as_str().unwrap_or("")
+    }))
+}
+
+/// The Developer points this machine at the hotel's mirror, or clears it.
+/// A different address starts that mirror's sync history afresh.
+pub fn lan_cloud_set_impl(conn: &Connection, payload: Value, token: &str) -> CmdResult<Value> {
+    let role = session_viewer_role(conn, token)?;
+    if role != "Developer" {
+        return Err("Only the Developer changes the cloud mirror settings.".into());
+    }
+    if payload.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
+        conn.execute("DELETE FROM meta WHERE key = ?1", params![LAN_CLOUD_META_KEY])
+            .map_err(|e| e.to_string())?;
+        return Ok(json!({ "ok": true, "cleared": true }));
+    }
+    let url = payload["url"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("The mirror's address is required.")?;
+    let code = payload["joinCode"].as_str().unwrap_or("").trim().to_string();
+    let previous = lan_cloud_read(conn);
+    let mut record = json!({ "url": normalize_base(&url), "code": code, "joined": false });
+    if previous["url"].as_str() == Some(record["url"].as_str().unwrap_or("")) {
+        // Same mirror: keep its identity and its saved code.
+        if code.is_empty() {
+            record["code"] = previous["code"].clone();
+        }
+        record["joined"] = previous["joined"].clone();
+        record["hotelName"] = previous["hotelName"].clone();
+        record["hotelId"] = previous["hotelId"].clone();
+    } else {
+        let _ = conn.execute("DELETE FROM meta WHERE key = 'sync_seeded'", []);
+        let _ = conn.execute("DELETE FROM meta WHERE key LIKE 'sync_seen_%'", []);
+    }
+    lan_cloud_write(conn, &record)?;
+    Ok(json!({ "ok": true, "url": record["url"] }))
+}
+
+/// The mirror side of replication: a peer pushes its outbox batch and
+/// pulls everything it has not applied yet, in one request. Applied rows
+/// re-enter this node's outbox (the relay gate), so a change that arrives
+/// flows on to the mirror's other peers. The join code is the gate.
+pub fn lan_sync_hub_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
+    let given = args["joinCode"].as_str().unwrap_or("");
+    if !lan_join_code_matches(&lan_join_code(conn), given) {
+        return Err("That join code is not this hotel's; read it again on the host's screen.".into());
+    }
+    let peer = args["nodeId"].as_str().unwrap_or("").to_string();
+    let mut applied = json!({});
+    if let Some(batch) = args.get("push").filter(|b| b.is_object()) {
+        if batch["entries"].as_array().map(|e| !e.is_empty()).unwrap_or(false) {
+            applied = apply_batch_relay(conn, batch)?;
+        }
+    }
+    let acked = args["ackedUpTo"].as_i64().unwrap_or(0);
+    if acked > 0 && !peer.is_empty() {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![format!("sync_acked_{}", peer), acked.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let seed = args["seed"].as_bool().unwrap_or(false);
+    let since = args["sinceRowid"].as_i64().unwrap_or(0);
+    let mut batch = if seed {
+        export_seed(conn)?
+    } else {
+        export_batch(conn, since, 1000)?
+    };
+    // Do not echo a peer its own changes back: entries carrying the peer's
+    // node id as their origin are skipped on apply anyway, so they only
+    // burn the wire. The batch's cursor stays the highest rowid seen,
+    // echoed or kept, so nothing is asked for twice.
+    if !peer.is_empty() {
+        if let Some(entries) = batch["entries"].as_array_mut() {
+            entries.retain(|e| e["payload"]["origin_node"].as_str().map(|o| o != peer).unwrap_or(true));
+            let max_all = entries
+                .iter()
+                .filter_map(|e| e["rowid"].as_i64())
+                .max()
+                .unwrap_or(0)
+                .max(batch["maxRowid"].as_i64().unwrap_or(0))
+                .max(since);
+            batch["maxRowid"] = json!(max_all);
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "applied": applied,
+        "nodeId": node_id(conn),
+        "batch": batch,
+        "seed": seed
+    }))
+}
+
+/// The spoke side: push this node's outbox to its mirror, then pull and
+/// apply the mirror's batch for it, seeding the first time from a full
+/// snapshot so the machine holds the hotel and works offline between
+/// syncs. One round trip does both directions.
+pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
+    // Target: an explicit address wins (the join flow and the tests pass
+    // one), then the machine's stored mirror.
+    let explicit_url = args["url"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let explicit_addr = args["addr"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let (base, mut code) = if let Some(url) = explicit_url {
+        (normalize_base(&url), args["joinCode"].as_str().unwrap_or("").to_string())
+    } else if let Some(addr) = explicit_addr {
+        (
+            format!("http://{}:{}", addr, args["port"].as_u64().unwrap_or(LAN_PORT as u64)),
+            args["joinCode"].as_str().unwrap_or("").to_string(),
+        )
+    } else {
+        let cloud = lan_cloud_read(conn);
+        if cloud.is_null() {
+            return Err("No replication target is configured on this machine; join the hotel's host or mirror first.".into());
+        }
+        (cloud["url"].as_str().unwrap_or("").to_string(), cloud["code"].as_str().unwrap_or("").to_string())
+    };
+    if base.is_empty() {
+        return Err("The mirror's address is required.".into());
+    }
+    if code.is_empty() {
+        if let Some(cloud) = lan_cloud_read(conn).as_object() {
+            code = cloud["code"].as_str().unwrap_or("").to_string();
+        }
+    }
+    if code.is_empty() {
+        return Err("The mirror's join code is required; read it on the mirror machine's screen.".into());
+    }
+    let seeded: bool = conn
+        .query_row(
+            "SELECT 1 FROM meta WHERE key = ?1",
+            params![SYNC_SEEDED_KEY],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    let hub_node = args["nodeId"].as_str().unwrap_or("").to_string();
+    let cursor = if hub_node.is_empty() { 0 } else { pull_since(conn, &hub_node)? };
+    // The first pull with a mirror seeds the full copy; after that only
+    // the changes flow.
+    let seed = !seeded;
+    let push = export_batch(conn, 0, 1000)?;
+    let pushed_count = push["entries"].as_array().map(|e| e.len()).unwrap_or(0);
+    let pushed_max = push["maxRowid"].as_i64().unwrap_or(0);
+    let reply = http_post_json_url(
+        &base,
+        "/lan/sync",
+        &json!({ "cmd": "lan_sync", "args": {
+            "nodeId": node_id(conn),
+            "joinCode": code,
+            "push": push,
+            "ackedUpTo": cursor,
+            "sinceRowid": cursor,
+            "seed": seed
+        } }),
+        std::time::Duration::from_secs(20),
+    )?;
+    if reply["ok"] != json!(true) {
+        return Err(reply["error"].as_str().unwrap_or("The mirror refused the sync").to_string());
+    }
+    // The mirror accepted the push: retire those entries locally.
+    if pushed_max > 0 {
+        ack_pushed(conn, pushed_max)?;
+    }
+    let hub_node = reply["nodeId"].as_str().unwrap_or("").to_string();
+    let batch = reply["batch"].clone();
+    let entries = batch["entries"].as_array().map(|e| e.len()).unwrap_or(0);
+    if entries > 0 {
+        apply_batch(conn, &batch)?;
+    }
+    let new_cursor = if reply["seed"].as_bool().unwrap_or(false) {
+        reply["cursor"].as_i64().unwrap_or(0)
+    } else if entries > 0 {
+        batch["maxRowid"].as_i64().unwrap_or(cursor)
+    } else {
+        cursor
+    };
+    if !hub_node.is_empty() {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![format!("sync_seen_{}", hub_node), new_cursor.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if seed {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
+            params![SYNC_SEEDED_KEY],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(json!({
+        "ok": true,
+        "pushed": pushed_count,
+        "pulled": entries,
+        "seeded": seed,
+        "cursor": new_cursor,
+        "applied": reply["applied"]
+    }))
+}
+
+/// The online join: verify the hotel's mirror at an address with its join
+/// code, store it as this machine's replication target, and pull the seed
+/// so the machine holds the full hotel and works offline between syncs.
+pub fn lan_online_join_impl(conn: &Connection, payload: Value) -> CmdResult<Value> {
+    let url = payload["url"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|u| normalize_base(&u));
+    let (base, addr, port) = match url {
+        Some(u) => (u, String::new(), 0u16),
+        None => {
+            let addr = payload["addr"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or("The mirror's address is required.")?;
+            let port = payload["port"].as_u64().unwrap_or(LAN_PORT as u64) as u16;
+            (format!("http://{}:{}", addr, port), addr, port)
+        }
+    };
+    let code = payload["joinCode"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("The mirror's join code is required; read it on the mirror machine's screen.")?;
+    let hello = http_post_json_url(
+        &base,
+        "/lan/hello",
+        &json!({ "cmd": "lan_hello", "args": { "joinCode": code } }),
+        std::time::Duration::from_secs(10),
+    )?;
+    if hello["ok"] != json!(true) {
+        return Err(hello["error"].as_str().unwrap_or("The mirror refused the connection").to_string());
+    }
+    let mut record = json!({
+        "url": base,
+        "code": code,
+        "joined": true,
+        "hotelName": hello["hotelName"].as_str().unwrap_or(""),
+        "hotelId": hello["hotelId"].as_str().unwrap_or(""),
+        "joinedAt": now_utc()
+    });
+    if !addr.is_empty() {
+        record["addr"] = json!(addr);
+        record["port"] = json!(port);
+    }
+    // A different mirror than before starts its sync history afresh.
+    let previous = lan_cloud_read(conn);
+    if previous["url"].as_str().map(|u| u != base).unwrap_or(true) {
+        let _ = conn.execute("DELETE FROM meta WHERE key = 'sync_seeded'", []);
+        let _ = conn.execute("DELETE FROM meta WHERE key LIKE 'sync_seen_%'", []);
+    }
+    lan_cloud_write(conn, &record)?;
+    let sync = lan_sync_run_impl(conn, &json!({}))?;
+    Ok(json!({ "ok": true, "hotelName": record["hotelName"], "hotelId": record["hotelId"], "sync": sync }))
+}
+
 // ---- The HTTP host ----
 
 /// One listening host. `stop` takes it down cleanly; dropping it unblocks
@@ -663,6 +1025,18 @@ fn dispatch_locked(db: &Mutex<Connection>, cmd: &str, args: &Value) -> CmdResult
     let mut conn = db
         .lock()
         .map_err(|_| "The host\u{2019}s database is busy; try again in a moment".to_string())?;
+    // The network is not the shell: a request without a session reaches
+    // only what must work before anybody has signed in (the login itself,
+    // the wizard's reads, the sync handshake, which carries the join code
+    // instead). Everything else needs a real session token, so a stranger
+    // on the network cannot list the hotel's rooms or read its books.
+    let open = matches!(cmd, "login" | "get_state" | "prefs_get" | "profile_get" | "lan_sync")
+        || cmd.starts_with("setup");
+    let token = os(args, "token").unwrap_or_default();
+    let authed = !token.is_empty() && session_viewer_role(&conn, &token).is_ok();
+    if !open && !authed {
+        return Ok(json!({ "ok": false, "error": "Sign in to use this host." }));
+    }
     dispatch(&mut conn, cmd, args)
 }
 

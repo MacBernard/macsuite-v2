@@ -26,7 +26,7 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   // with the staff accounts that already live there. The online choice is
   // shown for what it is: dormant until the hotel subscribes and the
   // Developer configures hosting under Settings.
-  const [phase, setPhase] = useState<"choose" | "host" | "client">("choose");
+  const [phase, setPhase] = useState<"choose" | "host" | "client" | "online">("choose");
   const [joinCode, setJoinCode] = useState("");
 
   const [hotelName, setHotelName] = useState("");
@@ -211,6 +211,10 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
     return <ConnectToHost onDone={onDone} onBack={() => setPhase("choose")} />;
   }
 
+  if (phase === "online") {
+    return <ConnectToHost variant="cloud" onDone={onDone} onBack={() => setPhase("choose")} />;
+  }
+
   if (phase === "choose") {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-6">
@@ -248,10 +252,15 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
               </button>
             </div>
             <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface p-4">
-              <div className="text-sm font-semibold text-text">Online (cloud)</div>
-              <p className="mt-1 text-xs text-muted">
-                Online replication stays dormant until the hotel subscribes and the Developer configures hosting under Settings. When it arrives, the first computer registers the hotel to the cloud and every other computer joins with the same hotel id: the same one-setup rule, over the internet.
-              </p>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-semibold text-text">Online</div>
+                  <p className="mt-1 text-xs text-muted">
+                    This computer keeps a full copy of the hotel's data and keeps it level with the hotel's mirror over the internet, working offline between syncs. The hosted mirror service itself arrives with the next stage; the join below already speaks to it.
+                  </p>
+                </div>
+                <Button variant="ghost" onClick={() => setPhase("online")}>Join a mirror</Button>
+              </div>
             </div>
           </div>
         </div>

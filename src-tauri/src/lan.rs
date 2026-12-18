@@ -4,8 +4,9 @@
 //! this module only owns the switch.
 use crate::db::{CmdResult, Db};
 use macsuite_core::lan::{
-    lan_client_connect_impl, lan_client_get_impl, lan_discover, lan_host_get_impl, lan_host_set_impl,
-    lan_join_code_get_impl, start, LanServer, LAN_PORT,
+    lan_client_connect_impl, lan_client_get_impl, lan_cloud_set_impl, lan_discover, lan_host_get_impl,
+    lan_host_set_impl, lan_join_code_get_impl, lan_online_join_impl, lan_sync_run_impl,
+    lan_sync_target_get_impl, start, LanServer, LAN_PORT,
 };
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -88,4 +89,42 @@ pub fn lan_client_get(db: tauri::State<Db>) -> CmdResult<Value> {
 pub fn lan_join_code_get(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     lan_join_code_get_impl(&conn, &token)
+}
+
+// ---- Stage 3 (Benedict, Dec 18 2026): online replication over the same
+// transport. A machine joined to the hotel's mirror keeps a full local
+// copy and pushes and pulls changes; the thin LAN client from stage 2
+// keeps routing its commands instead. ----
+
+/// One push-and-pull with this machine's replication target (or the one
+/// given). Automatic while the app is open; the button in Settings runs it
+/// by hand.
+#[tauri::command]
+pub fn lan_sync_run(db: tauri::State<Db>, payload: Option<Value>) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    lan_sync_run_impl(&conn, &payload.unwrap_or_else(|| json!({})))
+}
+
+/// The online join: verify the hotel's mirror at an address with its join
+/// code, store it as this machine's target, and pull the seed.
+#[tauri::command]
+pub fn lan_online_join(db: tauri::State<Db>, payload: Value) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    lan_online_join_impl(&conn, payload)
+}
+
+/// This machine's sync target, or none. Readable by the wizard before
+/// setup and by any signed-in role afterwards; the join code never leaves
+/// the machine.
+#[tauri::command]
+pub fn lan_cloud_get(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    lan_sync_target_get_impl(&conn, &token)
+}
+
+/// The Developer points this machine at the hotel's mirror, or clears it.
+#[tauri::command]
+pub fn lan_cloud_set(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    lan_cloud_set_impl(&conn, payload, &token)
 }

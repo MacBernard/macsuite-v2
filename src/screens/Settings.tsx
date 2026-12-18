@@ -4,7 +4,7 @@
 // switches and the payment feed stay with the Administrator (the Developer
 // passes every gate). A normal user sees only their own profile.
 import { useEffect, useState } from "react";
-import { feedConfigGet, feedConfigSave, lanHostGet, lanHostSet, lanJoinCodeGet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
+import { feedConfigGet, feedConfigSave, lanCloudSet, lanHostGet, lanHostSet, lanJoinCodeGet, lanSyncRun, lanSyncTargetGet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
 import Letterhead from "../components/Letterhead";
 import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE } from "../lib/letterheadTemplates";
@@ -62,6 +62,13 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   // Stage 2: the hotel's join code, shown beside the switch so the admin
   // can read it out to a client machine without hunting for it.
   const [lanCode, setLanCode] = useState("");
+  // Stage 3 (Benedict, Dec 18 2026): the machine's replication target and
+  // the Developer's mirror address. Sync is automatic while the app is
+  // open; this panel shows it and offers a manual push-and-pull.
+  const [lanSyncCfg, setLanSyncCfg] = useState<{ configured: boolean; url?: string; hasCode?: boolean; joined?: boolean; hotelName?: string }>({ configured: false });
+  const [cloudUrl, setCloudUrl] = useState("");
+  const [cloudCode, setCloudCode] = useState("");
+  const [syncNote, setSyncNote] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -107,8 +114,39 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
       setLanPort((r as { port?: number }).port ?? 5177);
       setLanRunning(!!(r as { running?: boolean }).running);
       lanJoinCodeGet().then((c) => setLanCode((c as { code?: string }).code ?? "")).catch(() => {});
+      lanSyncTargetGet().then((t) => {
+        const c = t as { configured?: boolean; url?: string; hasCode?: boolean; joined?: boolean; hotelName?: string };
+        setLanSyncCfg({ configured: !!c.configured, url: c.url, hasCode: c.hasCode, joined: c.joined, hotelName: c.hotelName });
+        setCloudUrl(c.url ?? "");
+      }).catch(() => {});
     }).catch(() => { /* the panel just shows the stored state as off */ });
   }, [admin]);
+
+  // Stage 3: a manual push-and-pull with the machine's mirror.
+  const syncNow = async () => {
+    setBusy("sync"); setError(""); setNote(""); setSyncNote("");
+    try {
+      const r = (await lanSyncRun()) as { pushed?: number; pulled?: number; seeded?: boolean };
+      setSyncNote(r.seeded ? "Full copy pulled." : `Pushed ${r.pushed ?? 0}, pulled ${r.pulled ?? 0}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
+  // The Developer points this machine at the hotel's mirror.
+  const saveCloud = async () => {
+    setBusy("cloud"); setError(""); setNote("");
+    try {
+      await lanCloudSet({ url: cloudUrl.trim(), joinCode: cloudCode.trim() || undefined });
+      const t = (await lanSyncTargetGet()) as { configured?: boolean; url?: string; hasCode?: boolean; joined?: boolean; hotelName?: string };
+      setLanSyncCfg({ configured: !!t.configured, url: t.url, hasCode: t.hasCode, joined: t.joined, hotelName: t.hotelName });
+      setCloudCode("");
+      setNote("Mirror saved.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy("");
+  };
 
   const saveLan = async () => {
     setBusy("lan"); setError(""); setNote("");
@@ -360,6 +398,38 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
               <span className="text-xs text-muted" data-testid="lan-join-code">
                 Clients join with this code: <span className="font-mono font-semibold text-text">{lanCode}</span>
               </span>
+            )}
+          </div>
+          <div className="mt-3 border-t border-border pt-3">
+            <div className="text-sm font-semibold text-text">Online replication</div>
+            {lanSyncCfg.configured ? (
+              <>
+                <p className="mt-1 text-xs text-muted" data-testid="lan-sync-target">
+                  This machine keeps a full copy of the hotel's data, level with {lanSyncCfg.hotelName || lanSyncCfg.url}. Changes push and pull automatically while the app is open.
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <Button variant="ghost" onClick={syncNow} disabled={busy === "sync"}>{busy === "sync" ? "Syncing..." : "Sync now"}</Button>
+                  {syncNote && <span className="text-xs text-muted" data-testid="lan-sync-note">{syncNote}</span>}
+                </div>
+              </>
+            ) : (
+              <p className="mt-1 text-xs text-muted">
+                No replication target on this machine. In online mode it keeps a full copy of the hotel's data and keeps it level with the hotel's mirror, working offline between syncs.
+              </p>
+            )}
+            {role === "Developer" && (
+              <div className="mt-3 space-y-2 rounded-[var(--radius-control)] border border-border bg-surface p-3">
+                <div className="text-xs font-semibold text-text">Developer: the hotel's mirror address</div>
+                <Field label="Mirror address">
+                  <Input value={cloudUrl} onChange={(e) => setCloudUrl(e.target.value)} placeholder="e.g. 102.89.44.10:8080 or cactus.example.com" />
+                </Field>
+                <Field label="Mirror join code (leave empty to keep the saved one)">
+                  <Input value={cloudCode} onChange={(e) => setCloudCode(e.target.value)} placeholder="XXXX-XXXX" />
+                </Field>
+                <div className="flex gap-2">
+                  <Button onClick={saveCloud} disabled={busy === "cloud" || !cloudUrl.trim()}>{busy === "cloud" ? "Saving..." : "Save mirror"}</Button>
+                </div>
+              </div>
             )}
           </div>
         </section>

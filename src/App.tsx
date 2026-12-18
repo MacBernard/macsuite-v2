@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, lanTargetInit, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
+import { getState, lanSyncRun, lanSyncTargetGet, lanTargetInit, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
 import { canOpen, isServiceRole, landingNav } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
@@ -92,6 +92,27 @@ export default function App() {
       }
       setPhase("login");
     })();
+
+  // Stage 3 (Benedict, Dec 18 2026): on a machine joined to the hotel's
+  // mirror, keep the local copy level: one push-and-pull when the app
+  // opens, then every two minutes while it stays open. A quiet failure
+  // just waits for the next sync; nothing blocks the work in between.
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    lanSyncTargetGet()
+      .then((r) => {
+        if (!alive || !(r as { configured?: boolean }).configured) return;
+        const run = () => { if (alive) lanSyncRun().catch(() => {}); };
+        run();
+        timer = setInterval(run, 120000);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [phase]);
   }, []);
 
   // Once the hotel profile exists, its palette re-themes the whole shell; the
