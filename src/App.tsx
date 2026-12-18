@@ -26,9 +26,7 @@ import Administrator from "./screens/Administrator";
 import ServiceDashboard from "./screens/ServiceDashboard";
 import PosScreen from "./screens/PosScreen";
 import Organisation from "./screens/Organisation";
-import Discipline from "./screens/Discipline";
 import { Sidebar, type NavKey } from "./components/Sidebar";
-import Diagnostics from "./screens/Diagnostics";
 import ErrorBanner from "./components/ErrorBanner";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import HotelDetails from "./components/HotelDetails";
@@ -48,9 +46,7 @@ const TITLES: Record<NavKey, [string, string]> = {
   accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
   administrator: ["Administrator", "Staff accounts and access"],
   organisation: ["Organisation", "Corporate accounts and their discount rates"],
-  discipline: ["Discipline & tracking", "Staff conduct records and staff activity"],
   keycards: ["Keycards", "Smart keys issued, active and expired"],
-  diagnostics: ["Diagnostics", "Build, database and the last backend error"],
   restaurant: ["Restaurant", "Meals charged to stays, today and this month"],
   bar: ["Bar", "Drinks charged to stays, today and this month"],
   laundry: ["Laundry", "Wash and press services charged to stays, today and this month"],
@@ -258,9 +254,7 @@ export default function App() {
           {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
           {nav === "organisation" && <Organisation role={role} />}
 
-          {nav === "discipline" && <Discipline role={role} />}
           {nav === "keycards" && features.smartDoors && <Keycards />}
-          {nav === "diagnostics" && <Diagnostics />}
           {nav === "settings" && <SettingsScreen role={role} user={user} profile={profile} onOpenHotelDetails={() => setDetailsOpen(true)} onSaved={(p) => setProfile(p)} />}
           {nav === "restaurant" && <ServiceDashboard kind="restaurant" role={role} />}
           {nav === "bar" && <ServiceDashboard kind="bar" role={role} />}

@@ -13,7 +13,11 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function Diagnostics() {
+// Diagnostics (correction list #9 item 2, Benedict, Dec 18 2026): moved
+// under the header's Settings from its own sidebar tab, which was chalking
+// up ambiguity. The panels render inside Settings for the Administrator,
+// the Manager and the Developer, the same eyes that had the old tab.
+export function DiagnosticsPanels() {
   const [info, setInfo] = useState<DbInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [last, setLast] = useState<LastError | null>(getLastError());
@@ -32,7 +36,7 @@ export default function Diagnostics() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-4 p-6">
+    <div className="space-y-4">
       <div className="rounded-[var(--radius-card)] border border-border bg-surface p-5">
         <h3 className="text-sm font-semibold text-ink">Software</h3>
         <div className="mt-2">

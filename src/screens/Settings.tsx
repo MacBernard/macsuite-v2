@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { feedConfigGet, feedConfigSave, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
+import { DiagnosticsPanels } from "./Diagnostics";
 import { canManageHotel } from "../lib/roles";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
@@ -31,6 +32,9 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
 }) {
   const manage = canManageHotel(role);
   const admin = isAdmin(role);
+  // Correction list #9 item 2 (Benedict, Dec 18 2026): diagnostics lives
+  // here now, open to the same eyes the old sidebar tab had.
+  const canDiagnostics = role === "Administrator" || role === "Manager" || role === "Developer";
   const [brand, setBrand] = useState(profile?.paletteBrand ?? "#1E5B3F");
   const [accent, setAccent] = useState(profile?.paletteAccent ?? "#B8892B");
   const [feat, setFeat] = useState<Profile["features"]>({
@@ -216,6 +220,14 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             </Field>
             <Button onClick={saveMail} disabled={busy === "mail"}>{busy === "mail" ? "Saving..." : "Save mail server"}</Button>
           </div>
+        </section>
+      )}
+
+      {canDiagnostics && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Diagnostics</h2>
+          <p className="text-xs text-muted">The build, the database and the last backend error, moved here from its own tab (correction list #9 item 2, Dec 18 2026).</p>
+          <DiagnosticsPanels />
         </section>
       )}
 

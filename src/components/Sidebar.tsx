@@ -1,9 +1,9 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, FileWarning, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
+import { BedDouble, CalendarCheck2, Clock3, CreditCard, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 import { canOpen, isServiceRole } from "../lib/roles";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "discipline" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos" | "settings";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "keycards" | "restaurant" | "bar" | "laundry" | "pos" | "settings";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -17,10 +17,10 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "accounting", label: "Accounting", icon: Calculator },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "organisation", label: "Organisation", icon: Building2 },
-  // Discipline and tracking (correction list #4 item 10): management work.
-  { key: "discipline", label: "Discipline & tracking", icon: FileWarning },
-  { key: "keycards", label: "Keycards", icon: CreditCard },
-  { key: "diagnostics", label: "Diagnostics", icon: Activity }
+  // Correction list #9 items 1 and 2 (Benedict, Dec 18 2026): discipline
+  // moved under the Administrator's staff accounts and diagnostics under
+  // the header's Settings; neither keeps a sidebar tab.
+  { key: "keycards", label: "Keycards", icon: CreditCard }
 ];
 
 // Benedict's correction item 6 (Dec 16 2026): the Restaurant, Bar and

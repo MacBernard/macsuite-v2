@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { ROLE_RANK, canManageRooms } from "../lib/roles";
+import { DisciplinePanel } from "./Discipline";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 
 // Administrator (v1's Administration screen): the staff accounts, the rooms
@@ -48,6 +49,10 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState("Reception");
   const [editPassword, setEditPassword] = useState("");
+  // Correction list #9 item 1 (Benedict, Dec 18 2026): discipline and
+  // tracking live here, one drawer per staff account; the sidebar tab is
+  // gone. Everyone who can open Administration (manager and above) can use it.
+  const [disciplineFor, setDisciplineFor] = useState<StaffRow | null>(null);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   // Stage 3a: the deployment settings, visible on this screen to the
   // Developer only. The mode the onboarding wizard chose shows here too, so
@@ -443,6 +448,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
               <Td><Badge tone={r.role === "Administrator" || r.role === "Manager" ? "occupied" : "reserved"}>{r.role}</Badge></Td>
               <Td>
                 <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openEdit(r)}>Edit</button>
+                <button className="ml-3 text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => setDisciplineFor(r)}>Discipline</button>
               </Td>
             </tr>
           ))}
@@ -840,6 +846,18 @@ export default function Administrator({ role, onOpenHotelDetails }: {
             </div>
           ) : null}
         </div>
+      </Drawer>
+
+      <Drawer
+        open={!!disciplineFor}
+        onOpenChange={(o) => { if (!o) setDisciplineFor(null); }}
+        title="Discipline & tracking"
+        subtitle={disciplineFor ? `${disciplineFor.fullName} · ${disciplineFor.role}` : ""}
+        width="max-w-2xl"
+      >
+        {disciplineFor ? (
+          <DisciplinePanel target={{ username: disciplineFor.username, fullName: disciplineFor.fullName }} />
+        ) : null}
       </Drawer>
     </div>
   );

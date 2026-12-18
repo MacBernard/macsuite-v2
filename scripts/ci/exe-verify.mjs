@@ -1,6 +1,6 @@
 // Real-exe verification driver (Benedict's standard, Dec 15 2026).
 // Connects to the running macsuite.exe (WebView2 remote debugging) and
-// drives the real window end to end: setup wizard, sign-in, Diagnostics,
+// drives the real window end to end: setup wizard, sign-in, the Settings
 // a booking created in the UI, check-in, a posted charge, a recorded
 // payment, and the guest documents. Every step screenshots the real
 // window; any failure fails the run, so a feature is never reported done
@@ -239,22 +239,24 @@ await step("deployment: developer seed present, administrator sees no deployment
   await shot("30-admin-no-deployment-card");
 });
 
-// ---- Diagnostics: build number, database version, last error ----
-await step("diagnostics page", async () => {
+// ---- Diagnostics: build number, database version, last error. Correction
+// list #9 item 2 (Benedict, Dec 18 2026): diagnostics moved under the
+// header's Settings; the sidebar tab is gone. ----
+await step("diagnostics under settings", async () => {
   // The prefs fix: switching the theme saves per user through prefs_set,
   // which used to fail with "invalid args `username`" (Benedict's Dec 15
-  // screenshot). Click Dark mode, then read the diagnostics page: the last
-  // backend error must stay empty.
+  // screenshot). Click Dark mode, then read the diagnostics section: the
+  // last backend error must stay empty.
   await page.getByRole("button", { name: "Dark mode" }).first().click();
   await page.waitForTimeout(600);
-  await page.getByText("Diagnostics", { exact: true }).first().click();
-  await page.getByText("Schema version").first().waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Diagnostics" }).first().waitFor({ state: "visible", timeout: 15000 });
   await page.waitForTimeout(800);
   await shot("diagnostics");
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b14\\b", "i").test(body)) throw new Error("database schema version is not 13");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b14\\b", "i").test(body)) throw new Error("database schema version is not 14");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
@@ -312,16 +314,29 @@ await step("statistics opens", async () => {
     throw new Error("the KPIs tab does not show the revenue and room performance tables");
 });
 
-// ---- Correction list #4 item 10: discipline and tracking open for the
-// manager, register starting empty and the tracking table listing staff. ----
-await step("discipline and tracking open", async () => {
-  await page.getByRole("button", { name: "Discipline & tracking", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Discipline" }).first().waitFor({ state: "visible", timeout: 8000 });
-  await page.waitForTimeout(700);
-  await shot("discipline-opens");
-  const body = await page.locator("body").innerText();
-  if (!/Staff tracking/i.test(body) || !/Record discipline/i.test(body))
-    throw new Error("the discipline screen does not show the register and the tracking table");
+// ---- Correction list #4 item 10, moved per correction list #9 item 1
+// (Benedict, Dec 18 2026): discipline lives under the Administrator's staff
+// accounts; each account carries a Discipline button whose drawer records
+// against that one member of staff, and the register starts empty. ----
+await step("discipline: per-user drawer under the administrator", async () => {
+  await page.getByRole("button", { name: "Administrator", exact: true }).first().click();
+  await page.getByText("Full name", { exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Discipline", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Discipline & tracking" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(600);
+  await shot("discipline-drawer");
+  await page.getByRole("button", { name: "Record discipline" }).first().click();
+  await page.getByText("What happened", { exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.locator("textarea").first().fill("CI commendation: handled the front desk well");
+  await page.getByRole("button", { name: "Save record" }).first().click();
+  await page.waitForTimeout(1500);
+  const drawerBody = await page.locator("body").innerText();
+  if (!/CI commendation: handled the front desk well/.test(drawerBody))
+    throw new Error("the discipline drawer does not show the record just saved");
+  await shot("discipline-recorded");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
 });
 
 await step("license acceptance", async () => {
@@ -461,7 +476,9 @@ await step("new booking", async () => {
   // (run 49558772652, FAIL new booking).
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
-  await page.getByText("Diagnostics", { exact: true }).first().click();
+  // Diagnostics moved under Settings (correction list #9 item 2).
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Diagnostics" }).first().waitFor({ state: "visible", timeout: 15000 });
   await page.waitForTimeout(800);
   await shot("diag-after-save");
   // A saved reservation lists on the Reservations screen; open its card from there.
