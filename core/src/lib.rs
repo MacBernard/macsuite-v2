@@ -4,6 +4,7 @@
 //! that call into these modules live in src-tauri/src/.
 
 pub mod accounting;
+pub mod discipline;
 pub mod billing;
 pub mod db;
 pub mod desk;
@@ -11,6 +12,7 @@ pub mod feed;
 pub mod locks;
 pub mod pos;
 pub mod reports;
+pub mod statistics;
 pub mod sync;
 
 pub use db::*;

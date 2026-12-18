@@ -28,6 +28,7 @@ pub const SYNC_TABLES: &[&str] = &[
     "room_types",
     "rooms",
     "staff",
+    "staff_discipline",
     "orgs",
     "guests",
     "bookings",

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
 
-pub const SCHEMA_VERSION: &str = "13";
+pub const SCHEMA_VERSION: &str = "14";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
 
 // The hotel's own clock: every date the back end produces ("today" on the
@@ -363,6 +363,20 @@ CREATE TABLE IF NOT EXISTS inbox_payments (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_inbox_provider_txn ON inbox_payments(provider, provider_txn_id);
 CREATE INDEX IF NOT EXISTS ix_inbox_status ON inbox_payments(status);
+-- Discipline and tracking (correction list #4 item 10, Benedict, Dec 17
+-- 2026): the manager and above record commendations, queries, warnings and
+-- suspensions against a member of staff; resolving closes the record. The
+-- staff activity summary is computed from the audit trail, never stored.
+CREATE TABLE IF NOT EXISTS staff_discipline (
+  id TEXT PRIMARY KEY, staff_username TEXT NOT NULL, staff_name TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL, issued_on TEXT NOT NULL, recorded_by TEXT NOT NULL DEFAULT '',
+  recorded_by_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open', resolved_on TEXT NOT NULL DEFAULT '',
+  resolution_note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+  __SYNC
+);
+CREATE INDEX IF NOT EXISTS ix_discipline_staff ON staff_discipline(staff_username);
+CREATE INDEX IF NOT EXISTS ix_discipline_status ON staff_discipline(status);
 -- Sessions the backend itself issues at login. A state-changing command
 -- resolves who is acting from the token it issued, never from a username
 -- the frontend claims (addendum SEC-3; audit finding AUD-04).

@@ -293,6 +293,30 @@ await step("accounting opens without an active subscription", async () => {
 // tests); the CI login is a Manager, so this step proves acceptance on the
 // real exe: the code is typed in, the license activates, and the licenses
 // table shows the modules it activated. ----
+// ---- Correction list #4 item 11: the statistics module opens and shows
+// the month's analytics (the CI login is a Manager, who reads them). ----
+await step("statistics opens", async () => {
+  await page.getByRole("button", { name: "Statistics", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Statistics" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(700);
+  await shot("statistics-opens");
+  const body = await page.locator("body").innerText();
+  if (!/Revenue by department/i.test(body) || !/Room performance/i.test(body))
+    throw new Error("the statistics screen does not show the revenue and room performance tables");
+});
+
+// ---- Correction list #4 item 10: discipline and tracking open for the
+// manager, register starting empty and the tracking table listing staff. ----
+await step("discipline and tracking open", async () => {
+  await page.getByRole("button", { name: "Discipline & tracking", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Discipline" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(700);
+  await shot("discipline-opens");
+  const body = await page.locator("body").innerText();
+  if (!/Staff tracking/i.test(body) || !/Record discipline/i.test(body))
+    throw new Error("the discipline screen does not show the register and the tracking table");
+});
+
 await step("license acceptance", async () => {
   await page.getByRole("button", { name: "Administrator" }).first().click();
   await page.getByRole("heading", { name: "Licensing" }).first().waitFor({ state: "visible", timeout: 10000 });

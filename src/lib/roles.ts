@@ -30,6 +30,12 @@ export const NAV_ROLES: Record<string, string[]> = {
   organisation: ["Administrator", "Manager", "Accountant", "Developer"],
   keycards: ALL,
   diagnostics: ["Administrator", "Manager", "Developer"],
+  // Statistics (correction list #4 item 11): management and accounting
+  // analytics; the backend's require_session holds the same list.
+  statistics: ["Administrator", "Manager", "Accountant", "Developer"],
+  // Discipline and tracking (correction list #4 item 10): recording and
+  // reading discipline is management work.
+  discipline: ["Administrator", "Manager", "Developer"],
   // The stock screen (correction list #5 item 7): the desk roles plus the
   // stock keeper, who works nothing but it.
   stock: ["Administrator", "Manager", "Developer", "Stock keeper"],

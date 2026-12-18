@@ -96,6 +96,14 @@ export const orgAdd = (payload: Record<string, unknown>) => call("org_add", { pa
 export const orgUpdate = (payload: Record<string, unknown>) => call("org_update", { payload });
 export const memoList = () => call("memo_list");
 export const memoSave = (body: string) => call("memo_save", { body });
+// Discipline and tracking (correction list #4 item 10): management records
+// and the audit-driven staff activity summary.
+export const disciplineAdd = (payload: Record<string, unknown>) => call("discipline_add", { payload });
+export const disciplineResolve = (payload: Record<string, unknown>) => call("discipline_resolve", { payload });
+export const disciplineList = () => call("discipline_list");
+export const staffActivity = (payload: Record<string, unknown>) => call("staff_activity", { payload });
+// Statistics (correction list #4 item 11): the house's operational analytics.
+export const statisticsOverview = (payload: Record<string, unknown>) => call("statistics_overview", { payload });
 
 export const guestsList = (query: string) => call("guests_list", { query });
 export const guestAdd = (payload: Record<string, unknown>) => call("guest_add", { payload });
