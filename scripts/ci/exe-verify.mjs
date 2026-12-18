@@ -604,6 +604,11 @@ await step("rack: a future reservation's arrival glows orange", async () => {
   const total = await page.locator('th[title="Reservation arrival"]').count();
   if ((await marked.count()) !== 1)
     throw new Error(`the rack date strip does not mark ${label} (${lagosPlus3}) as a reservation arrival; ${total} cells carry the arrival marker (screenshot rack-arrival-orange)`);
+  // Correction list #8 item 1: the month calendar glows on the same day.
+  const calCell = page.locator('button[title="Reservation arrival"]').filter({ hasText: String(d3.getUTCDate()) });
+  const calTotal = await calCell.count();
+  if (calTotal !== 1)
+    throw new Error(`the rack's month calendar does not mark ${label} (${lagosPlus3}) as a reservation arrival; ${calTotal} calendar cells carry the marker (screenshot rack-arrival-orange)`);
   await shot("rack-arrival-orange");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
@@ -2293,11 +2298,12 @@ await step("reports: daily sales and stock analysis open and the stock entry wri
   await page.getByRole("button", { name: "Close" }).first().click();
   await page.getByText("Stock analysis", { exact: true }).first().click();
   await page.getByText("Opening Stock", { exact: true }).first().waitFor({ timeout: 8000 });
-  const itemSel = page.locator("label", { hasText: "Item" }).first().locator("select");
-  await itemSel.selectOption({ index: 1 });
-  await fillField("Quantity", "5");
-  await page.getByRole("button", { name: "Record entry" }).first().click();
-  await page.getByText("Stock entry recorded", { exact: true }).first().waitFor({ timeout: 8000 });
+  // Correction list #8 item 2: the analysis reads only. The stock entry
+  // form left this screen; recording stock lives in the outlet tabs.
+  const analysisBody = await page.locator("body").innerText();
+  if (/Record a stock entry|Record entry/i.test(analysisBody))
+    throw new Error("the stock analysis still carries a stock entry form; analysis must read only (screenshot daily-stock-analysis)");
+  await page.getByText("Movements this day", { exact: true }).first().waitFor({ timeout: 8000 });
   await shot("daily-stock-analysis");
 }, 60000);
 

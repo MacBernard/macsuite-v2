@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { dailySalesAnalysis, stockAnalysis, stockEntryAdd, stockMovementsList } from "../api";
+import { dailySalesAnalysis, stockAnalysis, stockMovementsList } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -256,14 +256,7 @@ export function DailyStock({ profile }: { profile: Profile | null }) {
   const [doc, setDoc] = useState(false);
   const [moves, setMoves] = useState<Movement[] | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
-  // The stock entry form: the ledger feed behind the analysis.
-  const [entryItem, setEntryItem] = useState("");
-  const [entryDay, setEntryDay] = useState(todayStr());
-  const [entryQty, setEntryQty] = useState("");
-  const [entryReason, setEntryReason] = useState("new_stock");
-  const [entryNote, setEntryNote] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -284,17 +277,6 @@ export function DailyStock({ profile }: { profile: Profile | null }) {
     for (const t of r.tiers) if (!tierNames.includes(t.tier)) tierNames.push(t.tier);
   }
   tierNames.sort();
-
-  const saveEntry = async () => {
-    setError(""); setNotice("");
-    const qty = Number(entryQty.replace(/[^0-9-]/g, ""));
-    try {
-      await stockEntryAdd({ menuItemId: entryItem, day: entryDay, qty, reason: entryReason, note: entryNote.trim() });
-      setNotice("Stock entry recorded");
-      setEntryQty(""); setEntryNote("");
-      await load();
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
-  };
 
   const counters: [string, number][] = data ? [
     ["Low stock", data.counters.lowStock],
@@ -338,7 +320,6 @@ export function DailyStock({ profile }: { profile: Profile | null }) {
         <Button variant="ghost" onClick={() => setDoc(true)} disabled={!data}>Open document</Button>
       </div>
       {error ? <div className="border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">{error}</div> : null}
-      {notice ? <div className="border border-brand/40 bg-brand-soft px-3 py-2 text-sm text-brand">{notice}</div> : null}
       {data ? (
         <>
           <div className="flex flex-wrap gap-2">
@@ -369,31 +350,7 @@ export function DailyStock({ profile }: { profile: Profile | null }) {
               ))}
             </tbody>
           </DataTable>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
-              <div className="mb-3 text-sm font-semibold">Record a stock entry</div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Item">
-                  <Select value={entryItem} onChange={(e) => setEntryItem(e.target.value)}>
-                    <option value="">Pick an item…</option>
-                    {data.rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </Select>
-                </Field>
-                <Field label="Day"><Input type="date" value={entryDay} onChange={(e) => setEntryDay(e.target.value)} /></Field>
-                <Field label="Quantity"><Input value={entryQty} onChange={(e) => setEntryQty(e.target.value)} placeholder="e.g. 24" /></Field>
-                <Field label="Entry type">
-                  <Select value={entryReason} onChange={(e) => setEntryReason(e.target.value)}>
-                    <option value="opening">Opening stock</option>
-                    <option value="new_stock">New stock</option>
-                    <option value="exception">Exception</option>
-                    <option value="correction">Correction</option>
-                  </Select>
-                </Field>
-                <Field label="Note"><Input value={entryNote} onChange={(e) => setEntryNote(e.target.value)} placeholder="optional" /></Field>
-              </div>
-              <Button className="mt-3" onClick={saveEntry} disabled={!entryItem}>Record entry</Button>
-            </div>
-            <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
               <div className="mb-3 text-sm font-semibold">Movements this day</div>
               <DataTable>
                 <thead><tr><Th>Item</Th><Th>Type</Th><Th>Qty</Th><Th>Note</Th><Th>By</Th></tr></thead>
@@ -409,7 +366,6 @@ export function DailyStock({ profile }: { profile: Profile | null }) {
                 </tbody>
               </DataTable>
             </div>
-          </div>
         </>
       ) : null}
 

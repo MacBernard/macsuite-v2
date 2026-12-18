@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dashboardStats, rackGrid, roomSetState, memoList, memoSave } from "../api";
+import { bookingsList, dashboardStats, rackGrid, roomSetState, memoList, memoSave } from "../api";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { bookingExtend, bookingMove } from "../api";
@@ -104,6 +104,30 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
     if (m < 0) setCalY(calY - 1);
     if (m > 11) setCalY(calY + 1);
   };
+
+  // Correction list #8 item 1 (Benedict, Dec 18 2026): the month calendar
+  // carries the same orange arrival marks as the rack's date strip. The
+  // rack grid only spans the strip's days, so the card reads the displayed
+  // month's own bookings: a day glows when a reserved stay checks in on
+  // it, today or later, and the mark drops off once the arrival date has
+  // passed. Cancelled and past arrivals never light up.
+  const [monthArrivals, setMonthArrivals] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const first = `${calY}-${String(calM + 1).padStart(2, "0")}-01`;
+      const month = first.slice(0, 7);
+      try {
+        const rows = (await bookingsList("", first)) as { status: string; checkIn: string }[];
+        const s = new Set<string>();
+        for (const b of rows) {
+          if (b.status === "reserved" && b.checkIn.slice(0, 7) === month && b.checkIn >= today) s.add(b.checkIn);
+        }
+        if (live) setMonthArrivals(s);
+      } catch { if (live) setMonthArrivals(new Set()); }
+    })();
+    return () => { live = false; };
+  }, [calY, calM, today]);
 
   const load = async () => {
     setStats((await dashboardStats()) as DashboardStats);
@@ -579,8 +603,10 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
             <div className="grid grid-cols-7 gap-y-0.5 text-center text-xs">
               {calCells.map((iso, i) => iso === null ? <div key={"b" + i} /> : (
                 <button key={iso} onClick={() => setFocus(iso)}
-                  className={`tnum mx-auto w-7 rounded-full py-1 ${iso === focus ? "bg-brand font-semibold text-brand-ink" : iso === today ? "border border-brand font-semibold text-brand" : "text-text hover:bg-brand-soft"}`}>
+                  title={monthArrivals.has(iso) ? "Reservation arrival" : undefined}
+                  className={`tnum mx-auto w-7 rounded-full py-1 ${iso === focus ? "bg-brand font-semibold text-brand-ink" : iso === today ? "border border-brand font-semibold text-brand" : monthArrivals.has(iso) ? "bg-reserved/25 text-reserved hover:bg-reserved/35" : "text-text hover:bg-brand-soft"}`}>
                   {Number(iso.slice(8))}
+                  {monthArrivals.has(iso) && iso !== today && <span className="mx-auto mt-0.5 block h-1 w-1 rounded-full bg-reserved" aria-hidden="true" />}
                 </button>
               ))}
             </div>
