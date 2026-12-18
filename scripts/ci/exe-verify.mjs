@@ -925,10 +925,13 @@ await step("laundry services control", async () => {
     throw new Error("the added laundry service does not appear in the Laundry services list");
 });
 
-// ---- Correction list #5 item 7 (Benedict, Dec 17 2026): menu items carry
-// quantities derived from the stock ledger minus everything sold; the
-// manager adds stock straight on the menu management page, and the stock
-// screen issues stock in and out. ----
+// ---- Correction list #5 item 7 (Benedict, Dec 17 2026), extended by
+// correction list #7 items 3 and 4 (Benedict, Dec 18 2026): menu items
+// carry quantities derived from the stock ledger minus everything sold; the
+// manager adds stock on the Administrator screen, and every outlet manages
+// its own stock inside its tab, the standalone Stock tab gone, so the
+// issue out happens on the Restaurant tab with the movement history
+// underneath. ----
 await step("stock: quantities, stock in and issue out", async () => {
   await page.keyboard.press("Escape");
   const row = page.locator("tr", { hasText: "Jollof rice CI" }).first();
@@ -936,14 +939,15 @@ await step("stock: quantities, stock in and issue out", async () => {
   await fillField("Quantity", "20");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
   await waitRowContains(row, /(^|\D)20(\D|$)/);
-  await page.getByRole("button", { name: "Stock", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Stock", exact: true }).first().waitFor({ timeout: 8000 });
-  await page.waitForTimeout(800);
+  await page.getByText("Restaurant", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Restaurant", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(900);
   await shot("stock-quantities");
-  const stockRow = page.locator("tr", { hasText: "Jollof rice CI" }).first();
+  const menuSection = page.locator("section", { hasText: "Restaurant menu" }).first();
+  const stockRow = menuSection.locator("tr", { hasText: "Jollof rice CI" }).first();
   const beforeText = await stockRow.innerText();
   if (!/\b20\b/.test(beforeText))
-    throw new Error("the stock screen does not show the 20 units the ledger holds");
+    throw new Error("the Restaurant tab does not show the 20 units the ledger holds");
   await stockRow.getByRole("button", { name: "Issue out" }).first().click();
   await fillField("Quantity", "5");
   await page.getByRole("button", { name: "Save", exact: true }).last().click();

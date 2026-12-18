@@ -1,9 +1,9 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, FileWarning, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, TrendingUp, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, Boxes, type LucideIcon, ShoppingCart } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, FileWarning, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, TrendingUp, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 import { canOpen, isServiceRole } from "../lib/roles";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "statistics" | "administrator" | "organisation" | "discipline" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "stock" | "pos" | "settings";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "statistics" | "administrator" | "organisation" | "discipline" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos" | "settings";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -18,9 +18,6 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   // Statistics (correction list #4 item 11): the house's operational
   // analytics, opened to management and accounting by canOpen.
   { key: "statistics", label: "Statistics", icon: TrendingUp },
-  // The stock screen (correction list #5 item 7): the desk roles plus the
-  // stock keeper.
-  { key: "stock", label: "Stock", icon: Boxes },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "organisation", label: "Organisation", icon: Building2 },
   // Discipline and tracking (correction list #4 item 10): management work.

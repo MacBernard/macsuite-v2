@@ -36,9 +36,6 @@ export const NAV_ROLES: Record<string, string[]> = {
   // Discipline and tracking (correction list #4 item 10): recording and
   // reading discipline is management work.
   discipline: ["Administrator", "Manager", "Developer"],
-  // The stock screen (correction list #5 item 7): the desk roles plus the
-  // stock keeper, who works nothing but it.
-  stock: ["Administrator", "Manager", "Developer", "Stock keeper"],
   // The service dashboards sit with the price lists: the Administrator, the
   // Manager and the Developer (Benedict, Dec 16 2026, correction item 6);
   // since correction list #6 item 7 the storekeeper works each outlet's
@@ -68,11 +65,12 @@ export function isServiceRole(role: string): boolean {
 }
 
 // Where a fresh sign-in lands: the service roles straight onto the POS,
-// the stock keeper straight onto the stock screen (correction list #5
-// item 7), everyone else on the rack.
-export function landingNav(role: string): "pos" | "stock" | "rack" {
+// the stock keeper straight onto the Restaurant tab, where the outlets'
+// stock has lived since correction list #7 items 3 and 4 (Benedict, Dec 18
+// 2026) retired the standalone stock screen, everyone else on the rack.
+export function landingNav(role: string): "pos" | "restaurant" | "rack" {
   if (isServiceRole(role)) return "pos";
-  if (role === "Stock keeper") return "stock";
+  if (role === "Stock keeper") return "restaurant";
   return "rack";
 }
 
