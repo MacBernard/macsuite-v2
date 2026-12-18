@@ -19,6 +19,7 @@ chrono = "0.4"
 # the machine's offset.
 chrono-tz = "0.9"
 uuid = { version = "1", features = ["v7"] }
+tiny_http = "0.12"
 argon2 = "0.5"
 password-hash = { version = "0.5", features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["getrandom"] }

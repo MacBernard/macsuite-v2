@@ -6,12 +6,12 @@ use rand_core::OsRng;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::reports::{item_qty_on_hand, today_lagos};
 
 
-pub struct Db(pub Mutex<Connection>);
+pub struct Db(pub Arc<Mutex<Connection>>);
 
 pub const SCHEMA_VERSION: &str = "15";
 pub const APP_VERSION: &str = "MacSuite v2.0.0 (Foundation)";
@@ -478,7 +478,7 @@ impl Db {
         let mut conn = open_fresh_or_migrate(path)?;
         Db::prepare(&mut conn)?;
         ensure_a_manager(&conn)?;
-        Ok(Db(Mutex::new(conn)))
+        Ok(Db(Arc::new(Mutex::new(conn))))
     }
 
     /// Schema creation plus every in-place migration and meta row: the one

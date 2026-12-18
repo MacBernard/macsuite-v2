@@ -264,3 +264,30 @@ pub fn booking_code_in(narration: &str) -> Option<String> {
     }
     None
 }
+
+/// The demo feed's rows (the shell's poll, Benedict, Dec 17 2026): one
+/// credit per poll whose narration carries the newest open booking's code,
+/// so the auto-suggest and match flow can be walked end to end on any
+/// install. A fresh transaction id keeps the dedupe from swallowing the
+/// next poll. Lives here so the shell and the LAN host poll the same feed.
+pub fn demo_feed_rows(conn: &Connection) -> Vec<Value> {
+    let code: Option<String> = conn
+        .query_row(
+            "SELECT b.code FROM bookings b WHERE b.deleted_at IS NULL AND b.status != 'cancelled'
+             ORDER BY b.created_at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let narration = match &code {
+        Some(c) => format!("Demo credit - {c}"),
+        None => "Demo credit".to_string(),
+    };
+    vec![json!({
+        "txnId": format!("demo-{}", uuid::Uuid::now_v7()),
+        "source": "transfer",
+        "amountKobo": 250_000i64,
+        "occurredAt": crate::db::now_utc(),
+        "narration": narration,
+    })]
+}

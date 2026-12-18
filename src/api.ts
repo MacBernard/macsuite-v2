@@ -127,6 +127,14 @@ export const profileUpdate = (payload: Record<string, unknown>) => call("profile
 // Settings after onboarding (correction list #6 item 5): module switches and
 // the brand palette, saved from the header's Settings screen.
 export const settingsUpdate = (payload: Record<string, unknown>) => call("settings_update", { payload });
+
+// LAN host-and-client mode, stage 1 (Benedict, Dec 18 2026): the Settings
+// switch that turns this machine into the network's host. `running` is the
+// live answer (the port could be held by another program), so the panel
+// shows it, not just the stored switch.
+export type LanHostState = { ok: boolean; enabled: boolean; running: boolean; port: number };
+export const lanHostGet = () => call<LanHostState>("lan_host_get");
+export const lanHostSet = (on: boolean) => call<LanHostState>("lan_host_set", { on });
 // Mail (correction list #6 items 2, 3): the SMTP settings the Administrator
 // saves and every send of a document or confirmation through that server.
 export const mailConfigGet = () => call<Record<string, unknown>>("mail_config_get");

@@ -201,6 +201,15 @@ await step("setup: staff", async () => {
   await page.getByPlaceholder("Password").first().fill("ci-pass-1");
   await page.locator("select").first().selectOption("Manager");
   await shot("setup-staff");
+  // The lan step signs in as the Administrator; create that account here,
+  // where the wizard takes it (Benedict's LAN spec: the admin holds the
+  // host switch).
+  await page.getByRole("button", { name: "+ Staff account" }).first().click();
+  await page.getByPlaceholder("Full name").nth(1).fill("CI Administrator");
+  await page.getByPlaceholder("Username").nth(1).fill("admin");
+  await page.getByPlaceholder("Password").nth(1).fill("admin-ci-pass-1");
+  await page.locator("select").nth(1).selectOption("Administrator");
+  await shot("setup-staff-admin");
   await page.getByRole("button", { name: "Continue" }).first().click();
 });
 await step("setup: finish", async () => {
@@ -2489,6 +2498,51 @@ await step("reports: daily sales and stock analysis open and the stock entry wri
   await page.getByText("Movements this day", { exact: true }).first().waitFor({ timeout: 8000 });
   await shot("daily-stock-analysis");
 }, 60000);
+
+// ---- LAN host mode, stage 1 (Benedict, Dec 18 2026): the Settings
+// switch starts the host's HTTP service on the premises network, the
+// switch survives a restart, and the same command surface the shell calls
+// answers over HTTP under the same session and role gates. Runs last so
+// the administrator sign-in cannot disturb any earlier step's session. ----
+await step("lan host: the settings switch serves the hotel's data on the network", async () => {
+  // The switch belongs to the Administrator; sign in as the one setup created.
+  await page.keyboard.press("Escape");
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("admin");
+  await page.locator('input[type="password"]').first().fill("admin-ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Network (LAN)" }).first().waitFor({ state: "visible", timeout: 8000 });
+  const settingsBody = await page.locator("body").innerText();
+  if (!/Serving the hotel.s data on port/.test(settingsBody)) {
+    // Standalone today: choose Host and save. Idempotent: a repeat of the
+    // walk finds the switch already serving and skips the toggle.
+    await page.locator('input[name="lan-mode"]').nth(1).check();
+    await page.getByRole("button", { name: "Save network" }).first().click();
+    await page.getByText(/Serving the hotel.s data on port/).first().waitFor({ timeout: 10000 });
+  }
+  await shot("lan-host-serving");
+  // The network surface answers what the shell's own path answers: a real
+  // login issues a real backend session, a read answers, and a forged
+  // token is refused.
+  const ask = (cmd, args) => fetch("http://127.0.0.1:5177/cmd", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cmd, args }),
+  }).then((r) => r.json());
+  const login = await ask("login", { username: "admin", password: "admin-ci-pass-1" });
+  if (!login.ok || !login.token) throw new Error(`the host did not issue a session over HTTP: ${JSON.stringify(login)}`);
+  const rooms = await ask("rooms_list", {});
+  if (!rooms.ok) throw new Error(`rooms_list over HTTP failed: ${JSON.stringify(rooms)}`);
+  const staff = await ask("staff_list", { token: login.token });
+  if (!staff.ok) throw new Error(`staff_list over HTTP with the issued token failed: ${JSON.stringify(staff)}`);
+  const forged = await ask("staff_list", { token: "not-a-token" });
+  if (forged.ok) throw new Error(`a forged token must not pass over HTTP: ${JSON.stringify(forged)}`);
+  await shot("lan-host-http");
+}, 90000);
 
 const failed = results.filter((r) => r.startsWith("FAIL"));
 console.log("\n==== real-exe verification summary ====");

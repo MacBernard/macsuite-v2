@@ -212,33 +212,8 @@ pub fn feed_poll(db: tauri::State<Db>, token: String) -> crate::db::CmdResult<Va
     if provider != "mock" {
         return Err(format!("Live polling for {provider} arrives with the next stage; the demo feed is what polls today."));
     }
-    let rows = demo_feed_rows(&conn);
+    let rows = macsuite_core::feed::demo_feed_rows(&conn);
     feed_poll_impl(&mut conn, token, serde_json::json!({ "provider": provider, "rows": rows }))
-}
-/// One demo credit per poll. Its narration carries the newest open booking's
-/// code when there is one, so the auto-suggest and match flow can be walked
-/// end to end on any install; a fresh transaction id keeps the dedupe from
-/// swallowing the next poll.
-fn demo_feed_rows(conn: &rusqlite::Connection) -> Vec<Value> {
-    let code: Option<String> = conn
-        .query_row(
-            "SELECT b.code FROM bookings b WHERE b.deleted_at IS NULL AND b.status != 'cancelled'
-             ORDER BY b.created_at DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .ok();
-    let narration = match &code {
-        Some(c) => format!("Demo credit - {c}"),
-        None => "Demo credit".to_string(),
-    };
-    vec![serde_json::json!({
-        "txnId": format!("demo-{}", uuid::Uuid::now_v7()),
-        "source": "transfer",
-        "amountKobo": 250_000i64,
-        "occurredAt": macsuite_core::db::now_utc(),
-        "narration": narration,
-    })]
 }
 #[tauri::command]
 pub fn inbox_list(db: tauri::State<Db>, token: String) -> crate::db::CmdResult<Value> {

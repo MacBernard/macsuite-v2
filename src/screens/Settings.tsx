@@ -4,7 +4,7 @@
 // switches and the payment feed stay with the Administrator (the Developer
 // passes every gate). A normal user sees only their own profile.
 import { useEffect, useState } from "react";
-import { feedConfigGet, feedConfigSave, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
+import { feedConfigGet, feedConfigSave, lanHostGet, lanHostSet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
 import Letterhead from "../components/Letterhead";
 import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE } from "../lib/letterheadTemplates";
@@ -53,6 +53,12 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   // document and confirmation leaves through it.
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromName: "", secure: "starttls" });
   const [smtpMeta, setSmtpMeta] = useState<{ configured: boolean; hasPassword: boolean }>({ configured: false, hasPassword: false });
+  // LAN host mode, stage 1 (Benedict, Dec 18 2026): the radio pair he
+  // specified. Client mode arrives with stage 2 and stays disabled until
+  // then, shown so the shape is visible from day one.
+  const [lanMode, setLanMode] = useState<"standalone" | "host">("standalone");
+  const [lanPort, setLanPort] = useState(5177);
+  const [lanRunning, setLanRunning] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -90,6 +96,27 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
       }
     }).catch((e) => setError(String(e)));
   }, [admin]);
+
+  useEffect(() => {
+    if (!admin) return;
+    lanHostGet().then((r) => {
+      setLanMode((r as { enabled?: boolean }).enabled ? "host" : "standalone");
+      setLanPort((r as { port?: number }).port ?? 5177);
+      setLanRunning(!!(r as { running?: boolean }).running);
+    }).catch(() => { /* the panel just shows the stored state as off */ });
+  }, [admin]);
+
+  const saveLan = async () => {
+    setBusy("lan"); setError(""); setNote("");
+    try {
+      const r = await lanHostSet(lanMode === "host");
+      const res = r as { running?: boolean };
+      setLanRunning(!!res.running);
+      setNote(res.running
+        ? "This computer now serves the hotel\u2019s data on the premises network."
+        : "The network service is off. This computer keeps its own data.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
 
   const savePalette = async () => {
     if (!hexOk(brand) || !hexOk(accent)) { setError("Colours must be hex values, like #1E5B3F."); return; }
@@ -294,6 +321,37 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
               </Select>
             </Field>
             <Button onClick={saveMail} disabled={busy === "mail"}>{busy === "mail" ? "Saving..." : "Save mail server"}</Button>
+          </div>
+        </section>
+      )}
+
+      {admin && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Network (LAN)</h2>
+          <p className="text-xs text-muted">
+            One computer holds the hotel\u2019s data; the others reach it over the premises network. The host is the machine that already keeps the data. Client mode arrives with the next stage.
+          </p>
+          <div className="space-y-2">
+            <label className="flex items-start gap-2.5 text-sm text-text">
+              <input type="radio" name="lan-mode" checked={lanMode === "standalone"} onChange={() => setLanMode("standalone")} className="mt-0.5" />
+              <span><span className="font-medium">Standalone</span> <span className="text-xs text-muted">\u2014 this computer keeps its own data, as it always has</span></span>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-text">
+              <input type="radio" name="lan-mode" checked={lanMode === "host"} onChange={() => setLanMode("host")} className="mt-0.5" />
+              <span><span className="font-medium">Host</span> <span className="text-xs text-muted">\u2014 this computer holds the hotel\u2019s data and serves the network</span></span>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-muted">
+              <input type="radio" name="lan-mode" disabled className="mt-0.5" />
+              <span><span className="font-medium">Client</span> <span className="text-xs">\u2014 connects to the host (arrives with the next stage)</span></span>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={saveLan} disabled={busy === "lan"}>{busy === "lan" ? "Applying..." : "Save network"}</Button>
+            <span className="text-xs text-muted" data-testid="lan-status">
+              {lanRunning
+                ? `Serving the hotel\u2019s data on port ${lanPort}. Other computers reach this one; the first start may ask Windows for firewall permission once.`
+                : "Not serving. This computer keeps its own data."}
+            </span>
           </div>
         </section>
       )}

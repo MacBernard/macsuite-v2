@@ -9,6 +9,7 @@ pub mod billing;
 pub mod db;
 pub mod desk;
 pub mod feed;
+pub mod lan;
 pub mod locks;
 pub mod pos;
 pub mod reports;

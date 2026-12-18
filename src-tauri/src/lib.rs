@@ -1,7 +1,8 @@
 // billing and locks live in the macsuite-core crate (core/).
 mod accounting;
 mod db;
-pub mod desk;
+pub mod lan;
+mod desk;
 mod pos;
 mod scan;
 mod winstate;
@@ -16,6 +17,23 @@ pub fn run() {
             std::fs::create_dir_all(&dir).expect("cannot create app data dir");
             let database = db::Db::open(&dir.join("macsuite.db")).expect("cannot open database");
             app.manage(database);
+            // LAN host mode (stage 1): when the last session left the switch
+            // on, the server comes back up with the app.
+            app.manage(lan::LanState(Mutex::new(None)));
+            {
+                use tauri::State;
+                let db_state = app.state::<db::Db>();
+                let serving = {
+                    let conn = db_state.0.lock().unwrap();
+                    macsuite_core::lan::lan_host_enabled(&conn)
+                };
+                if serving {
+                    match macsuite_core::lan::start(db_state.0.clone(), macsuite_core::lan::LAN_PORT) {
+                        Ok(server) => { *app.state::<lan::LanState>().0.lock().unwrap() = Some(server); }
+                        Err(_) => { /* the port is held by something else; the panel reports it */ }
+                    }
+                }
+            }
             if let Some(window) = app.get_webview_window("main") {
                 winstate::restore(&window, &dir);
                 winstate::track(&window, dir);
@@ -145,7 +163,9 @@ pub fn run() {
             desk::booking_guest_link,
             desk::booking_guest_unlink,
             scan::scan_id_scanner_list,
-            scan::scan_id_scanner_capture
+            scan::scan_id_scanner_capture,
+            lan::lan_host_get,
+            lan::lan_host_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running MacSuite");
