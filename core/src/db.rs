@@ -940,10 +940,10 @@ pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
                 "directorEmail": r.get::<_, String>(14)?,
                 "managerSignature": r.get::<_, String>(15)?,
                 "hotelStamp": r.get::<_, String>(16)?,
-                "lhTemplate": r.get::<_, String>(18)?,
-                "lhAccent": r.get::<_, String>(19)?,
-                "lhAccentManual": r.get::<_, i64>(20)?,
-                "lhWatermark": r.get::<_, i64>(21)?
+                "lhTemplate": r.get::<_, String>(17)?,
+                "lhAccent": r.get::<_, String>(18)?,
+                "lhAccentManual": r.get::<_, i64>(19)?,
+                "lhWatermark": r.get::<_, i64>(20)?
             }))
         },
     );
