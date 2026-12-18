@@ -1958,6 +1958,79 @@ await step("service roles: bartender signs in on the POS, bar outlet only", asyn
   }
 }, 90000);
 
+// ---- Correction list #9 item 3, on the real exe: the service roles view
+// their own outlets' menus and touch nothing. The bartender reads the bar's
+// list, the waiter the restaurant's; no edit, no remove, no stock moves,
+// and each one sees only its own outlet's tab. ----
+await step("outlet menus: the service roles view the menu and touch nothing", async () => {
+  try {
+    // The bartender signs back in: the Bar tab is now theirs to view.
+    await page.locator('button[title="Exit"]').first().click();
+    await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+    await page.locator('input[autocomplete="username"]').first().fill("bartender1");
+    await page.locator('input[type="password"]').first().fill("bar-pass-1");
+    await page.getByRole("button", { name: "Sign in" }).first().click();
+    await page.getByText("POS").first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(800);
+    let nav = await page.locator("aside").first().innerText();
+    if (!nav.includes("Bar")) throw new Error("the bartender must now see the Bar tab (correction list #9 item 3)");
+    for (const hidden of ["Restaurant", "Laundry"]) {
+      if (nav.includes(hidden)) throw new Error(`a bartender must not see the ${hidden} tab`);
+    }
+    await page.getByRole("button", { name: "Bar", exact: true }).first().click();
+    await page.getByText("Bar menu").first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(600);
+    await shot("outlet-menus-bartender-view");
+    const barBody = await page.locator("body").innerText();
+    for (const banned of ["Stock in", "Issue out", "Add item"]) {
+      if (barBody.includes(banned)) throw new Error(`the bartender's bar view must not offer ${banned}`);
+    }
+    const barEdits = await page.getByRole("button", { name: "Edit", exact: true }).count();
+    if (barEdits !== 0) throw new Error("the bartender must see no Edit buttons on the bar menu");
+    const barRemoves = await page.getByRole("button", { name: "Remove", exact: true }).count();
+    if (barRemoves !== 0) throw new Error("the bartender must see no Remove buttons on the bar menu");
+    // The waiter signs in: the Restaurant tab, its menu visible, nothing to touch.
+    await page.locator('button[title="Exit"]').first().click();
+    await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+    await page.locator('input[autocomplete="username"]').first().fill("waiter1");
+    await page.locator('input[type="password"]').first().fill("waiter-pass-1");
+    await page.getByRole("button", { name: "Sign in" }).first().click();
+    await page.getByText("POS").first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(800);
+    nav = await page.locator("aside").first().innerText();
+    if (!nav.includes("Restaurant")) throw new Error("the waiter must now see the Restaurant tab (correction list #9 item 3)");
+    for (const hidden of ["Bar", "Laundry"]) {
+      if (nav.includes(hidden)) throw new Error(`a waiter must not see the ${hidden} tab`);
+    }
+    await page.getByRole("button", { name: "Restaurant", exact: true }).first().click();
+    await page.getByText("Restaurant menu").first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(600);
+    await shot("outlet-menus-waiter-view");
+    const restBody = await page.locator("body").innerText();
+    if (!restBody.includes("Jollof rice CI")) throw new Error("the waiter's restaurant menu view must list the real items");
+    for (const banned of ["Stock in", "Issue out", "Add item"]) {
+      if (restBody.includes(banned)) throw new Error(`the waiter's restaurant view must not offer ${banned}`);
+    }
+    const restEdits = await page.getByRole("button", { name: "Edit", exact: true }).count();
+    if (restEdits !== 0) throw new Error("the waiter must see no Edit buttons on the restaurant menu");
+    const restRemoves = await page.getByRole("button", { name: "Remove", exact: true }).count();
+    if (restRemoves !== 0) throw new Error("the waiter must see no Remove buttons on the restaurant menu");
+  } finally {
+    // The steps after this one read from the desk: restore the manager
+    // session even when this step fails, so one failure does not cascade.
+    try {
+      await page.locator('button[title="Exit"]').first().click();
+      await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+      await page.locator('input[autocomplete="username"]').first().fill("manager");
+      await page.locator('input[type="password"]').first().fill("ci-pass-1");
+      await page.getByRole("button", { name: "Sign in" }).first().click();
+      await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+      await page.waitForTimeout(800);
+      await shot("outlet-menus-manager-back");
+    } catch { /* best effort: the step's own failure is the one to report */ }
+  }
+}, 120000);
+
 // ---- The last-day grace notice (correction item 2; v1's
 // ShowGracePeriodNotice): a license expiring today pops the renewal
 // warning on the Accounting section. ----

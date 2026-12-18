@@ -36,10 +36,16 @@ export const NAV_ROLES: Record<string, string[]> = {
   // The service dashboards sit with the price lists: the Administrator, the
   // Manager and the Developer (Benedict, Dec 16 2026, correction item 6);
   // since correction list #6 item 7 the storekeeper works each outlet's
-  // menu inside its own tab too.
-  restaurant: ["Administrator", "Manager", "Developer", "Stock keeper"],
-  bar: ["Administrator", "Manager", "Developer", "Stock keeper"],
-  laundry: ["Administrator", "Manager", "Developer", "Stock keeper"],
+  // menu inside its own tab too. Correction list #9 item 3 (Benedict, Dec
+  // 18 2026): the service roles may now VIEW their own outlets' menus but
+  // never manage them — the waiter and the cashier read the restaurant's
+  // list, the cashier and the bartender the bar's, the laundry attendant
+  // the laundry's, matching each one's POS outlets. Menu and laundry
+  // writes stay with the stock keeper and above (canManageMenus and the
+  // backend's MENU_SERVICE_ROLES).
+  restaurant: ["Administrator", "Manager", "Developer", "Stock keeper", "Waiter", "Cashier"],
+  bar: ["Administrator", "Manager", "Developer", "Stock keeper", "Cashier", "Bartender"],
+  laundry: ["Administrator", "Manager", "Developer", "Stock keeper", "Laundry attendant"],
   // The point of sale: the people who run the hotel, the builder, and the
   // four service roles (correction list #4 item 2), who work nothing but it.
   pos: ["Administrator", "Manager", "Developer", "Waiter", "Cashier", "Bartender", "Laundry attendant"],
@@ -108,4 +114,12 @@ export function canManageRooms(role: string): boolean {
 // current, inside its own tab. The Developer passes every gate.
 export function canManageMenus(role: string): boolean {
   return role === "Administrator" || role === "Manager" || role === "Developer" || role === "Stock keeper";
+}
+
+// Stock in and issue out on the outlet tabs mirror the backend's stock
+// entry roles: the desk roles above, the storekeeper and the accountant.
+// The service roles view the menu and its stock levels but never move
+// stock (correction list #9 item 3, Benedict, Dec 18 2026).
+export function canStockEntry(role: string): boolean {
+  return role === "Administrator" || role === "Manager" || role === "Developer" || role === "Stock keeper" || role === "Accountant";
 }

@@ -8,7 +8,7 @@ import { DataTable, Td, Th } from "../components/ui/table";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
-import { canManageMenus } from "../lib/roles";
+import { canManageMenus, canStockEntry } from "../lib/roles";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 import { qtyToneClass } from "../lib/stock";
 
@@ -59,6 +59,10 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
   const isLaundry = kind === "laundry";
   const labels = LABELS[kind];
   const manage = canManageMenus(role);
+  // Correction list #9 item 3: the service roles see the stock levels but
+  // never move stock; stock in and issue out stay with the stock keeper
+  // and above (mirroring STOCK_ENTRY_ROLES).
+  const stockEntry = canStockEntry(role);
 
   // Management panel state (restaurant and bar share the menu commands with
   // the category fixed to this tab; laundry has its own three commands).
@@ -90,17 +94,21 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const s = (await chargesSummary(kind)) as Summary;
-      setSummary(s);
+      // Correction list #9 item 3: the summary cards, the stock ledger and
+      // the stock history stay with the stock keeper and above; the service
+      // roles view the menu only, so none of those reads fire for them.
+      setSummary(null);
+      setStockQty({});
+      setMovements([]);
+      if (stockEntry) {
+        setSummary((await chargesSummary(kind)) as Summary);
+      }
       setItems(
         isLaundry
           ? (((await laundryServicesList()) as ItemRow[]) ?? [])
           : ((((await menuItemsList()) as ItemRow[]) ?? []).filter((i) => i.category === kind)),
       );
-      if (isLaundry) {
-        setStockQty({});
-        setMovements([]);
-      } else {
+      if (stockEntry && !isLaundry) {
         const qtyRows = ((await stockQuantities()) as StockQtyRow[]) ?? [];
         setStockQty(Object.fromEntries(qtyRows.map((r) => [r.id, { qty: r.qty, tracked: r.tracked }])));
         setMovements(((await stockMovementsList({})) as MovementRow[]) ?? []);
@@ -111,7 +119,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
     } finally {
       setLoading(false);
     }
-  }, [kind, isLaundry]);
+  }, [kind, isLaundry, stockEntry]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -290,7 +298,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                   <Th>Item</Th>
                   {isLaundry ? <Th>Service</Th> : null}
                   {!isLaundry && manage ? <Th>Menu category</Th> : null}
-                  {!isLaundry ? <Th>In stock</Th> : null}
+                  {!isLaundry && stockEntry ? <Th>In stock</Th> : null}
                   <Th>Price</Th>
                   {manage ? <Th></Th> : null}
                 </tr>
@@ -301,15 +309,17 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                     <Td>{i.name}</Td>
                     {isLaundry ? <Td>{i.service}</Td> : null}
                     {!isLaundry && manage ? <Td>{i.menuCategory ? <span className="text-[11px] text-muted">{i.menuCategory}</span> : <span className="text-muted">—</span>}</Td> : null}
-                    {!isLaundry ? (
+                    {!isLaundry && stockEntry ? (
                       <Td>
                         <span className={stockQty[i.id]?.tracked ? qtyToneClass(stockQty[i.id].qty) : "text-muted"}>
                           {stockQty[i.id]?.tracked ? stockQty[i.id].qty : "—"}
                         </span>
-                        <div className="mt-1 flex gap-3">
-                          <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockDialog({ mode: "in", item: i }); setStockQtyField(""); setStockNote(""); }}>Stock in</button>
-                          <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockDialog({ mode: "out", item: i }); setStockQtyField(""); setStockNote(""); }}>Issue out</button>
-                        </div>
+                        {stockEntry ? (
+                          <div className="mt-1 flex gap-3">
+                            <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockDialog({ mode: "in", item: i }); setStockQtyField(""); setStockNote(""); }}>Stock in</button>
+                            <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => { setStockDialog({ mode: "out", item: i }); setStockQtyField(""); setStockNote(""); }}>Issue out</button>
+                          </div>
+                        ) : null}
                       </Td>
                     ) : null}
                     <Td>{naira(i.priceKobo)}</Td>
@@ -324,7 +334,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                   </tr>
                 ))}
                 {items.length === 0 ? (
-                  <tr><Td className="py-6 text-center text-muted" colSpan={manage ? (isLaundry ? 4 : 5) : (isLaundry ? 3 : 3)}>{labels.empty}</Td></tr>
+                  <tr><Td className="py-6 text-center text-muted" colSpan={manage ? (isLaundry ? 4 : 5) : (isLaundry ? 3 : 2)}>{labels.empty}</Td></tr>
                 ) : null}
               </tbody>
             </DataTable>
@@ -403,7 +413,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
             ) : null}
           </section>
 
-          {!isLaundry ? (
+          {!isLaundry && stockEntry ? (
             <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
               <div>
                 <h2 className="text-sm font-semibold text-text">Stock movements</h2>
