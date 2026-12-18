@@ -70,7 +70,7 @@ fn the_schema_carries_the_discipline_table() {
     let v: String = conn
         .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, "14");
+    assert_eq!(v, "15");
 }
 
 #[test]
