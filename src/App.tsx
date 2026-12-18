@@ -92,6 +92,7 @@ export default function App() {
       }
       setPhase("login");
     })();
+  }, []);
 
   // Stage 3 (Benedict, Dec 18 2026): on a machine joined to the hotel's
   // mirror, keep the local copy level: one push-and-pull when the app
@@ -113,7 +114,6 @@ export default function App() {
       if (timer) clearInterval(timer);
     };
   }, [phase]);
-  }, []);
 
   // Once the hotel profile exists, its palette re-themes the whole shell; the
   // user's light/dark choice comes from user_prefs (server-stored, per user).
