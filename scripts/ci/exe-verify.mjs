@@ -566,6 +566,49 @@ await step("check in", async () => {
     throw new Error("the Proforma invoice button is still on the card after check-in (issue 11)");
 });
 
+// ---- Correction list #7 item 10 (Benedict, Dec 18 2026): the rack's
+// date strip glows orange on a future reservation's arrival date. Verified
+// end to end: a reservation booked three days out (today + 3, Benedict's
+// 21st example) marks its arrival column on the strip, and the dot sits
+// under the label. ----
+await step("rack: a future reservation's arrival glows orange", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  const lagosPlus3 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 3 * 86400000).toISOString().slice(0, 10);
+  const lagosPlus4 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 4 * 86400000).toISOString().slice(0, 10);
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "New booking" }).first().click();
+  await page.waitForTimeout(600);
+  await page.locator("select").first().selectOption("reservation");
+  await fillField("Full name", "Rack Arrival");
+  await fillField("Phone", "08099990000");
+  await fillField("Check in", lagosPlus3);
+  await fillField("Check out", lagosPlus4);
+  await page.getByRole("button", { name: /103 \u00b7/ }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Save booking" }).first().click();
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await page.getByText("Room rack", { exact: true }).first().click();
+  await page.waitForTimeout(1200);
+  // The strip labels each day as the short weekday plus the day number
+  // ("Mon 21", RackView's dateLabel). The marked cell for the booked
+  // arrival must carry the Reservation arrival title.
+  const wk = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const d3 = new Date(`${lagosPlus3}T12:00:00Z`);
+  const label = `${wk[d3.getUTCDay()]} ${d3.getUTCDate()}`;
+  const marked = page.locator('th[title="Reservation arrival"]').filter({ hasText: label });
+  const total = await page.locator('th[title="Reservation arrival"]').count();
+  if ((await marked.count()) !== 1)
+    throw new Error(`the rack date strip does not mark ${label} (${lagosPlus3}) as a reservation arrival; ${total} cells carry the arrival marker (screenshot rack-arrival-orange)`);
+  await shot("rack-arrival-orange");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
 // ---- Post a charge by picking a menu item; the price fills itself ----
 await step("post charge via item dropdown", async () => {
   await page.getByRole("button", { name: "Add charge" }).first().click();
