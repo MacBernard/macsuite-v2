@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
+use crate::reports::{item_qty_on_hand, today_lagos};
+
 
 pub struct Db(pub Mutex<Connection>);
 
@@ -1550,6 +1552,29 @@ fn write_tiers(tx: &rusqlite::Transaction, item_id: &str, tiers: &Vec<Value>, no
     Ok(())
 }
 
+/// Correction list #7 item 7 (Benedict, Dec 18 2026): the item editor
+/// carries the quantity. Saving it posts an opening or correction movement
+/// in the same transaction, so the ledger stays the count's single source
+/// and the history explains itself.
+fn insert_editor_stock_movement(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: &str,
+    qty: i64,
+    reason: &str,
+    actor: &str,
+) -> Result<(), String> {
+    let id = uuid_v7();
+    let now = now_utc();
+    tx.execute(
+        "INSERT INTO stock_movements (id, menu_item_id, day, qty, reason, note, created_by, created_at, updated_at, rev, origin_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 1, ?9)",
+        params![id, item_id, today_lagos(), qty, reason, "Set from the item editor", actor, now, node_id(tx)],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+
 pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
     // Prices are rate-bearing configuration: the Administrator, the Manager
     // and the Developer keep them current; the desk picks from them
@@ -1609,6 +1634,22 @@ pub fn menu_item_add_impl(conn: &mut Connection, payload: Value, token: String) 
         tx.execute("UPDATE menu_items SET reorder_level = ?2 WHERE id = ?1", params![id, rl])
             .map_err(|e| e.to_string())?;
     }
+    // The editor's quantity (correction list #7 item 7): a new item opens
+    // its ledger with an opening movement; re-adding the same name treats
+    // the figure as a correction to the stored count.
+    if let Some(q) = payload.get("openingQty").and_then(|v| v.as_i64()) {
+        if q < 0 {
+            return Err("The quantity cannot be negative.".into());
+        }
+        if category != "restaurant" && category != "bar" {
+            return Err("Stock is tracked for the restaurant and bar outlets.".into());
+        }
+        let on_hand = item_qty_on_hand(&tx, &id)?;
+        let (delta, reason) = if existed { (q - on_hand, "correction") } else { (q, "opening") };
+        if delta != 0 {
+            insert_editor_stock_movement(&tx, &id, delta, reason, &actor)?;
+        }
+    }
     audit(&tx, &actor, "menu_item.upsert", "menu_item", &id, "",
         None, Some(&json!({ "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -1667,6 +1708,19 @@ pub fn menu_item_update_impl(conn: &mut Connection, payload: Value, token: Strin
         }
         tx.execute("UPDATE menu_items SET reorder_level = ?2 WHERE id = ?1", params![id, rl])
             .map_err(|e| e.to_string())?;
+    }
+    // The editor's quantity (correction list #7 item 7): a correction
+    // movement carries the change, so the count and its history stay one
+    // thing.
+    if let Some(target) = payload.get("quantity").and_then(|v| v.as_i64()) {
+        if target < 0 {
+            return Err("The quantity cannot be negative.".into());
+        }
+        let on_hand = item_qty_on_hand(&tx, &id)?;
+        let delta = target - on_hand;
+        if delta != 0 {
+            insert_editor_stock_movement(&tx, &id, delta, "correction", &actor)?;
+        }
     }
     audit(&tx, &actor, "menu_item.update", "menu_item", &id, "", None, Some(&json!({ "name": name, "category": category, "menuCategory": menu_category, "priceKobo": price_kobo })))?;
     tx.commit().map_err(|e| e.to_string())?;

@@ -44,7 +44,7 @@ fn lagos_day_bounds(day: &str) -> Result<(String, String), String> {
     ))
 }
 
-fn today_lagos() -> String {
+pub fn today_lagos() -> String {
     chrono::Utc::now()
         .with_timezone(&chrono_tz::Africa::Lagos)
         .format("%Y-%m-%d")

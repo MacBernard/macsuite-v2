@@ -903,7 +903,9 @@ await step("menu prices control", async () => {
   await page.getByText("Administrator", { exact: true }).first().click();
   await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
   await fillField("Item", "Jollof rice CI");
-  await fillField("Menu category", "Main dish");
+  // Correction list #7 item 6: the category is a dropdown selection from
+  // the standard list now, not free text.
+  await page.locator("label", { hasText: "Menu category" }).first().locator("select").selectOption("Rice");
   await fillField("Price (naira)", "3500");
   await shot("menu-prices");
   await page.getByRole("button", { name: "Add item" }).first().click();
@@ -958,6 +960,17 @@ await step("stock: quantities, stock in and issue out", async () => {
   if (!body.includes("Issued out") || !body.includes("New stock"))
     throw new Error("the movement history does not show the stock in and the issue out");
   await shot("stock-issued");
+  // Correction list #7 item 7: the item editor carries the quantity, and
+  // saving it posts a correction movement so the ledger stays the count's
+  // single source.
+  await stockRow.getByRole("button", { name: "Edit" }).first().click();
+  await fillField("Quantity in store", "30");
+  await page.getByRole("button", { name: "Save changes" }).first().click();
+  await waitRowContains(stockRow, /(^|\D)30(\D|$)/);
+  const bodyEditor = await page.locator("body").innerText();
+  if (!bodyEditor.includes("Correction"))
+    throw new Error("the editor's quantity change did not post a correction movement");
+  await shot("stock-editor-quantity");
 });
 
 // ---- Benedict's correction item 6: the Restaurant, Bar and Laundry

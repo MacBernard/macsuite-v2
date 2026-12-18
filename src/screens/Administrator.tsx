@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { ROLE_RANK, canManageRooms } from "../lib/roles";
+import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 
 // Administrator (v1's Administration screen): the staff accounts, the rooms
 // and rates, and the hotel's information. The Administrator and the Manager
@@ -265,6 +266,8 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   // per-tier prices (Majestic's Club / Lounge / Joint), both managed here
   // with the item's base price.
   const [menuReorder, setMenuReorder] = useState("");
+  // Correction list #7 item 7: the editor carries the quantity.
+  const [menuQty, setMenuQty] = useState("");
   const [menuTiers, setMenuTiers] = useState<{ tier: string; price: string }[]>([]);
   const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
   const [laundry, setLaundry] = useState<LaundryRow[]>([]);
@@ -308,16 +311,18 @@ export default function Administrator({ role, onOpenHotelDetails }: {
       .map((t) => ({ tier: t.tier.trim(), priceKobo: Math.round(Number(t.price.replace(/[^0-9.]/g, "")) * 100) }));
     if (tiers.some((t) => !(t.priceKobo > 0))) { setError("Every tier needs a price in naira"); return; }
     const reorderLevel = Math.max(0, Math.round(Number(menuReorder.replace(/[^0-9]/g, "")) || 0));
+    const qtyIn = menuQty.trim() === "" ? null : Number.parseInt(menuQty, 10);
+    if (qtyIn !== null && (!Number.isInteger(qtyIn) || qtyIn < 0)) { setError("The quantity must be a whole number of units."); return; }
     try {
       const group = menuGroup.trim();
       if (editingMenuId) {
-        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
+        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers, ...(qtyIn !== null ? { quantity: qtyIn } : {}) });
         setNotice("Menu item updated");
       } else {
-        await menuItemAdd({ name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers });
+        await menuItemAdd({ name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers, ...(qtyIn !== null && qtyIn > 0 ? { openingQty: qtyIn } : {}) });
         setNotice(`${menuName.trim()} added to the menu`);
       }
-      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]);
+      setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuQty(""); setMenuTiers([]);
       await loadMenu();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   };
@@ -325,6 +330,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const openMenuEdit = (r: MenuItemRow) => {
     setEditingMenuId(r.id); setMenuName(r.name); setMenuCat(r.category); setMenuGroup(r.menuCategory ?? ""); setMenuPrice(String(r.priceKobo / 100));
     setMenuReorder(r.reorderLevel ? String(r.reorderLevel) : "");
+    setMenuQty(r.tracked ? String(r.qty) : "");
     setMenuTiers((r.tiers ?? []).map((t) => ({ tier: t.tier, price: String(t.priceKobo / 100) })));
     setNotice(""); setError("");
   };
@@ -567,19 +573,27 @@ export default function Administrator({ role, onOpenHotelDetails }: {
             </Select>
           </Field>
           <Field label="Menu category">
-            <Input value={menuGroup} onChange={(e) => setMenuGroup(e.target.value)} list="menu-category-options" placeholder="e.g. Main dish" className="w-36" />
-            <datalist id="menu-category-options">
-              {[...new Set(menuItems.filter((i) => i.category === menuCat && (i.menuCategory ?? "").trim()).map((i) => (i.menuCategory ?? "").trim()))].map((c) => (
-                <option key={c} value={c} />
+            <Select value={menuGroup} onChange={(e) => setMenuGroup(e.target.value)}>
+              <option value="">No category</option>
+              {categoryOptionsFor(menuCat === "bar" ? "bar" : "restaurant").map((g) => (
+                <optgroup key={g.group} label={g.group}>
+                  {g.options.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </optgroup>
               ))}
-            </datalist>
+              {menuGroup.trim() && !allCategories(menuCat === "bar" ? "bar" : "restaurant").includes(menuGroup.trim()) ? (
+                <option value={menuGroup.trim()}>{menuGroup.trim()} (saved)</option>
+              ) : null}
+            </Select>
           </Field>
           <Field label="Price (naira)"><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+          <Field label="Quantity in store"><Input value={menuQty} onChange={(e) => setMenuQty(e.target.value)} placeholder="e.g. 20" className="w-24" /></Field>
           <Field label="Reorder level"><Input value={menuReorder} onChange={(e) => setMenuReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
           {editingMenuId ? (
             <>
               <Button variant="primary" onClick={saveMenuItem}>Save changes</Button>
-              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuTiers([]); }}>Cancel edit</Button>
+              <Button variant="ghost" onClick={() => { setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuQty(""); setMenuTiers([]); }}>Cancel edit</Button>
             </>
           ) : (
             <Button variant="primary" onClick={saveMenuItem}>Add item</Button>

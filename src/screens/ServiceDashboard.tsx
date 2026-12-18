@@ -9,6 +9,7 @@ import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { canManageMenus } from "../lib/roles";
+import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 import { qtyToneClass } from "../lib/stock";
 
 // The Restaurant, Bar and Laundry dashboards (Benedict's correction item 6,
@@ -65,6 +66,8 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
   const [itemGroup, setItemGroup] = useState("");
   const [itemPrice, setItemPrice] = useState("");
   const [itemReorder, setItemReorder] = useState("");
+  // Correction list #7 item 7: the editor carries the quantity.
+  const [itemQty, setItemQty] = useState("");
   const [itemTiers, setItemTiers] = useState<{ tier: string; price: string }[]>([]);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [serviceName, setServiceName] = useState("");
@@ -113,7 +116,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
   useEffect(() => { void load(); }, [load]);
 
   const clearForm = () => {
-    setItemName(""); setItemGroup(""); setItemPrice(""); setItemReorder(""); setItemTiers([]);
+    setItemName(""); setItemGroup(""); setItemPrice(""); setItemReorder(""); setItemQty(""); setItemTiers([]);
     setEditingItemId(null); setServiceName(""); setServiceKind("Wash"); setServicePrice(""); setEditingServiceId(null);
   };
 
@@ -132,13 +135,15 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
       .map((t) => ({ tier: t.tier.trim(), priceKobo: Math.round(Number(t.price.replace(/[^0-9.]/g, "")) * 100) }));
     if (tiers.some((t) => !(t.priceKobo > 0))) { setPanelErr("Every tier needs a price in naira"); return; }
     const reorderLevel = Math.max(0, Math.round(Number(itemReorder.replace(/[^0-9]/g, "")) || 0));
+    const qtyIn = itemQty.trim() === "" ? null : Number.parseInt(itemQty, 10);
+    if (qtyIn !== null && (!Number.isInteger(qtyIn) || qtyIn < 0)) { setPanelErr("The quantity must be a whole number of units."); return; }
     try {
-      const payload = { name: itemName.trim(), category: kind, menuCategory: itemGroup.trim(), priceKobo: Math.round(amt * 100), reorderLevel, tiers };
+      const base = { name: itemName.trim(), category: kind, menuCategory: itemGroup.trim(), priceKobo: Math.round(amt * 100), reorderLevel, tiers };
       if (editingItemId) {
-        await menuItemUpdate({ id: editingItemId, ...payload });
+        await menuItemUpdate({ id: editingItemId, ...base, ...(qtyIn !== null ? { quantity: qtyIn } : {}) });
         setPanelMsg(`${itemName.trim()} updated`);
       } else {
-        await menuItemAdd(payload);
+        await menuItemAdd({ ...base, ...(qtyIn !== null && qtyIn > 0 ? { openingQty: qtyIn } : {}) });
         setPanelMsg(`${itemName.trim()} added to the menu`);
       }
       clearForm();
@@ -149,6 +154,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
   const openItemEdit = (r: ItemRow) => {
     setEditingItemId(r.id); setItemName(r.name); setItemGroup(r.menuCategory ?? ""); setItemPrice(String(r.priceKobo / 100));
     setItemReorder(r.reorderLevel ? String(r.reorderLevel) : "");
+    setItemQty(stockQty[r.id] ? String(stockQty[r.id].qty) : "");
     setItemTiers((r.tiers ?? []).map((t) => ({ tier: t.tier, price: String(t.priceKobo / 100) })));
     setPanelMsg(""); setPanelErr("");
   };
@@ -350,14 +356,22 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                   <div className="flex flex-wrap items-end gap-2">
                     <Field label="Item"><Input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
                     <Field label="Menu category">
-                      <Input value={itemGroup} onChange={(e) => setItemGroup(e.target.value)} list={`${kind}-category-options`} placeholder="e.g. Main dish" className="w-36" />
-                      <datalist id={`${kind}-category-options`}>
-                        {[...new Set(items.filter((i) => (i.menuCategory ?? "").trim()).map((i) => (i.menuCategory ?? "").trim()))].map((c) => (
-                          <option key={c} value={c} />
+                      <Select value={itemGroup} onChange={(e) => setItemGroup(e.target.value)}>
+                        <option value="">No category</option>
+                        {categoryOptionsFor(kind).map((g) => (
+                          <optgroup key={g.group} label={g.group}>
+                            {g.options.map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </optgroup>
                         ))}
-                      </datalist>
+                        {itemGroup.trim() && !allCategories(kind).includes(itemGroup.trim()) ? (
+                          <option value={itemGroup.trim()}>{itemGroup.trim()} (saved)</option>
+                        ) : null}
+                      </Select>
                     </Field>
                     <Field label="Price (naira)"><Input value={itemPrice} onChange={(e) => setItemPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+                    <Field label="Quantity in store"><Input value={itemQty} onChange={(e) => setItemQty(e.target.value)} placeholder="e.g. 20" className="w-24" /></Field>
                     <Field label="Reorder level"><Input value={itemReorder} onChange={(e) => setItemReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
                     {editingItemId ? (
                       <>
