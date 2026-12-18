@@ -221,7 +221,7 @@ pub fn stock_quantities_list_impl(conn: &Connection, token: String) -> CmdResult
         .prepare(
             "SELECT mi.id, mi.name, mi.category, COALESCE(mi.reorder_level, 0),\
                 (SELECT COALESCE(SUM(m.qty), 0) FROM stock_movements m WHERE m.menu_item_id = mi.id AND m.deleted_at IS NULL),\
-                (SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND d.voided_at IS NULL)\
+                (SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND i.deleted_at IS NULL AND d.voided_at IS NULL)\
              FROM menu_items mi WHERE mi.category IN ('restaurant', 'bar') ORDER BY mi.category, mi.name",
         )
         .map_err(|e| e.to_string())?;
@@ -279,7 +279,7 @@ fn stock_row(conn: &Connection, division: &str, day: &str, bounds: &(String, Str
     let sold_before: i64 = conn
         .query_row(
             "SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id
-             WHERE i.menu_item_id = ?1 AND d.division = ?2 AND d.voided_at IS NULL AND substr(d.created_at, 1, 19) < ?3",
+             WHERE i.menu_item_id = ?1 AND i.deleted_at IS NULL AND d.division = ?2 AND d.voided_at IS NULL AND substr(d.created_at, 1, 19) < ?3",
             params![item_id, division, bounds.0],
             |r| r.get(0),
         )
@@ -305,7 +305,7 @@ fn stock_row(conn: &Connection, division: &str, day: &str, bounds: &(String, Str
     let sold: i64 = conn
         .query_row(
             "SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id
-             WHERE i.menu_item_id = ?1 AND d.division = ?2 AND d.voided_at IS NULL AND substr(d.created_at, 1, 19) >= ?3 AND substr(d.created_at, 1, 19) < ?4",
+             WHERE i.menu_item_id = ?1 AND i.deleted_at IS NULL AND d.division = ?2 AND d.voided_at IS NULL AND substr(d.created_at, 1, 19) >= ?3 AND substr(d.created_at, 1, 19) < ?4",
             params![item_id, division, bounds.0, bounds.1],
             |r| r.get(0),
         )

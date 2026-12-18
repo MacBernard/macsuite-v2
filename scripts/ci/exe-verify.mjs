@@ -2143,6 +2143,35 @@ await step("POS: ordering past the available count is refused, trimming gives it
 }, 60000);
 
 
+// ---- Correction list #8 items 3 and 4: the menu panel and the POS read
+// ONE stock figure. A line the order dropped must give its pieces back on
+// the Restaurant tab too, not only on the POS chip: the two screens must
+// agree to the piece after every save, void and removal. ----
+await step("stock: the menu panel agrees with the POS after a deletion", async () => {
+  await page.getByText("Restaurant", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Restaurant", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(800);
+  const row = page.locator("tr", { hasText: "Jollof rice" }).first();
+  if (!(await row.count())) throw new Error("the Restaurant tab does not list the Jollof rice item");
+  const cell = row.locator("td", { hasText: "Stock in" }).first();
+  const menuQty = Number.parseInt((await cell.locator("span").first().innerText()).trim(), 10);
+  if (!Number.isInteger(menuQty) || menuQty <= 0)
+    throw new Error(`the Restaurant tab shows no usable Jollof rice count (${menuQty}); the released pieces never landed on the menu (screenshot stock-menu-pos-agree)`);
+  await page.getByRole("button", { name: "POS", exact: true }).first().click();
+  await page.getByText("New order").first().waitFor({ timeout: 8000 });
+  await page.waitForTimeout(600);
+  const chip = page.getByRole("button", { name: /Jollof rice/ }).first();
+  if (!(await chip.count())) throw new Error("the POS does not show the Jollof rice item");
+  const chipText = await chip.innerText();
+  const m = chipText.match(/(\d+)\s+in stock/);
+  if (!m) throw new Error(`the POS chip shows no stock count for Jollof rice ("${chipText.trim()}")`);
+  const posQty = Number.parseInt(m[1], 10);
+  if (posQty !== menuQty)
+    throw new Error(`the menu and the POS disagree on Jollof rice after the deletions: menu ${menuQty}, POS ${posQty} (screenshot stock-menu-pos-agree)`);
+  await shot("stock-menu-pos-agree");
+});
+
+
 // ---- Correction list #4 item 4, on the real exe: the records stay inside
 // the outlet. The manager seeds a bar item and a paid bar docket, then the
 // bartender's Records list the bar's rows only: the restaurant docket and
