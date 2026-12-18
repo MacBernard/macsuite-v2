@@ -12,6 +12,7 @@
 
 pub use crate::db::CmdResult;
 use crate::db::{audit, node_id, now_utc, require_session, staff_role, uuid_v7};
+use crate::reports::item_qty_on_hand;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -185,6 +186,60 @@ fn ensure_open(conn: &Connection, docket_id: &str) -> Result<(), String> {
         .ok_or("Docket not found")?;
     if status != "open" {
         return Err("Only an open docket can be changed".into());
+    }
+    Ok(())
+}
+
+/// Correction list #7 item 9 (Benedict, Dec 18 2026): the point of sale
+/// cannot order past an item's available count. The available count is the
+/// ledger's on-hand figure: stock in minus issued out, every correction
+/// applied, minus every live docket line already holding pieces. Adding
+/// past it is refused with Benedict's own wording so the attendant knows
+/// exactly what is left. Only items the ledger tracks are gated: an item
+/// nobody has ever stocked or sold keeps selling freely until its first
+/// movement, exactly as v1 allowed, and laundry services are services, not
+/// stock, so they never gate. Ad-hoc lines the desk types in are not stock
+/// either.
+fn stock_gate(tx: &rusqlite::Transaction, menu_item_id: &str, extra: i64) -> Result<(), String> {
+    if menu_item_id.is_empty() {
+        return Ok(());
+    }
+    if extra <= 0 {
+        return Ok(());
+    }
+    let row: Option<(String,)> = tx
+        .query_row(
+            "SELECT category FROM menu_items WHERE id = ?1 AND deleted_at IS NULL",
+            params![menu_item_id],
+            |r| Ok((r.get(0)?,)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((category,)) = row else {
+        return Ok(());
+    };
+    if category != "restaurant" && category != "bar" {
+        return Ok(());
+    }
+    let tracked: (i64, i64) = tx
+        .query_row(
+            "SELECT
+               (SELECT COALESCE(SUM(qty), 0) FROM stock_movements WHERE menu_item_id = ?1 AND deleted_at IS NULL),
+               (SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id
+                 WHERE i.menu_item_id = ?1 AND i.deleted_at IS NULL AND d.voided_at IS NULL)",
+            params![menu_item_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    if tracked.0 == 0 && tracked.1 == 0 {
+        return Ok(());
+    }
+    let available = item_qty_on_hand(tx, menu_item_id)?.max(0);
+    if extra > available {
+        return Err(format!(
+            "This quantity is just {} pieces, so you cannot add up to this amount",
+            available
+        ));
     }
     Ok(())
 }
@@ -529,6 +584,9 @@ pub fn pos_docket_item_add_impl(conn: &mut Connection, payload: Value, token: St
     let menu_item_id = payload["menuItemId"].as_str().unwrap_or("").to_string();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     ensure_open(&tx, &docket_id)?;
+    // Item 9: the gate runs before any change, so a refused add leaves the
+    // docket and the ledger exactly as they were.
+    stock_gate(&tx, &menu_item_id, qty)?;
     let existing: Option<(String,)> = if menu_item_id.is_empty() {
         tx.query_row(
             "SELECT id FROM pos_docket_items WHERE docket_id = ?1 AND menu_item_id = '' AND name = ?2 AND unit_kobo = ?3 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1",
@@ -583,6 +641,23 @@ pub fn pos_docket_item_set_qty_impl(conn: &mut Connection, payload: Value, token
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     ensure_open(&tx, &docket_id)?;
+    // Item 9: raising a line's count is an order for the extra pieces, so
+    // the increase gates against what is still available. Lowering or
+    // clearing a line releases its pieces straight back through the ledger.
+    let line: Option<(String, i64, Option<String>)> = tx
+        .query_row(
+            "SELECT menu_item_id, qty, deleted_at FROM pos_docket_items WHERE id = ?1 AND docket_id = ?2",
+            params![item_id, docket_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((menu_item_id, current_qty, deleted_at)) = line else {
+        return Err("Item not found on this docket".into());
+    };
+    if qty > 0 && deleted_at.is_none() {
+        stock_gate(&tx, &menu_item_id, qty - current_qty)?;
+    }
     if qty == 0 {
         tx.execute(
             "UPDATE pos_docket_items SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE id = ?1 AND docket_id = ?3",

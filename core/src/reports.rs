@@ -149,8 +149,11 @@ pub fn item_qty_on_hand(conn: &Connection, item_id: &str) -> Result<i64, String>
         .map_err(|e| e.to_string())?;
     let sold: i64 = conn
         .query_row(
+            // Correction list #7 item 9 (Benedict, Dec 18 2026): a line the
+            // order dropped releases its stock at once, so removing or
+            // trimming an order adds the pieces straight back.
             "SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id
-             WHERE i.menu_item_id = ?1 AND d.voided_at IS NULL",
+             WHERE i.menu_item_id = ?1 AND i.deleted_at IS NULL AND d.voided_at IS NULL",
             params![item_id],
             |r| r.get(0),
         )

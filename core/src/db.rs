@@ -1481,7 +1481,10 @@ pub fn menu_items_list_impl(conn: &Connection, token: String) -> CmdResult<Value
         .prepare(concat!(
             "SELECT mi.id, mi.name, mi.category, mi.price_kobo, COALESCE(mi.reorder_level, 0), COALESCE(mi.menu_category, ''), ",
             "(SELECT COALESCE(SUM(m.qty), 0) FROM stock_movements m WHERE m.menu_item_id = mi.id AND m.deleted_at IS NULL), ",
-            "(SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND d.voided_at IS NULL) ",
+            // Item 9 of correction list #7: a line the order dropped (removed or set
+            // to zero) releases its stock at once, so the count on the list
+            // rises straight back.
+            "(SELECT COALESCE(SUM(i.qty), 0) FROM pos_docket_items i JOIN pos_dockets d ON d.id = i.docket_id WHERE i.menu_item_id = mi.id AND i.deleted_at IS NULL AND d.voided_at IS NULL) ",
             "FROM menu_items mi WHERE (?1 = '' OR mi.category = ?1 OR mi.category = ?2) ORDER BY mi.category, mi.name"))
         .map_err(|e| e.to_string())?;
     let mut items: Vec<Value> = stmt

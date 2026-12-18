@@ -2049,6 +2049,55 @@ await step("POS: records list the dockets and the payments", async () => {
   await shot("pos-records");
 });
 
+// ---- Correction list #7 item 9 (Benedict, Dec 18 2026): the point of sale
+// cannot order past the available count. The stock step left Jollof rice CI
+// at 30; the paid walk-in docket took two and the room service one took
+// one, so 27 pieces remain here. The step orders the docket up to exactly
+// those 27, hits Benedict's refusal on the 28th, then removes the line and
+// orders again to prove the pieces came straight back. ----
+await step("POS: ordering past the available count is refused, trimming gives it back", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByText("New order").first().waitFor({ timeout: 8000 });
+  await page.getByRole("button", { name: "Open docket" }).first().click();
+  let body = "";
+  for (let i = 0; i < 16; i++) {
+    await page.waitForTimeout(500);
+    body = await page.locator("body").innerText();
+    if (/POS-\d{4}-\d{3}/.test(body)) break;
+  }
+  const chip = page.getByRole("button", { name: /Jollof rice/ }).first();
+  if (!(await chip.count())) throw new Error("the POS menu does not show the Jollof rice item for the quantity gate");
+  await chip.click();
+  await page.waitForTimeout(600);
+  // Raise the line one piece at a time until the gate refuses the 28th.
+  let refused = "";
+  for (let i = 0; i < 32; i++) {
+    await page.getByRole("button", { name: "+", exact: true }).first().click();
+    await page.waitForTimeout(300);
+    const now = await page.locator("body").innerText();
+    const hit = now.match(/This quantity is just \d+ pieces, so you cannot add up to this amount/);
+    if (hit) {
+      refused = hit[0];
+      break;
+    }
+  }
+  if (!refused) throw new Error("ordering past the available count never showed Benedict's refusal message");
+  if (!/just 0 pieces/.test(refused)) throw new Error(`the refusal named the wrong remainder: "${refused}"`);
+  await shot("pos-qty-blocked");
+  // Removing the line releases the pieces; the same item orders again.
+  await page.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await chip.click();
+  await page.waitForTimeout(800);
+  const after = await page.locator("body").innerText();
+  if (/This quantity is just/.test(after))
+    throw new Error("the released stock did not let the item be ordered again");
+  if (!/₦4,000\.00/.test(after))
+    throw new Error("the re-added line did not land on the docket");
+  await shot("pos-qty-release");
+});
+
 
 // ---- Correction list #4 item 4, on the real exe: the records stay inside
 // the outlet. The manager seeds a bar item and a paid bar docket, then the

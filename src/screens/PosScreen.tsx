@@ -49,7 +49,9 @@ type Docket = {
 type ListRow = Omit<Docket, "items" | "payments"> & { itemCount: number };
 type PaymentRow = { id: string; docketId: string; docketNo: string; division: string; method: string; amountKobo: number; details: string; receivedBy: string; receivedAt: string };
 type ServicePoint = { bookingId: string; code: string; guestName: string; roomId: string; roomNumber: string };
-type MenuItem = { id: string; name: string; category?: string; menuCategory?: string; priceKobo: number };
+// Correction list #7 item 9: menu items carry their ledger count, so the
+// picker shows what is left and a sold-out item says so on its face.
+type MenuItem = { id: string; name: string; category?: string; menuCategory?: string; priceKobo: number; qty?: number; tracked?: boolean };
 
 // The service roles' outlets inside the POS (correction list #4 item 2): a
 // waiter works the restaurant, the bartender the bar, the laundry attendant
@@ -141,6 +143,27 @@ export default function PosScreen({ role }: { role: string }) {
   const loadDockets = useCallback(async () => {
     const rows = (await posDocketsList({})) as ListRow[];
     setDockets(rows);
+  }, []);
+
+  // The item list reloads after every docket change, so each chip's count
+  // reflects the orders just taken (correction list #7 item 9).
+  const loadMenu = useCallback(async () => {
+    try {
+      const [m, laundry] = await Promise.all([
+        menuItemsList() as unknown as Promise<MenuItem[]>,
+        laundryServicesList() as unknown as Promise<Record<string, unknown>[]>,
+      ]);
+      const laundryMenu: MenuItem[] = (laundry ?? []).map((r) => ({
+        id: String(r.id ?? ""),
+        name: String(r.name ?? ""),
+        category: "laundry",
+        priceKobo: Number(r.priceKobo ?? r.price_kobo ?? 0),
+      }));
+      setMenu([...(m as MenuItem[]), ...laundryMenu]);
+    } catch {
+      // The initial load already surfaces menu errors; a refresh failure
+      // keeps the last good list.
+    }
   }, []);
 
   useEffect(() => {
@@ -247,6 +270,7 @@ export default function PosScreen({ role }: { role: string }) {
       setCurrent(d);
       if (note) setFlash(note(d));
       await loadDockets();
+      await loadMenu();
     } catch (e) {
       setError(errText(e));
     }
@@ -316,6 +340,7 @@ export default function PosScreen({ role }: { role: string }) {
       setPayOpen(false);
       setFlash(d.status === "paid" ? `Docket ${d.docketNo} fully paid: ${naira(d.totalKobo)}.` : `${naira(amount)} taken; ${naira(d.dueKobo)} still due.`);
       await loadDockets();
+      await loadMenu();
     } catch (e) {
       setPayError(errText(e));
     }
@@ -335,6 +360,7 @@ export default function PosScreen({ role }: { role: string }) {
       setVoidReason("");
       setFlash(`Docket ${d.docketNo} voided.`);
       await loadDockets();
+      await loadMenu();
     } catch (e) {
       setVoidError(errText(e));
     }
@@ -551,6 +577,16 @@ export default function PosScreen({ role }: { role: string }) {
               >
                 <span className="block truncate font-medium text-text">{m.name}</span>
                 <span className="text-[11px] text-brand-text">{naira(m.priceKobo)}</span>
+                {m.tracked && (m.category === "restaurant" || m.category === "bar") ? (
+                  <span
+                    className={cn(
+                      "mt-0.5 block text-[11px] font-medium",
+                      (m.qty ?? 0) <= 0 ? "text-red-600" : "text-muted",
+                    )}
+                  >
+                    {(m.qty ?? 0) <= 0 ? "Out of stock" : `${m.qty} in stock`}
+                  </span>
+                ) : null}
               </button>
             ))
           )}
