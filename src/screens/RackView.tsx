@@ -492,6 +492,14 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                         </td>
                         {grid.dates.map((d, i) => {
                           const p = placed.find(x => x.start === i);
+                          // Correction list #10 item 2 (Benedict, Dec 18
+                          // 2026): a bar covers the stay's nights, so its
+                          // right edge reads like the last night. The
+                          // checkout day itself carries a departure tick, so
+                          // the rack reads exactly like the card (check-in
+                          // 17, check-out 20). The guard keeps the one-column
+                          // checked-out bar from faking a tick of its own.
+                          const dep = placed.find(x => x.start + x.len === i && x.span.checkOut > grid.dates[x.start + x.len - 1]);
                           if (p) {
                             const open = () => onQuickBook({ openBookingId: p.span.bookingId, nav: p.span.status === "reserved" ? "reservations" : "bookings" });
                             return (
@@ -506,6 +514,11 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                                   className={`tnum group relative flex h-7 select-none items-center truncate rounded-[var(--radius-pill)] px-2.5 text-[11px] shadow-sm ${p.span.status === "checked_in" && p.span.checkOut === today ? SPAN_TONE.reserved : SPAN_TONE[p.span.status] ?? "bg-brand text-surface"}`}
                                 >
                                   {p.span.guestName}
+                                  {dep && (
+                                    <span data-departure-tick={dep.span.code} title={`${dep.span.guestName} departs ${d}`} className="pointer-events-none absolute left-1 top-1/2 z-10 -translate-y-1/2">
+                                      <span className={`block h-3.5 w-0.5 rounded-full ${dep.span.status === "checked_out" ? "bg-room-ooo" : "bg-room-reserved"}`} />
+                                    </span>
+                                  )}
                                   {p.span.status !== "checked_out" && (
                                     <span
                                       title="Drag to grow or shrink the stay"
@@ -573,8 +586,14 @@ export default function RackView({ onQuickBook, refreshKey }: { onQuickBook: (p:
                                           ? "Click for a one-night check-in, or drag across free nights to book the range"
                                           : "Click for a one-night reservation, or drag across free nights to book the range"
                                 }
-                                className={`h-7 rounded-[6px] border border-dashed ${inRange ? "border-ok bg-ok/20" : preview ? "cursor-copy border-ok bg-ok/40" : row.state === "dirty" ? "cursor-pointer border-ooo/40 bg-ooo/15 hover:bg-ooo/25" : freeNight ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
-                              />
+                                className={`relative h-7 rounded-[6px] border border-dashed ${inRange ? "border-ok bg-ok/20" : preview ? "cursor-copy border-ok bg-ok/40" : row.state === "dirty" ? "cursor-pointer border-ooo/40 bg-ooo/15 hover:bg-ooo/25" : freeNight ? "cursor-pointer border-border hover:border-brand hover:bg-brand-soft" : "cursor-not-allowed border-transparent bg-surface-2/60"} ${d === today ? "border-brand/60" : ""}`}
+                              >
+                                {dep && (
+                                  <span data-departure-tick={dep.span.code} title={`${dep.span.guestName} departs ${d}`} className="pointer-events-none absolute left-1 top-1/2 z-10 -translate-y-1/2">
+                                    <span className={`block h-3.5 w-0.5 rounded-full ${dep.span.status === "checked_out" ? "bg-room-ooo" : "bg-room-reserved"}`} />
+                                  </span>
+                                )}
+                              </div>
                             </td>
                           );
                         })}

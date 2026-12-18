@@ -553,6 +553,23 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         )}
         <div className={cn(panel && "min-h-0 flex-1 overflow-y-auto px-6 py-5")}>
         {(error || localError) && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error || localError}</p>}
+        {/* Correction list #10 item 3 (Benedict, Dec 18 2026): the guest
+            card carries the stay's dates as labeled fields, not only the
+            small line in the drawer's header. */}
+        <div data-card-stay className="mb-4 grid grid-cols-3 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2 px-3 py-2.5">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Check-in</div>
+            <div className="tnum text-sm font-semibold text-text">{b.checkIn}</div>
+          </div>
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Check-out</div>
+            <div className="tnum text-sm font-semibold text-text">{b.checkOut}</div>
+          </div>
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">Nights</div>
+            <div className="tnum text-sm font-semibold text-text">{b.nights}</div>
+          </div>
+        </div>
       {/* The action row sits at the top of the card, the same as the guest
           card: every stay action is one click from the header (issue 15). */}
       <div className="mb-4 flex flex-wrap gap-2">

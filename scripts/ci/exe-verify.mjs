@@ -660,6 +660,31 @@ await step("check in", async () => {
     throw new Error("the Proforma invoice button is still on the card after check-in (issue 11)");
 }, 30000);
 
+// ---- Correction list #10 item 3 (Benedict, Dec 18 2026): the guest card
+// carries the stay's dates as labeled fields, not only the small line in
+// the drawer's header. ----
+await step("bookings: the guest card carries labeled check-in and check-out", async () => {
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
+  await page.waitForTimeout(900);
+  // The checked-in stay from the step before is today's activity, so the
+  // list holds at least one row.
+  await page.locator("tbody tr.cursor-pointer").first().click();
+  await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  const card = page.locator("[data-card-stay]");
+  const n = await card.count();
+  if (n !== 1)
+    throw new Error(`the guest card does not carry the labeled stay block; found ${n} (screenshot guestcard-stay-fields)`);
+  for (const label of ["Check-in", "Check-out", "Nights"]) {
+    if (!(await card.getByText(label, { exact: true }).isVisible()))
+      throw new Error(`the guest card is missing the ${label} field (screenshot guestcard-stay-fields)`);
+  }
+  await shot("guestcard-stay-fields");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+});
+
 // ---- Correction list #7 item 10 (Benedict, Dec 18 2026): the rack's
 // date strip glows orange on a future reservation's arrival date. Verified
 // end to end: a reservation booked three days out (today + 3, Benedict's
@@ -706,6 +731,34 @@ await step("rack: a future reservation's arrival glows orange", async () => {
   await shot("rack-arrival-orange");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
+});
+
+// ---- Correction list #10 item 2 (Benedict, Dec 18 2026): the rack bar
+// covers the stay's nights, so its right edge reads like the last night.
+// The checkout day itself carries a departure tick, so the rack reads
+// exactly like the card (check-in 17, check-out 20). The Rack Arrival
+// reservation from the step before sits on room 103, one night, so its
+// tick must sit on the day-after column. ----
+await step("rack: the departure tick marks the checkout day", async () => {
+  const lagosPlus4 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 4 * 86400000).toISOString().slice(0, 10);
+  const wk = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const d4 = new Date(`${lagosPlus4}T12:00:00Z`);
+  const label = `${wk[d4.getUTCDay()]} ${d4.getUTCDate()}`;
+  const row = page.locator('tr[data-room-number="103"]');
+  if ((await row.count()) !== 1)
+    throw new Error(`the rack does not show one row for room 103; found ${await row.count()} (screenshot rack-departure-tick)`);
+  const ticks = row.locator("[data-departure-tick]");
+  const count = await ticks.count();
+  if (count < 1)
+    throw new Error(`no departure tick anywhere in room 103's row (screenshot rack-departure-tick)`);
+  const cols = await ticks.evaluateAll((els) => els.map((el) => el.closest("td").cellIndex));
+  const headIdx = await page.evaluate((want) => {
+    const head = Array.from(document.querySelectorAll("thead th"));
+    return head.findIndex((th) => (th.textContent || "").includes(want));
+  }, label);
+  if (headIdx === -1 || !cols.includes(headIdx))
+    throw new Error(`no departure tick on the checkout column (${label}) in room 103's row; ticks at columns ${cols.join(", ")}, label column ${headIdx} (screenshot rack-departure-tick)`);
+  await shot("rack-departure-tick");
 });
 
 // ---- Post a charge by picking a menu item; the price fills itself ----
