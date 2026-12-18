@@ -2098,6 +2098,8 @@ await step("POS: records list the dockets and the payments", async () => {
 // one, so 27 pieces remain here. The step orders the docket up to exactly
 // those 27, hits Benedict's refusal on the 28th, then removes the line and
 // orders again to prove the pieces came straight back. ----
+// 60s budget (run 50238975476): the +1 loop needs 28 clicks and outran
+// the default 15s step budget, timing the step out before the refusal.
 await step("POS: ordering past the available count is refused, trimming gives it back", async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
@@ -2115,13 +2117,12 @@ await step("POS: ordering past the available count is refused, trimming gives it
   await page.waitForTimeout(600);
   // Raise the line one piece at a time until the gate refuses the 28th.
   let refused = "";
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 40; i++) {
     await page.getByRole("button", { name: "+", exact: true }).first().click();
-    await page.waitForTimeout(300);
-    const now = await page.locator("body").innerText();
-    const hit = now.match(/This quantity is just \d+ pieces, so you cannot add up to this amount/);
-    if (hit) {
-      refused = hit[0];
+    await page.waitForTimeout(150);
+    const banner = page.getByText(/This quantity is just \d+ pieces, so you cannot add up to this amount/);
+    if (await banner.count()) {
+      refused = (await banner.first().innerText()).trim();
       break;
     }
   }
@@ -2139,7 +2140,7 @@ await step("POS: ordering past the available count is refused, trimming gives it
   if (!/₦4,000\.00/.test(after))
     throw new Error("the re-added line did not land on the docket");
   await shot("pos-qty-release");
-});
+}, 60000);
 
 
 // ---- Correction list #4 item 4, on the real exe: the records stay inside
