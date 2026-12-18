@@ -224,9 +224,14 @@ await step("sign in", async () => {
 // ---- Stage 3a: the Developer master seed is present, the deployment card is Developer-only ----
 await step("deployment: developer seed present, administrator sees no deployment card", async () => {
   await page.getByRole("button", { name: "Administrator", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Administrator" }).first().waitFor({ state: "visible", timeout: 8000 });
-  // The Developer master account rides every install (macbernard, seeded).
-  await page.getByText("macbernard", { exact: true }).first().waitFor({ timeout: 8000 });
+  try {
+    await page.getByRole("heading", { name: "Administrator" }).first().waitFor({ state: "visible", timeout: 8000 });
+    // The Developer master account rides every install (macbernard, seeded).
+    await page.getByText("macbernard", { exact: true }).first().waitFor({ timeout: 8000 });
+  } catch (e) {
+    console.log("DEPLOY-DIAG:", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400));
+    throw e;
+  }
   // The deployment card must not show for the Administrator.
   if (await page.getByText("Deployment", { exact: true }).count()) {
     throw new Error("the Administrator can see the Developer's deployment card");
@@ -633,6 +638,17 @@ await step("rack: a future reservation's arrival glows orange", async () => {
 
 // ---- Post a charge by picking a menu item; the price fills itself ----
 await step("post charge via item dropdown", async () => {
+  // The rack step before this one navigates to the Room rack and its
+  // closing Escape leaves the guest card shut, so the desk chain must
+  // reopen the card itself (runs 50245701215, 50251922097: Add charge
+  // timed out on the rack screen and every step after it fell over).
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByText("Reservations", { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.getByText("CI Guest", { exact: true }).first().click();
+  await page.waitForTimeout(900);
+  await page.getByRole("button", { name: "Make payment" }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.getByRole("button", { name: "Add charge" }).first().click();
   await page.waitForTimeout(500);
   await page.getByRole("button", { name: "+ New item" }).first().click();
@@ -2125,6 +2141,11 @@ await step("POS: records list the dockets and the payments", async () => {
 await step("POS: ordering past the available count is refused, trimming gives it back", async () => {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
+  // The records step before this one leaves the POS records view; press
+  // the order tab explicitly instead of trusting Escape to land back on
+  // the new-order form (run 50251922097: the New order wait timed out).
+  await page.getByRole("button", { name: "order", exact: true }).first().click();
+  await page.waitForTimeout(600);
   await page.getByText("New order").first().waitFor({ timeout: 8000 });
   await page.getByRole("button", { name: "Open docket" }).first().click();
   let body = "";
@@ -2162,6 +2183,10 @@ await step("POS: ordering past the available count is refused, trimming gives it
   if (!/₦4,000\.00/.test(after))
     throw new Error("the re-added line did not land on the docket");
   await shot("pos-qty-release");
+  // Leave the docket empty: the released pieces must read the same on the
+  // next step's chip, and an unsaved line would hold stock on its own.
+  await page.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await page.waitForTimeout(600);
 }, 60000);
 
 
@@ -2180,10 +2205,22 @@ await step("stock: the menu panel agrees with the POS after a deletion", async (
   if (!Number.isInteger(menuQty) || menuQty <= 0)
     throw new Error(`the Restaurant tab shows no usable Jollof rice count (${menuQty}); the released pieces never landed on the menu (screenshot stock-menu-pos-agree)`);
   await page.getByRole("button", { name: "POS", exact: true }).first().click();
-  await page.getByText("New order").first().waitFor({ timeout: 8000 });
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(800);
+  // The item grid only renders inside an open docket (the records-separated
+  // step proved that on the bar), and the pos-qty step leaves one open, so
+  // reuse it when it is there and start a fresh one when it is not.
+  let posBody = await page.locator("body").innerText();
+  if (!/POS-\d{4}-\d{3}/.test(posBody)) {
+    await page.getByText("New order").first().waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Open docket" }).first().click();
+    for (let i = 0; i < 16; i++) {
+      await page.waitForTimeout(500);
+      posBody = await page.locator("body").innerText();
+      if (/POS-\d{4}-\d{3}/.test(posBody)) break;
+    }
+  }
   const chip = page.getByRole("button", { name: /Jollof rice/ }).first();
-  if (!(await chip.count())) throw new Error("the POS does not show the Jollof rice item");
+  if (!(await chip.count())) throw new Error(`the POS does not show the Jollof rice item (page: ${posBody.replace(/\s+/g, " ").slice(0, 200)})`);
   const chipText = await chip.innerText();
   const m = chipText.match(/(\d+)\s+in stock/);
   if (!m) throw new Error(`the POS chip shows no stock count for Jollof rice ("${chipText.trim()}")`);
