@@ -278,15 +278,26 @@ await step("letterhead: the chosen template leads every document", async () => {
   if (!/letterhead saved/i.test(body)) throw new Error("the letterhead choice did not save");
   // A real document: the KPIs analysis sheet must lead with the chosen design.
   await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.waitForTimeout(600);
   await page.getByRole("button", { name: "KPIs" }).first().click();
   await page.waitForTimeout(1400);
   await page.getByRole("button", { name: "Print report" }).first().click();
-  await page.waitForTimeout(1600);
-  const marked = await page.locator('[data-lh="serif-double"]').count();
-  if (marked < 1) throw new Error("the printed sheet does not carry the chosen letterhead design");
-  await shot("letterhead-on-sheet");
-  await page.getByRole("button", { name: "Close", exact: true }).first().click();
-  await page.waitForTimeout(400);
+  // The print sheet must never outlive this step: an open full-screen
+  // overlay swallows every later click and turns one real finding into a
+  // cascade of timeouts. Close it whether or not the assertion holds.
+  try {
+    await page.locator('[data-lh="serif-double"]').first().waitFor({ state: "visible", timeout: 8000 });
+    await shot("letterhead-on-sheet");
+  } catch (err) {
+    const all = await page.locator("[data-lh]").evaluateAll((els) => els.map((e) => e.getAttribute("data-lh")));
+    const fallback = await page.locator('text=Statistics —').count();
+    await shot("letterhead-on-sheet");
+    throw new Error(`the printed sheet does not carry the chosen letterhead design (data-lh markers found: ${JSON.stringify(all)}; letterhead fallback title rendered instead: ${fallback > 0})`);
+  } finally {
+    const overlay = page.locator(".fixed.inset-0").first();
+    await overlay.getByRole("button", { name: "Close" }).first().click({ timeout: 5000 }).catch(() => page.keyboard.press("Escape"));
+    await page.waitForTimeout(400);
+  }
 });
 
 // ---- Benedict, Dec 17: the license gates bookings. No active
