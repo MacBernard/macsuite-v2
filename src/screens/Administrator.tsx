@@ -35,9 +35,10 @@ const emptyForm = (): { fullName: string; username: string; role: string; passwo
   fullName: "", username: "", role: "Reception", password: ""
 });
 
-export default function Administrator({ role, onOpenHotelDetails }: {
+export default function Administrator({ role, onOpenHotelDetails, features }: {
   role: string;
   onOpenHotelDetails: () => void;
+  features: Record<string, boolean>;
 }) {
   const [rows, setRows] = useState<StaffRow[]>([]);
   const [error, setError] = useState("");
@@ -279,6 +280,19 @@ export default function Administrator({ role, onOpenHotelDetails }: {
   const [laundryName, setLaundryName] = useState("");
   const [laundryService, setLaundryService] = useState("Wash");
   const [laundryPrice, setLaundryPrice] = useState("");
+  // Correction list #10 item 5 (Benedict, Dec 18 2026): each outlet's list
+  // lives in its own tab — the restaurant menu under the Restaurant tab,
+  // the bar menu under the Bar tab, laundry services under the Laundry tab
+  // (stage B of correction list #6 built those panels). The Administrator
+  // keeps a copy ONLY while the outlet's module is switched off and its own
+  // tab is therefore not running; once the module is on, the tab owns the
+  // list and this screen stops carrying it.
+  const menuCats = (!features.restaurant ? ["restaurant"] : []).concat(!features.bar ? ["bar"] : []);
+  const menuHomesMissing = menuCats.length > 0;
+  const activeMenuCat = menuCats.includes(menuCat) ? menuCat : (menuCats[0] ?? "restaurant");
+  const menuHeading = menuCats.length === 2 ? "Restaurant and bar menu" : menuCats[0] === "bar" ? "Bar menu" : "Restaurant menu";
+  const visibleMenuItems = menuItems.filter((r) => (r.category === "bar" ? !features.bar : !features.restaurant));
+  const showLaundryPanel = !features.laundry;
   const [editingLaundryId, setEditingLaundryId] = useState<string | null>(null);
 
   const loadMenu = useCallback(async () => {
@@ -531,17 +545,18 @@ export default function Administrator({ role, onOpenHotelDetails }: {
         </section>
       ) : null}
 
+      {menuHomesMissing ? (
       <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div>
-          <h2 className="text-sm font-semibold text-text">Restaurant and bar menu</h2>
-          <p className="text-xs text-muted">The pick-list the desk charges guests from. The Administrator, the Manager and the Developer keep it current.</p>
+          <h2 className="text-sm font-semibold text-text">{menuHeading}</h2>
+          <p className="text-xs text-muted">The pick-list the desk charges guests from. The Administrator, the Manager and the Developer keep it current. A module switched off keeps its list here; its own tab takes the list over the moment the module is on.</p>
         </div>
         <DataTable>
           <thead>
             <tr><Th>Item</Th><Th>Category</Th><Th>Price</Th><Th>In stock</Th><Th></Th></tr>
           </thead>
           <tbody>
-            {menuItems.map((r) => (
+            {visibleMenuItems.map((r) => (
               <tr key={r.id}>
                 <Td>{r.name}{r.menuCategory ? <div className="text-[11px] text-muted">{r.menuCategory}</div> : null}</Td>
                 <Td>{r.category === "bar" ? "Bar" : "Restaurant"}</Td>
@@ -565,7 +580,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
                 </Td>
               </tr>
             ))}
-            {menuItems.length === 0 ? (
+            {visibleMenuItems.length === 0 ? (
               <tr><Td className="py-6 text-center text-muted" colSpan={5}>No menu items yet</Td></tr>
             ) : null}
           </tbody>
@@ -573,22 +588,23 @@ export default function Administrator({ role, onOpenHotelDetails }: {
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Item"><Input value={menuName} onChange={(e) => setMenuName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
           <Field label="Category">
-            <Select value={menuCat} onChange={(e) => setMenuCat(e.target.value)}>
-              <option value="restaurant">Restaurant</option>
-              <option value="bar">Bar</option>
+            <Select value={activeMenuCat} onChange={(e) => setMenuCat(e.target.value)}>
+              {menuCats.map((c) => (
+                <option key={c} value={c}>{c === "bar" ? "Bar" : "Restaurant"}</option>
+              ))}
             </Select>
           </Field>
           <Field label="Menu category">
             <Select value={menuGroup} onChange={(e) => setMenuGroup(e.target.value)}>
               <option value="">No category</option>
-              {categoryOptionsFor(menuCat === "bar" ? "bar" : "restaurant").map((g) => (
+              {categoryOptionsFor(activeMenuCat === "bar" ? "bar" : "restaurant").map((g) => (
                 <optgroup key={g.group} label={g.group}>
                   {g.options.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </optgroup>
               ))}
-              {menuGroup.trim() && !allCategories(menuCat === "bar" ? "bar" : "restaurant").includes(menuGroup.trim()) ? (
+              {menuGroup.trim() && !allCategories(activeMenuCat === "bar" ? "bar" : "restaurant").includes(menuGroup.trim()) ? (
                 <option value={menuGroup.trim()}>{menuGroup.trim()} (saved)</option>
               ) : null}
             </Select>
@@ -622,11 +638,13 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           ))}
         </div>
       </section>
+      ) : null}
 
+      {showLaundryPanel ? (
       <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div>
           <h2 className="text-sm font-semibold text-text">Laundry services</h2>
-          <p className="text-xs text-muted">The hotel's wash-and-press price list. The Administrator, the Manager and the Developer keep it current.</p>
+          <p className="text-xs text-muted">The hotel's wash-and-press price list. The Administrator, the Manager and the Developer keep it current. The list stays here while the Laundry module is switched off; the Laundry tab takes it over the moment the module is on.</p>
         </div>
         <DataTable>
           <thead>
@@ -672,6 +690,7 @@ export default function Administrator({ role, onOpenHotelDetails }: {
           )}
         </div>
       </section>
+      ) : null}
 
       <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div>

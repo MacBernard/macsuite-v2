@@ -1204,6 +1204,63 @@ await step("service dashboards", async () => {
     throw new Error("the Laundry dashboard does not list the services added on the Administrator screen");
 });
 
+// ---- Correction list #10 item 5 (Benedict, Dec 18 2026): each outlet's
+// list lives in its own tab. While a module is switched off the
+// Administrator keeps the list (the fallback Benedict allowed); the moment
+// the module is on, its tab owns the list and the Administrator stops
+// carrying it. The CI hotel runs with the modules off, so the walk first
+// adds the items through the fallback, then signs in as the
+// administrator, turns the Restaurant and Laundry modules on, and proves
+// the handover to the tabs. ----
+await step("module home: the tab owns the list once its module is on", async () => {
+  await page.keyboard.press("Escape");
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("admin");
+  await page.locator('input[type="password"]').first().fill("admin-ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Modules" }).first().waitFor({ state: "visible", timeout: 15000 });
+  await page.locator("label", { hasText: "Restaurant" }).first().locator("input").first().check();
+  await page.locator("label", { hasText: "Laundry" }).first().locator("input").first().check();
+  await shot("module-home-switches");
+  await page.getByRole("button", { name: "Save modules" }).first().click();
+  await page.waitForTimeout(1500);
+  // The Administrator drops the lists whose module is on...
+  await page.getByText("Administrator", { exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  await shot("module-home-admin");
+  const adminBody = await page.locator("body").innerText();
+  if (/Jollof rice CI/.test(adminBody))
+    throw new Error("the Administrator still carries the restaurant menu after the Restaurant module turned on");
+  if (/Laundry services/.test(adminBody))
+    throw new Error("the Administrator still carries the laundry services after the Laundry module turned on");
+  // ...and the tabs hold them.
+  await page.getByText("Restaurant", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Restaurant", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(900);
+  let body = await page.locator("body").innerText();
+  if (!/Jollof rice CI/.test(body))
+    throw new Error("the Restaurant tab does not carry the menu item after the module turned on");
+  await page.getByText("Laundry", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Laundry", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.waitForTimeout(900);
+  body = await page.locator("body").innerText();
+  if (!/Shirt CI/.test(body))
+    throw new Error("the Laundry tab does not carry the services after the module turned on");
+  await shot("module-home-tabs");
+  // Back to the manager session for the rest of the walk.
+  await page.locator('button[title="Exit"]').first().click();
+  await page.getByRole("button", { name: "Sign in" }).first().waitFor({ timeout: 15000 });
+  await page.locator('input[autocomplete="username"]').first().fill("manager");
+  await page.locator('input[type="password"]').first().fill("ci-pass-1");
+  await page.getByRole("button", { name: "Sign in" }).first().click();
+  await page.getByText("Room rack").first().waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1000);
+}, 90000);
+
 // ---- Benedict's correction item 7: per-module licensing. Only the
 
 // ---- Accounting: post an expenditure on the real exe and read it back in

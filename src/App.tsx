@@ -276,7 +276,7 @@ export default function App() {
           {nav === "payments" && <Payments role={role} />}
           {nav === "accounting" && <Accounting />}
 
-          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
+          {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} features={features} />}
           {nav === "organisation" && <Organisation role={role} />}
 
           {nav === "keycards" && features.smartDoors && <Keycards />}
