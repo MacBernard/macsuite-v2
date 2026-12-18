@@ -36,6 +36,8 @@ use crate::pos::*;
 use crate::reports::*;
 use crate::statistics::statistics_overview_impl;
 use crate::sync::{ack_pushed, apply_batch, apply_batch_relay, export_batch, export_seed, pull_since};
+use crate::db::CmdResult; // explicit: db and desk both export a CmdResult glob-wide, so a bare name stays ambiguous
+
 
 /// The port the host serves on. Fixed, so a client only needs the host's
 /// address, never a port hunt (Benedict's spec: one tap, no questions).
@@ -736,29 +738,37 @@ pub fn lan_sync_hub_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
     } else {
         export_batch(conn, since, 1000)?
     };
-    // Do not echo a peer its own changes back: entries carrying the peer's
-    // node id as their origin are skipped on apply anyway, so they only
-    // burn the wire. The batch's cursor stays the highest rowid seen,
-    // echoed or kept, so nothing is asked for twice.
+    // Do not hand a peer back what it pushed: a relayed entry carries the
+    // pushing node's id in its payload's __relay mark (the sync gate's
+    // value at write time). The hub's own writes carry no mark, so its
+    // later edit of a peer-created row always reaches the peer; the old
+    // filter that read the row's origin_node swallowed exactly those.
     if !peer.is_empty() {
+        let max_all = batch["entries"]
+            .as_array()
+            .map(|e| e.iter().filter_map(|x| x["rowid"].as_i64()).max().unwrap_or(0))
+            .unwrap_or(0)
+            .max(batch["maxRowid"].as_i64().unwrap_or(0))
+            .max(since);
+        batch["maxRowid"] = json!(max_all);
         if let Some(entries) = batch["entries"].as_array_mut() {
-            entries.retain(|e| e["payload"]["origin_node"].as_str().map(|o| o != peer).unwrap_or(true));
-            let max_all = entries
-                .iter()
-                .filter_map(|e| e["rowid"].as_i64())
-                .max()
-                .unwrap_or(0)
-                .max(batch["maxRowid"].as_i64().unwrap_or(0))
-                .max(since);
-            batch["maxRowid"] = json!(max_all);
+            entries.retain(|e| {
+                e["payload"]["__relay"].as_str().map(|r| r != peer).unwrap_or(true)
+            });
         }
     }
+    // The seed's own cursor answers with the hub's real outbox end, so the
+    // run after a seed asks only for what changed since it.
+    let cursor = conn
+        .query_row("SELECT COALESCE(MAX(rowid), 0) FROM sync_outbox", [], |r| r.get::<_, i64>(0))
+        .map_err(|e| e.to_string())?;
     Ok(json!({
         "ok": true,
         "applied": applied,
         "nodeId": node_id(conn),
         "batch": batch,
-        "seed": seed
+        "seed": seed,
+        "cursor": cursor
     }))
 }
 
@@ -805,7 +815,21 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
         .optional()
         .map_err(|e| e.to_string())?
         .is_some();
-    let hub_node = args["nodeId"].as_str().unwrap_or("").to_string();
+    let mut hub_node = args["nodeId"].as_str().unwrap_or("").to_string();
+    if hub_node.is_empty() {
+        // A caller joining by address carries no node id; the one this
+        // machine synced with last names the peer the cursor belongs to,
+        // so the second run asks only for what changed since the seed.
+        hub_node = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'sync_last_hub'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+    }
     let cursor = if hub_node.is_empty() { 0 } else { pull_since(conn, &hub_node)? };
     // The first pull with a mirror seeds the full copy; after that only
     // the changes flow.
@@ -815,7 +839,7 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
     let pushed_max = push["maxRowid"].as_i64().unwrap_or(0);
     let reply = http_post_json_url(
         &base,
-        "/lan/sync",
+        "/cmd",
         &json!({ "cmd": "lan_sync", "args": {
             "nodeId": node_id(conn),
             "joinCode": code,
@@ -850,6 +874,11 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
             params![format!("sync_seen_{}", hub_node), new_cursor.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('sync_last_hub', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+            params![hub_node],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -964,7 +993,7 @@ pub fn start(db: Arc<Mutex<Connection>>, port: u16) -> std::io::Result<LanServer
                 Ok(r) => r,
                 Err(_) => break, // the server was unblocked for shutdown
             };
-            serve_one(&mut request, &db);
+            serve_one(request, &db);
         }));
     }
     // The discovery listener answers "who is hosting here?" pings so a
@@ -1005,7 +1034,13 @@ impl LanServer {
     /// the port frees. Safe to call more than once.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        self.server.unblock();
+        // tiny_http's unblock wakes exactly ONE thread stuck in recv(); with
+        // four workers waiting, each needs its own wake or the joins below
+        // never return (found by the stage-2 suite hanging in stop, Benedict,
+        // Dec 18 2026).
+        for _ in 0..4 {
+            self.server.unblock();
+        }
         if let Ok(mut guard) = self.workers.lock() {
             for worker in guard.drain(..) {
                 let _ = worker.join();
@@ -1017,7 +1052,9 @@ impl LanServer {
 impl Drop for LanServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        self.server.unblock();
+        for _ in 0..4 {
+            self.server.unblock();
+        }
     }
 }
 
@@ -1043,7 +1080,7 @@ fn dispatch_locked(db: &Mutex<Connection>, cmd: &str, args: &Value) -> CmdResult
 /// One request in, one JSON envelope out. The envelope is the app's own:
 /// the `*_impl` functions already answer `{ ok: true, ... }` and an Err
 /// string, so the network carries exactly what the shell would show.
-fn serve_one(request: &mut tiny_http::Request, db: &Mutex<Connection>) {
+fn serve_one(mut request: tiny_http::Request, db: &Mutex<Connection>) {
     let path = request.url().split('?').next().unwrap_or("").to_string();
     let method = request.method().clone();
     let (status, reply) = if method == tiny_http::Method::Options {
@@ -1051,7 +1088,7 @@ fn serve_one(request: &mut tiny_http::Request, db: &Mutex<Connection>) {
         // command; the preflight gets the same open answer.
         (200, json!({ "ok": true }))
     } else if path == "/lan/hello" || path == "lan/hello" {
-        read_and_hello(request, db)
+        read_and_hello(&mut request, db)
     } else if method != tiny_http::Method::Post || (path != "/cmd" && path != "cmd") {
         (
             404,
@@ -1077,7 +1114,24 @@ fn serve_one(request: &mut tiny_http::Request, db: &Mutex<Connection>) {
                         (400, json!({ "ok": false, "error": "The request names no command" }))
                     } else {
                         match dispatch_locked(db, &cmd, &args) {
-                            Ok(value) => (200, value),
+                            Ok(value) => {
+                                // The network envelope is uniform: a reply
+                                // that already carries ok passes through
+                                // (login, the sync handshake); a bare
+                                // result, a list for example, is wrapped so
+                                // a LAN client can always read ok/error.
+                                // A command result that is an object
+                                // already answers in the app's own shape
+                                // (the profile, login, the sync
+                                // handshake); a bare list is wrapped so a
+                                // LAN client can always read ok/error.
+                                let reply = if value.is_object() {
+                                    value
+                                } else {
+                                    json!({ "ok": true, "data": value })
+                                };
+                                (200, reply)
+                            }
                             Err(e) => (200, json!({ "ok": false, "error": e })),
                         }
                     }

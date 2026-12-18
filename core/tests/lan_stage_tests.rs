@@ -104,10 +104,15 @@ fn the_host_serves_the_shell_commands_over_http() {
     assert_eq!(bad["ok"].as_bool(), Some(false), "{bad}");
     assert!(bad["error"].as_str().unwrap().contains("Sign in"), "{bad}");
 
-    // The unknown and the malformed are refused, never guessed.
+    // The unknown and the malformed are refused, never guessed. A
+    // stranger's unknown command meets the sign-in gate first (stage 3
+    // hardening): the host names no commands to a sessionless caller.
     let (_, unknown) = post(port, r#"{"cmd":"nah","args":{}}"#);
     assert_eq!(unknown["ok"].as_bool(), Some(false));
-    assert!(unknown["error"].as_str().unwrap().contains("Unknown command"));
+    assert!(unknown["error"].as_str().unwrap().contains("Sign in"), "{unknown}");
+    let (_, unknown_authed) = post(port, &format!(r#"{{"cmd":"nah","args":{{"token":"{token}"}}}}"#));
+    assert_eq!(unknown_authed["ok"].as_bool(), Some(false));
+    assert!(unknown_authed["error"].as_str().unwrap().contains("Unknown command"), "{unknown_authed}");
     let (status, malformed) = post(port, "this is not json");
     assert_eq!(status, 400);
     assert_eq!(malformed["ok"].as_bool(), Some(false));

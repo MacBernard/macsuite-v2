@@ -186,7 +186,7 @@ fn create_triggers(conn: &Connection, table: &str) -> Result<(), String> {
     };
     let json_expr = |pfx: &str| -> String {
         format!(
-            "json_object('__v', 1, {})",
+            "json_object('__v', 1, '__relay', (SELECT value FROM meta WHERE key = 'sync_relay_peer'), {})",
             cols.iter()
                 .map(|c| format!("'{}', {}.{}", c.name, pfx, c.name))
                 .collect::<Vec<_>>()
@@ -573,15 +573,34 @@ pub fn apply_batch_relay(conn: &Connection, batch: &Value) -> Result<Value, Stri
 }
 
 fn apply_with_gate(conn: &Connection, batch: &Value, relay: bool) -> Result<Value, String> {
-    if !relay {
+    // The gate's value marks why the row changed: '1' while this node
+    // applies a pull (so the applied rows stay out of its own outbox), the
+    // pushing peer's node id while a relay re-entries them for the other
+    // peers. The outbox trigger copies the value into the payload's
+    // __relay, which is how the hub tells an echo apart from its own edit
+    // of a peer-created row.
+    if relay {
+        // The gate stays open (triggers must fire) while a second key
+        // marks WHO the rows came from: the outbox trigger copies it into
+        // the payload's __relay, which is how the hub tells an echo apart
+        // from its own edit of a peer-created row.
+        let peer = batch["nodeId"].as_str().unwrap_or("");
+        let mark = if peer.is_empty() { "relay" } else { peer };
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('sync_relay_peer', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+            params![mark],
+        )
+        .map_err(|e| e.to_string())?;
+        let out = apply_batch_inner(conn, batch);
+        conn.execute("DELETE FROM meta WHERE key = 'sync_relay_peer'", []).map_err(|e| e.to_string())?;
+        out
+    } else {
         conn.execute("INSERT INTO meta (key, value) VALUES ('sync_applying', '1') ON CONFLICT(key) DO UPDATE SET value = '1'", [])
             .map_err(|e| e.to_string())?;
-    }
-    let out = apply_batch_inner(conn, batch);
-    if !relay {
+        let out = apply_batch_inner(conn, batch);
         conn.execute("DELETE FROM meta WHERE key = 'sync_applying'", []).map_err(|e| e.to_string())?;
+        out
     }
-    out
 }
 
 fn apply_batch_inner(conn: &Connection, batch: &Value) -> Result<Value, String> {
@@ -794,6 +813,12 @@ pub fn export_seed(conn: &Connection) -> Result<Value, String> {
                     rusqlite::types::ValueRef::Blob(_) => Value::Null,
                 };
                 payload.insert(c.name.clone(), v);
+            }
+            // The Developer master account is this install's own system
+            // config, not hotel data: a seed must never copy one machine's
+            // macbernard into another (db.rs stage 3a).
+            if *t == "staff" && payload.get("role").and_then(|r| r.as_str()) == Some("Developer") {
+                continue;
             }
             let ids: Vec<String> = s.pk.iter().map(|pk| as_text(payload.get(pk.as_str()))).collect();
             rowid += 1;

@@ -85,15 +85,15 @@ fn two_machines_converge_and_the_seed_happens_once() {
 
     // The spoke joins by address with the join code and seeds a full copy.
     let spoke = open_in_memory().unwrap();
-    let r1 = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    let r1 = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     assert_eq!(r1["ok"].as_bool(), Some(true), "{r1}");
     assert_eq!(r1["seeded"].as_bool(), Some(true), "{r1}");
-    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff"), 3, "the seed carried the staff");
+    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff WHERE role != 'Developer'"), 3, "the seed carried the staff");
     assert_eq!(count(&spoke, "SELECT COUNT(*) FROM hotel_profile"), 1, "the seed carried the hotel");
     assert_eq!(count(&spoke, "SELECT COUNT(*) FROM sync_outbox"), 0, "seeded rows stay out of the spoke's outbox");
 
     // A second run pushes nothing and pulls nothing: the seed happened once.
-    let r2 = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    let r2 = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     assert_eq!(r2["seeded"].as_bool(), Some(false), "{r2}");
     assert_eq!(r2["pushed"].as_i64(), Some(0), "{r2}");
     assert_eq!(r2["pulled"].as_i64(), Some(0), "{r2}");
@@ -114,18 +114,18 @@ fn two_machines_converge_and_the_seed_happens_once() {
             [spoke_node.as_str()],
         )
         .unwrap();
-    let r3 = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    let r3 = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     assert_eq!(r3["pushed"].as_i64(), Some(1), "{r3}");
     assert_eq!(r3["pulled"].as_i64(), Some(1), "{r3}");
-    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff"), 5, "{r3}");
+    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff WHERE role != 'Developer'"), 5, "{r3}");
     {
         let c = hub_db.lock().unwrap();
-        assert_eq!(count(&c, "SELECT COUNT(*) FROM staff"), 5, "the hub took the spoke's row");
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM staff WHERE role != 'Developer'"), 5, "the hub took the spoke's row");
     }
 
     // A quiet run moves nothing: the echo of the spoke's own row is
     // filtered, and the acked entries are retired.
-    let r4 = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    let r4 = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     assert_eq!(r4["pushed"].as_i64(), Some(0), "{r4}");
     assert_eq!(r4["pulled"].as_i64(), Some(0), "{r4}");
     assert_eq!(count(&spoke, "SELECT COUNT(*) FROM sync_outbox"), 0, "{r4}");
@@ -144,7 +144,7 @@ fn concurrent_edits_settle_by_last_writer_and_the_loser_is_logged() {
         lan_join_code(&c)
     };
     let spoke = open_in_memory().unwrap();
-    lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
 
     // The spoke creates a row of its own and both sides level it first.
     let spoke_node = node_id(&spoke);
@@ -154,10 +154,10 @@ fn concurrent_edits_settle_by_last_writer_and_the_loser_is_logged() {
             [spoke_node.as_str()],
         )
         .unwrap();
-    lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     {
         let c = hub_db.lock().unwrap();
-        assert_eq!(count(&c, "SELECT COUNT(*) FROM staff"), 4);
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM staff WHERE role != 'Developer'"), 4);
     }
 
     // Both edit the same row; the hub's edit is the later one.
@@ -175,7 +175,7 @@ fn concurrent_edits_settle_by_last_writer_and_the_loser_is_logged() {
         )
         .unwrap();
     }
-    let r = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
+    let r = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": code })).unwrap();
     assert_eq!(r["ok"].as_bool(), Some(true), "{r}");
     // The later write wins on both machines; the losing edit is logged for
     // the Administrator, never dropped silently.
@@ -195,13 +195,13 @@ fn the_join_code_gates_the_sync() {
     let hub_db = Arc::new(Mutex::new(hub_conn));
     let server = start(hub_db.clone(), port).unwrap();
     let spoke = open_in_memory().unwrap();
-    let err = lan_sync_run_impl(&spoke, json!({ "addr": "127.0.0.1", "port": port, "joinCode": "AAAA-BBBB" }));
+    let err = lan_sync_run_impl(&spoke, &json!({ "addr": "127.0.0.1", "port": port, "joinCode": "AAAA-BBBB" }));
     assert!(err.is_err(), "{err:?}");
     let message = format!("{err:?}");
     assert!(message.contains("join code"), "{message}");
     // No target configured at all answers in plain language too.
     let lone = open_in_memory().unwrap();
-    let err2 = lan_sync_run_impl(&lone, json!({}));
+    let err2 = lan_sync_run_impl(&lone, &json!({}));
     assert!(err2.is_err(), "{err2:?}");
     server.stop();
 }
@@ -221,7 +221,7 @@ fn the_online_join_stores_the_target_and_pulls_the_hotel() {
     assert_eq!(r["ok"].as_bool(), Some(true), "{r}");
     assert_eq!(r["hotelName"].as_str(), Some("Cactus Hotel"), "{r}");
     assert_eq!(r["sync"]["seeded"].as_bool(), Some(true), "{r}");
-    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff"), 3, "{r}");
+    assert_eq!(count(&spoke, "SELECT COUNT(*) FROM staff WHERE role != 'Developer'"), 3, "{r}");
     // The shell can see the target afterwards, under a session.
     let token = issue_session(&spoke, "admin", 1).unwrap();
     let t = lan_sync_target_get_impl(&spoke, &token).unwrap();
