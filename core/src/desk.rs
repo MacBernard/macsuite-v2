@@ -794,17 +794,24 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
 
 
 pub fn bookings_list_impl(conn: &Connection, status: String, from_date: String) -> CmdResult<Value> {
+    // Benedict's rule for the bookings screen: strictly current-date activity
+    // only, in-house stays, arrivals today and departures today; history
+    // lives in the guest chart. A caller that passes a from_date still gets
+    // the wide window that date opens.
+    let today = crate::db::lagos_today();
     let mut stmt = conn
         .prepare(
             "SELECT b.id, b.code, b.status, b.source, b.check_in, b.check_out, b.nights, b.discount_per_night_kobo,
                     g.full_name, (SELECT COUNT(*) FROM booking_rooms br WHERE br.booking_id = b.id AND br.deleted_at IS NULL) AS room_count, b.vat_exempt
              FROM bookings b JOIN guests g ON g.id = b.guest_id
-             WHERE b.deleted_at IS NULL AND (?1 = '' OR b.status = ?1) AND (?2 = '' OR b.check_out >= ?2)
+             WHERE b.deleted_at IS NULL AND (?1 = '' OR b.status = ?1)
+               AND (b.status = 'checked_in' OR b.check_in = ?3 OR b.check_out = ?3 OR ?2 != '')
+               AND (?2 = '' OR b.check_out >= ?2)
              ORDER BY b.check_in, b.created_at DESC LIMIT 300",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![status, from_date], |r| {
+        .query_map(params![status, from_date, today], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "code": r.get::<_, String>(1)?,
                 "status": r.get::<_, String>(2)?, "source": r.get::<_, String>(3)?,

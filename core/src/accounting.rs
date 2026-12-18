@@ -1022,6 +1022,7 @@ pub fn accounting_kpis_occupancy_days_impl(conn: &Connection, payload: Value, to
                  JOIN bookings b ON b.id = br.booking_id
                  WHERE b.deleted_at IS NULL AND b.status = 'checked_in'
                    AND b.check_in <= ?1 AND b.check_out > ?1
+                   AND br.deleted_at IS NULL
                    AND br.room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL)",
                 params![day],
                 |r| r.get(0),
