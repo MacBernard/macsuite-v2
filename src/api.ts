@@ -25,7 +25,7 @@ export const setSessionToken = (t: string) => { SESSION_TOKEN = t; };
 
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") || cmd.startsWith("staff_list") || cmd === "laundry_services_list" || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") ||  cmd === "laundry_services_list" || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
     merged.token = SESSION_TOKEN;
   }
   if (IS_TAURI) {

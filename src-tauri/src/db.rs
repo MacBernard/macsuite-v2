@@ -209,9 +209,10 @@ pub fn room_add(db: tauri::State<Db>, number: String, type_name: String, token: 
     room_add_impl(&mut conn, number, type_name, token)
 }
 #[tauri::command]
-pub fn staff_list(db: tauri::State<Db>) -> CmdResult<Value> {
+pub fn staff_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
-    staff_list_impl(&conn)
+    let viewer_role = session_viewer_role(&conn, &token)?;
+    staff_list_impl(&conn, &viewer_role)
 }
 #[tauri::command]
 pub fn org_list(db: tauri::State<Db>) -> CmdResult<Value> {

@@ -8,7 +8,7 @@
 //! The actor always resolves from the signed-in session, never from a name
 //! the client claims, and every write is audited.
 
-use crate::db::{audit, lagos_today, now_utc, require_session, uuid_v7, CmdResult};
+use crate::db::{audit, lagos_today, now_utc, require_session, staff_role, uuid_v7, CmdResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -138,7 +138,8 @@ pub fn discipline_list_impl(conn: &Connection, token: String) -> CmdResult<Value
 /// their last recorded action. Computed live from audit_log, never stored,
 /// so it can never disagree with the trail.
 pub fn staff_activity_impl(conn: &Connection, payload: Value, token: String) -> CmdResult<Value> {
-    require_session(conn, &token, &DISCIPLINE_MANAGE_ROLES)?;
+    let actor = require_session(conn, &token, &DISCIPLINE_MANAGE_ROLES)?;
+    let actor_role = staff_role(conn, &actor).unwrap_or_default();
     let days = payload["days"].as_i64().unwrap_or(30).clamp(1, 365);
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(days))
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -157,6 +158,12 @@ pub fn staff_activity_impl(conn: &Connection, payload: Value, token: String) -> 
     }
     let mut out = Vec::new();
     for (full_name, username, role) in staff {
+        // Correction list #7 item 1 (Benedict, Dec 18 2026): the Developer's
+        // master account is invisible to every other role, activity
+        // tracking included.
+        if role == "Developer" && actor_role != "Developer" {
+            continue;
+        }
         let actions: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM audit_log WHERE actor = ?1 AND at >= ?2",

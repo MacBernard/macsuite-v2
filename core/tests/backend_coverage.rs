@@ -174,7 +174,7 @@ fn sweep(conn: &mut Connection) {
     assert!(dashboard_stats_impl(conn).unwrap().is_object());
     assert!(!rooms_list_impl(conn).unwrap().as_array().unwrap().is_empty());
     assert!(!room_types_list_impl(conn).unwrap().as_array().unwrap().is_empty());
-    assert!(!staff_list_impl(conn).unwrap().as_array().unwrap().is_empty());
+    assert!(!staff_list_impl(conn, "Developer").unwrap().as_array().unwrap().is_empty());
     memo_add_impl(conn, "handover note".into(), tok.clone()).unwrap();
     assert_eq!(memo_list_impl(conn).unwrap().as_array().unwrap().len(), 1);
 

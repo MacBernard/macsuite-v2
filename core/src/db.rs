@@ -573,9 +573,11 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         }
-        // The Developer master account (stage 3a): every install carries it,
-        // so Benedict signs in on a client machine without creating an
-        // account there. A rotated or removed seed is never resurrected.
+        // The Developer master account (stage 3a; healing widened by
+        // correction list #7 item 2, Benedict, Dec 18 2026): every open of
+        // every database ensures the account exists, is active and opens
+        // with the master key, so Benedict signs in on any machine even
+        // when the database predates the seeding.
         ensure_developer_account(&conn)?;
         Ok(())
     }
@@ -861,6 +863,23 @@ pub fn require_session(conn: &Connection, token: &str, allowed: &[&str]) -> Resu
     }
 }
 
+
+/// Resolve a signed-in session's role for viewer-scoped reads: staff
+/// management (correction list #7 item 1, Benedict, Dec 18 2026) shows the
+/// Developer's master account only to the Developer themself, so list reads
+/// need the viewer's role, not a privilege gate.
+pub fn session_viewer_role(conn: &Connection, token: &str) -> Result<String, String> {
+    let username: String = conn
+        .query_row(
+            "SELECT username FROM sessions WHERE token = ?1 AND expires_at > ?2",
+            params![token, now_utc()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Sign in again: your session has expired or is not recognised".to_string())?;
+    Ok(staff_role(conn, &username).unwrap_or_default())
+}
 
 pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
     let row = conn.query_row(
@@ -2007,28 +2026,34 @@ pub const DEVELOPER_USERNAME: &str = "macbernard";
 
 /// Argon2id PHC hash of the Developer master password. The password itself
 /// lives only with Benedict.
-const DEVELOPER_SEED_HASH: &str =
+pub const DEVELOPER_SEED_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$oY9Do32qrQk9sC4O/FFwfA$WlZt60rFZqfOMCEQLrC6CfTx7S+hPBsjG+c1s6Yq6JE";
 
+/// The Developer master account (stage 3a; healing widened by correction
+/// list #7 item 2, Benedict, Dec 18 2026): every open of every database
+/// ensures the account exists, is active and opens with the master key. A
+/// database that predates the seeding, a soft-deleted account and a hash
+/// left stale by an older seed all heal here, so Benedict's master login
+/// works on every machine he touches. The account is the vendor's lifeline,
+/// this install's own system config and not hotel data: keep every heal out
+/// of the replication outbox, or installs would copy their macbernard into
+/// each other.
 fn ensure_developer_account(conn: &Connection) -> Result<(), String> {
-    let seeded: i64 = conn
+    // An active account already carrying the current seed hash: done. The
+    // hash itself carries the salt, so the comparison is exact.
+    let stored: Option<String> = conn
         .query_row(
-            // Any row with this username, deleted ones included: once
-            // Benedict rotates or removes it on an install, the seed must
-            // not resurrect it on the next open.
-            "SELECT COUNT(*) FROM staff WHERE username = ?1",
+            "SELECT password_hash FROM staff WHERE username = ?1 AND deleted_at IS NULL",
             params![DEVELOPER_USERNAME],
             |r| r.get(0),
         )
+        .optional()
         .map_err(|e| e.to_string())?;
-    if seeded > 0 {
+    if stored.as_deref() == Some(DEVELOPER_SEED_HASH) {
         return Ok(());
     }
     let now = now_utc();
     let node = node_id(conn);
-    // The Developer account is this install's own system config, not hotel
-    // data: keep the seed out of the replication outbox, or every install
-    // would try to copy its macbernard into every other node.
     let outbox_before: i64 = conn
         .query_row(
             "SELECT COALESCE(MAX(rowid), 0) FROM sync_outbox",
@@ -2036,12 +2061,49 @@ fn ensure_developer_account(conn: &Connection) -> Result<(), String> {
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node) \
-         VALUES (?1, 'Benedict Bernard', ?2, 'Developer', ?3, ?4, ?4, ?5)",
-        params![uuid_v7(), DEVELOPER_USERNAME, DEVELOPER_SEED_HASH, now, node],
-    )
-    .map_err(|e| e.to_string())?;
+    let action;
+    if stored.is_some() {
+        // An active account with a stale or foreign hash: an old seed from
+        // before the master key rotated, or a hash an Administrator set on
+        // it. Reset it to the master key, so the account always opens.
+        conn.execute(
+            "UPDATE staff SET password_hash = ?2, role = 'Developer', updated_at = ?3, rev = rev + 1 \
+             WHERE username = ?1 AND deleted_at IS NULL",
+            params![DEVELOPER_USERNAME, DEVELOPER_SEED_HASH, now],
+        )
+        .map_err(|e| e.to_string())?;
+        action = "refreshed";
+    } else {
+        // No active account: restore a soft-deleted one, or create the row
+        // when the database has none at all.
+        let soft_deleted: Option<String> = conn
+            .query_row(
+                "SELECT id FROM staff WHERE username = ?1 AND deleted_at IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
+                params![DEVELOPER_USERNAME],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match soft_deleted {
+            Some(id) => {
+                conn.execute(
+                    "UPDATE staff SET deleted_at = NULL, role = 'Developer', password_hash = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+                    params![id, DEVELOPER_SEED_HASH, now],
+                )
+                .map_err(|e| e.to_string())?;
+                action = "restored";
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO staff (id, full_name, username, role, password_hash, created_at, updated_at, origin_node) \
+                     VALUES (?1, 'Benedict Bernard', ?2, 'Developer', ?3, ?4, ?4, ?5)",
+                    params![uuid_v7(), DEVELOPER_USERNAME, DEVELOPER_SEED_HASH, now, node],
+                )
+                .map_err(|e| e.to_string())?;
+                action = "seeded";
+            }
+        }
+    }
     conn.execute(
         "DELETE FROM sync_outbox WHERE rowid > ?1",
         params![outbox_before],
@@ -2053,10 +2115,11 @@ fn ensure_developer_account(conn: &Connection) -> Result<(), String> {
         "staff.seed_developer",
         "staff",
         DEVELOPER_USERNAME,
-        "the Developer master account was seeded on this install",
+        &format!("the Developer master account was {} on this install", action),
         None,
-        Some(&json!({ "role": "Developer" })),
-    )
+        Some(&json!({ "role": "Developer", "action": action })),
+    )?;
+    Ok(())
 }
 
 fn meta_get(conn: &Connection, key: &str) -> Option<String> {
@@ -2354,12 +2417,19 @@ pub fn room_update_impl(conn: &mut Connection, payload: Value, token: String) ->
 }
 
 
-pub fn staff_list_impl(conn: &Connection) -> CmdResult<Value> {
+pub fn staff_list_impl(conn: &Connection, viewer_role: &str) -> CmdResult<Value> {
+    // Correction list #7 item 1 (Benedict, Dec 18 2026): the Developer's
+    // master account is invisible to every other role. It still signs in and
+    // passes every gate; it just never appears on a staff list, and the
+    // privilege order already stops anyone below the Developer managing it.
     let mut stmt = conn
-        .prepare("SELECT id, full_name, username, role FROM staff WHERE deleted_at IS NULL ORDER BY id")
+        .prepare(
+            "SELECT id, full_name, username, role FROM staff \
+             WHERE deleted_at IS NULL AND (?1 = 'Developer' OR role != 'Developer') ORDER BY id",
+        )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map(params![viewer_role], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "fullName": r.get::<_, String>(1)?,
