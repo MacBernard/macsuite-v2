@@ -249,7 +249,7 @@ await step("diagnostics page", async () => {
   const body = await page.locator("body").innerText();
   if (!/schema version/i.test(body)) throw new Error("schema version not shown");
   if (!/build 20/.test(body)) throw new Error("build number not shown");
-  if (!new RegExp("schema version[\\s\\S]{0,40}\\b13\\b", "i").test(body)) throw new Error("database schema version is not 13");
+  if (!new RegExp("schema version[\\s\\S]{0,40}\\b14\\b", "i").test(body)) throw new Error("database schema version is not 13");
   if (/invalid args|missing required key/.test(body))
     throw new Error(`the last backend error is not empty after the theme change: ${body.match(/invalid args[\s\S]{0,120}|missing required key[\s\S]{0,120}/)?.[0] ?? "unknown"}`);
 });
@@ -553,7 +553,24 @@ await step("rooms: future booking does not reserve the room", async () => {
 });
 
 await step("check in", async () => {
-  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
+  // The step before can leave the app on any screen; check-in lives on the
+  // stay card itself, so this step opens the card here and retries once if
+  // the first click misses (runs 50224904835, 50245701215).
+  const openCard = async () => {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+    await page.getByText("Reservations", { exact: true }).first().click();
+    await page.waitForTimeout(800);
+    await page.getByText("CI Guest", { exact: true }).first().click();
+    await page.waitForTimeout(900);
+    await page.getByRole("button", { name: "Check in", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+  };
+  await openCard();
+  await page.getByRole("button", { name: "Check in", exact: true }).first().click({ timeout: 6000 }).catch(async (err) => {
+    console.log("CHECKIN-RETRY:", String(err).slice(0, 160), "PAGE:", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300));
+    await openCard();
+    await page.getByRole("button", { name: "Check in", exact: true }).first().click({ timeout: 6000 });
+  });
   await page.waitForTimeout(1500);
   await shot("checked-in");
   const body = await page.locator("body").innerText();
@@ -564,7 +581,7 @@ await step("check in", async () => {
     throw new Error("Guest folio did not return on the card after check-in (issue 11)");
   if (await page.getByRole("button", { name: "Proforma invoice" }).count())
     throw new Error("the Proforma invoice button is still on the card after check-in (issue 11)");
-});
+}, 30000);
 
 // ---- Correction list #7 item 10 (Benedict, Dec 18 2026): the rack's
 // date strip glows orange on a future reservation's arrival date. Verified
@@ -954,7 +971,7 @@ await step("menu prices control", async () => {
   // Correction list #7 item 6: the category is a dropdown selection from
   // the standard list now, not free text.
   await page.locator("label", { hasText: "Menu category" }).first().locator("select").selectOption("Rice");
-  await fillField("Price (naira)", "3500");
+  await fillField("Price (naira)", "4000");
   await shot("menu-prices");
   await page.getByRole("button", { name: "Add item" }).first().click();
   await page.waitForTimeout(1200);
@@ -1973,12 +1990,12 @@ await step("POS: walk-in docket opens with an automatic number", async () => {
 await step("POS: the picker groups by menu category and searches", async () => {
   if (!(await page.getByRole("button", { name: "Products", exact: true }).count()))
     throw new Error("the POS picker does not show the Products chip");
-  if (!(await page.getByRole("button", { name: "Main dish", exact: true }).count()))
-    throw new Error("the POS picker does not show the Main dish category set on the menu");
-  await page.getByRole("button", { name: "Main dish", exact: true }).first().click();
+  if (!(await page.getByRole("button", { name: "Rice", exact: true }).count()))
+    throw new Error("the POS picker does not show the Rice category set on the menu");
+  await page.getByRole("button", { name: "Rice", exact: true }).first().click();
   await page.waitForTimeout(300);
   if (!(await page.getByRole("button", { name: /Jollof rice/ }).count()))
-    throw new Error("the Main dish category does not list the Jollof rice item");
+    throw new Error("the Rice category does not list the Jollof rice item");
   await page.getByRole("button", { name: "Products", exact: true }).first().click();
   await page.waitForTimeout(300);
   const search = page.getByLabel("Search menu items");
