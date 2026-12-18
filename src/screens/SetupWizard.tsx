@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BAR_SEED, completeSetup, deploymentSet, deploymentUnlock, feedConfigSave, LAUNDRY_SEED, LOCK_VENDORS, RESTAURANT_SEED, VERSION_LABEL } from "../api";
+import { BAR_SEED, completeSetup, deploymentSet, deploymentUnlock, feedConfigSave, LAUNDRY_SEED, LOCK_VENDORS, lanJoinCodeGet, RESTAURANT_SEED, VERSION_LABEL } from "../api";
+import ConnectToHost from "./ConnectToHost";
 import { Button } from "../components/ui/button";
 import { Field, Input, Select } from "../components/ui/input";
 import { cn, toKobo } from "../lib/utils";
@@ -18,6 +19,15 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Stage 2 (Benedict, Dec 18 2026): onboarding opens with the role
+  // choice. The host runs the profiling wizard below and finishes it
+  // holding the hotel's join code; a client never sees the wizard: it
+  // finds the host on the network and connects with one tap, signing in
+  // with the staff accounts that already live there. The online choice is
+  // shown for what it is: dormant until the hotel subscribes and the
+  // Developer configures hosting under Settings.
+  const [phase, setPhase] = useState<"choose" | "host" | "client">("choose");
+  const [joinCode, setJoinCode] = useState("");
 
   const [hotelName, setHotelName] = useState("");
   const [tagline, setTagline] = useState("");
@@ -57,6 +67,12 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
   const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
   const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
   useEffect(() => { if (step === 1) applyTheme(palette, "system"); }, [step]); // live preview on the Colours step
+  // The host's join code, shown on the Ready step: issued from the hotel's
+  // node id, so it is stable for the life of the installation.
+  useEffect(() => {
+    if (step !== 6 || joinCode) return;
+    lanJoinCodeGet().then((r) => setJoinCode((r as { code?: string }).code ?? "")).catch(() => {});
+  }, [step, joinCode]);
   // The hotel logo is stored as a data URL in the profile and rendered by
   // the login portal and every document's letterhead. It is downscaled to at
   // most 512px on the long edge so terminals load it instantly and the
@@ -190,6 +206,58 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
       setSaving(false);
     }
   };
+
+  if (phase === "client") {
+    return <ConnectToHost onDone={onDone} onBack={() => setPhase("choose")} />;
+  }
+
+  if (phase === "choose") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-6">
+        <div className="w-full max-w-2xl">
+          <div className="mb-6 flex items-center gap-3">
+            <img src="/macsuite-logo-s.png" alt="MacSuite logo" className="h-11 w-11" />
+            <div>
+              <div className="text-base font-semibold">MacSuite</div>
+              <div className="text-xs text-muted">Setup</div>
+            </div>
+          </div>
+          <div className="rounded-[var(--radius-card)] border border-border bg-surface p-6">
+            <h1 className="text-2xl font-semibold text-text">How will this MacSuite run?</h1>
+            <p className="mt-1 text-sm text-muted">
+              One hotel, many computers: the data lives in one place, and every other computer connects to it. Setup happens once, on the computer that holds the data.
+            </p>
+            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <button
+                onClick={() => setPhase("host")}
+                className="rounded-[var(--radius-card)] border border-border bg-surface p-5 text-left transition-colors hover:border-brand"
+              >
+                <div className="text-sm font-semibold text-text">Offline: this computer is the host</div>
+                <p className="mt-2 text-xs text-muted">
+                  The hotel's data will live here. Run the full setup on this computer, then other computers on the premises network join it as clients.
+                </p>
+              </button>
+              <button
+                onClick={() => setPhase("client")}
+                className="rounded-[var(--radius-card)] border border-border bg-surface p-5 text-left transition-colors hover:border-brand"
+              >
+                <div className="text-sm font-semibold text-text">Offline: this computer is a client</div>
+                <p className="mt-2 text-xs text-muted">
+                  Another computer here already runs MacSuite as the host. This computer finds it, connects with one tap and signs in with its staff accounts. Nothing is configured twice.
+                </p>
+              </button>
+            </div>
+            <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface p-4">
+              <div className="text-sm font-semibold text-text">Online (cloud)</div>
+              <p className="mt-1 text-xs text-muted">
+                Online replication stays dormant until the hotel subscribes and the Developer configures hosting under Settings. When it arrives, the first computer registers the hotel to the cloud and every other computer joins with the same hotel id: the same one-setup rule, over the internet.
+              </p>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div className="flex min-h-screen">
@@ -479,6 +547,15 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
                   </div>
                 ))}
               </div>
+              {joinCode && (
+                <div className="mt-4 rounded-[var(--radius-card)] border border-border bg-brand/5 p-4">
+                  <p className="text-sm font-semibold text-text">Clients join with this code</p>
+                  <p className="mt-1 text-2xl font-bold tracking-[0.25em] text-text">{joinCode}</p>
+                  <p className="mt-1 text-xs text-muted">
+                    Other computers on this network choose "client" at their own setup, find {hotelName || "this hotel"} by name and connect with one tap. The code is the fallback when the network hides the host; it stays under Settings, Network.
+                  </p>
+                </div>
+              )}
               <div className="mt-4 rounded-[var(--radius-card)] border border-border bg-surface p-4">
                 <p className="text-sm font-semibold text-text">Developer: deployment mode</p>
                 <p className="text-xs text-muted">How this install behaves online. Locked to the Developer; changeable later in Administration.</p>
@@ -572,7 +649,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
           {error && step !== 6 && <p className="mt-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
           <div className="mt-8 flex justify-between border-t border-border pt-5">
-            {step > 0 ? <Button variant="ghost" onClick={back}>Back</Button> : <span />}
+            {step > 0 ? (
+              <Button variant="ghost" onClick={back}>Back</Button>
+            ) : (
+              <Button variant="ghost" onClick={() => setPhase("choose")}>Back</Button>
+            )}
             {step < 6 && <Button onClick={next}>Continue</Button>}
           </div>
         </div>

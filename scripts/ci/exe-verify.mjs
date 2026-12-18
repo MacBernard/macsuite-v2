@@ -155,6 +155,13 @@ await page.waitForLoadState("domcontentloaded");
 page.on("pageerror", (e) => console.log("PAGE-ERROR:", String(e).slice(0, 300)));
 
 // ---- Setup wizard on the real exe ----
+// Stage 2: onboarding opens with the offline/online and host/client
+// choice; the walk takes the host path, which runs the full profiling
+// wizard and finishes holding the hotel's join code.
+await step("setup: choose how this computer runs", async () => {
+  await page.getByRole("button", { name: "Offline: this computer is the host" }).click({ timeout: 30000 });
+  await shot("setup-mode-host");
+});
 await step("setup: hotel details", async () => {
   await page.getByPlaceholder("e.g. Cactus Hotel Gombe").fill("CI Verify Hotel", { timeout: 30000 });
   await shot("setup-hotel");

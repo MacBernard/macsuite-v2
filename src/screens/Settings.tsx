@@ -4,7 +4,7 @@
 // switches and the payment feed stay with the Administrator (the Developer
 // passes every gate). A normal user sees only their own profile.
 import { useEffect, useState } from "react";
-import { feedConfigGet, feedConfigSave, lanHostGet, lanHostSet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
+import { feedConfigGet, feedConfigSave, lanHostGet, lanHostSet, lanJoinCodeGet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
 import Letterhead from "../components/Letterhead";
 import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE } from "../lib/letterheadTemplates";
@@ -59,6 +59,9 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const [lanMode, setLanMode] = useState<"standalone" | "host">("standalone");
   const [lanPort, setLanPort] = useState(5177);
   const [lanRunning, setLanRunning] = useState(false);
+  // Stage 2: the hotel's join code, shown beside the switch so the admin
+  // can read it out to a client machine without hunting for it.
+  const [lanCode, setLanCode] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -103,6 +106,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
       setLanMode((r as { enabled?: boolean }).enabled ? "host" : "standalone");
       setLanPort((r as { port?: number }).port ?? 5177);
       setLanRunning(!!(r as { running?: boolean }).running);
+      lanJoinCodeGet().then((c) => setLanCode((c as { code?: string }).code ?? "")).catch(() => {});
     }).catch(() => { /* the panel just shows the stored state as off */ });
   }, [admin]);
 
@@ -329,7 +333,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
         <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
           <h2 className="text-sm font-semibold text-text">Network (LAN)</h2>
           <p className="text-xs text-muted">
-            One computer holds the hotel\u2019s data; the others reach it over the premises network. The host is the machine that already keeps the data. Client mode arrives with the next stage.
+            One computer holds the hotel\u2019s data; the others reach it over the premises network. The host is the machine that already keeps the data; a client machine chooses its role at its own onboarding and connects with one tap.
           </p>
           <div className="space-y-2">
             <label className="flex items-start gap-2.5 text-sm text-text">
@@ -342,7 +346,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             </label>
             <label className="flex items-start gap-2.5 text-sm text-muted">
               <input type="radio" name="lan-mode" disabled className="mt-0.5" />
-              <span><span className="font-medium">Client</span> <span className="text-xs">\u2014 connects to the host (arrives with the next stage)</span></span>
+              <span><span className="font-medium">Client</span> <span className="text-xs">\u2014 connects to the host (chosen at onboarding)</span></span>
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -352,6 +356,11 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
                 ? `Serving the hotel\u2019s data on port ${lanPort}. Other computers reach this one; the first start may ask Windows for firewall permission once.`
                 : "Not serving. This computer keeps its own data."}
             </span>
+            {lanCode && (
+              <span className="text-xs text-muted" data-testid="lan-join-code">
+                Clients join with this code: <span className="font-mono font-semibold text-text">{lanCode}</span>
+              </span>
+            )}
           </div>
         </section>
       )}

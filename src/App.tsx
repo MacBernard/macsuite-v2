@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
+import { getState, lanTargetInit, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
 import { canOpen, isServiceRole, landingNav } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
@@ -78,6 +78,10 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
+      // LAN stage 2: a client machine joined a host at its own onboarding.
+      // It holds no hotel data, skips setup entirely, and signs in against
+      // the host, with every command travelling over the network.
+      if (await lanTargetInit()) { setPhase("login"); return; }
       const s = (await getState()) as { setup_complete: boolean; hotel_name: string };
       if (!s.setup_complete) { setPhase("setup"); return; }
       // Screenshot harness: sign in as the developer account straight away.

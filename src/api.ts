@@ -23,10 +23,48 @@ export const sessionUser = () => SESSION_USER;
 let SESSION_TOKEN = "";
 export const setSessionToken = (t: string) => { SESSION_TOKEN = t; };
 
+// LAN stage 2 (Benedict, Dec 18 2026): the client machine's target host.
+// When it is set, every command travels to the host over HTTP instead of
+// the local backend; the answers are exactly what the same commands answer
+// on the host itself, under the same session and role gates. Read once at
+// startup from the stored join record, and set the moment a connect
+// succeeds.
+let LAN_TARGET: { addr: string; port: number } | null = null;
+export const lanTarget = () => LAN_TARGET;
+export async function lanTargetInit(): Promise<boolean> {
+  if (!IS_TAURI) return false;
+  try {
+    const res = await invoke<{ ok: boolean; client: { addr: string; port: number } | null }>("lan_client_get");
+    if (res?.client) { LAN_TARGET = { addr: res.client.addr, port: res.client.port }; return true; }
+  } catch { /* an older shell or a plain browser: no client record */ }
+  return false;
+}
+
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd === "profile_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") ||  cmd === "laundry_services_list" || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") ||  cmd === "laundry_services_list" || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
     merged.token = SESSION_TOKEN;
+  }
+  // A client machine carries no hotel data: its commands go to the host.
+  if (IS_TAURI && LAN_TARGET) {
+    let data: unknown;
+    try {
+      const res = await fetch(`http://${LAN_TARGET.addr}:${LAN_TARGET.port}/cmd`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cmd, args: merged })
+      });
+      data = await res.json();
+    } catch (e) {
+      recordError(cmd, String(e));
+      throw new Error(`The host at ${LAN_TARGET.addr}:${LAN_TARGET.port} is not answering. Is the host computer on and running MacSuite?`);
+    }
+    if (data && typeof data === "object" && (data as { ok?: unknown }).ok === false) {
+      const message = (data as { error?: unknown }).error;
+      recordError(cmd, typeof message === "string" ? message : "the host refused the command");
+      throw new Error(typeof message === "string" && message ? message : `The host refused "${cmd}".`);
+    }
+    return data as T;
   }
   if (IS_TAURI) {
     try {
@@ -135,6 +173,19 @@ export const settingsUpdate = (payload: Record<string, unknown>) => call("settin
 export type LanHostState = { ok: boolean; enabled: boolean; running: boolean; port: number };
 export const lanHostGet = () => call<LanHostState>("lan_host_get");
 export const lanHostSet = (on: boolean) => call<LanHostState>("lan_host_set", { on });
+// Stage 2: onboarding's offline/online and host/client choice, the host's
+// join code, and the client's one-tap connect. A client that has joined
+// routes every command to its host through the LAN_TARGET branch above.
+export type LanDiscovered = { ok: boolean; app: string; hotelName: string; hotelId: string; addr: string; port: number };
+export type LanClientRecord = { hotelName: string; hotelId: string; addr: string; port: number };
+export const lanDiscover = () => call<LanDiscovered[]>("lan_discover");
+export const lanClientConnect = async (payload: { addr: string; port?: number; hotelId?: string; joinCode?: string }) => {
+  const res = await call<{ ok: boolean; hotelName: string; hotelId: string; addr: string; port: number }>("lan_client_connect", { payload });
+  LAN_TARGET = { addr: res.addr, port: res.port };
+  return res;
+};
+export const lanClientGet = () => call<{ ok: boolean; client: LanClientRecord | null }>("lan_client_get");
+export const lanJoinCodeGet = () => call<{ ok: boolean; code: string; hotelName: string; port: number }>("lan_join_code_get");
 // Mail (correction list #6 items 2, 3): the SMTP settings the Administrator
 // saves and every send of a document or confirmation through that server.
 export const mailConfigGet = () => call<Record<string, unknown>>("mail_config_get");

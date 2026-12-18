@@ -10,13 +10,18 @@
 //! Developer) turns the server on and off, the switch survives a restart,
 //! and a request over the network answers exactly what the same command
 //! answers on the host machine itself, under the same session and role
-//! gates. Client mode (discovery, one-tap connect) arrives in stage 2.
+//! gates. Stage 2 added the client side (Benedict, Dec 18 2026):
+//! onboarding first asks offline or online, then host or client. The host
+//! issues the hotel's join code and answers discovery pings with the
+//! hotel's name and id; a client machine never repeats the setup: it finds
+//! the host, connects with one tap, and signs in with the staff accounts
+//! that already live on the host.
 //! The scanner capture commands stay off the network on purpose: the
 //! scanner hangs off the machine standing in front of the guest. And
 //! `lan_host_set` stays off it too: a machine-local switch, since a remote
 //! off switch would hand every client the power to disconnect the hotel.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -121,7 +126,20 @@ pub fn dispatch(conn: &mut Connection, cmd: &str, args: &Value) -> CmdResult<Val
         "setup_get_state" => setup_get_state_impl(conn),
         "setup_complete" => setup_complete_impl(conn, v(args, "payload")?),
         "login" => login_impl(conn, s(args, "username")?, s(args, "password")?),
-        "profile_get" => profile_get_impl(conn),
+        // Over the network the profile answers in two depths: a signed-in
+        // session sees the whole profile (a client machine prints the
+        // hotel's invoices, which carry the bank block); a stranger asking
+        // the host directly sees only what the login portal needs. The
+        // host's own shell keeps the full read either way.
+        "profile_get" => {
+            let token = os(args, "token").unwrap_or_default();
+            let authed = !token.is_empty() && session_viewer_role(conn, &token).is_ok();
+            if authed {
+                profile_get_impl(conn)
+            } else {
+                profile_public_get_impl(conn)
+            }
+        }
         "db_info" => db_info_impl(conn),
         "prefs_get" => prefs_get_impl(conn, s(args, "username")?),
         "prefs_set" => prefs_set_impl(conn, s(args, "username")?, s(args, "key")?, s(args, "value")?),
@@ -292,6 +310,262 @@ pub fn dispatch(conn: &mut Connection, cmd: &str, args: &Value) -> CmdResult<Val
     }
 }
 
+// ---- Stage 2: onboarding's choice, the join code and the client
+// (Benedict, Dec 18 2026). Onboarding first asks offline or online, then
+// host or client. The host runs the full setup once; the client machine
+// never repeats it. The join code is the pairing key for the
+// address-by-hand path, shown on the host's own screens only: it never
+// travels in a discovery reply or a hello answer. ----
+
+pub const LAN_DISCOVERY_PORT: u16 = 5178;
+const DISCOVERY_MAGIC: &[u8] = b"MACSUITE_DISCOVER_V1";
+const LAN_CLIENT_META_KEY: &str = "lan_client";
+const LAN_JOIN_CODE_META_KEY: &str = "lan_join_code";
+
+/// The hotel's public identity, as discovery and the hello carry it. The
+/// join code is deliberately absent: it is typed by a person reading it
+/// off the host's screen, never broadcast over the network.
+pub fn lan_identity(conn: &Connection) -> Value {
+    json!({
+        "ok": true,
+        "app": "MacSuite v2",
+        "hotelName": hotel_name(conn),
+        "hotelId": node_id(conn),
+        "port": LAN_PORT
+    })
+}
+
+/// The hotel's name for the hello and the join-code screens. A machine
+/// with no completed profile (a client's own database) answers empty.
+pub fn hotel_name(conn: &Connection) -> String {
+    conn.query_row(
+        "SELECT hotel_name FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .unwrap_or_default()
+}
+
+/// The code clients pair with, shown as XXXX-XXXX from an alphabet with
+/// no look-alike pairs. It is derived from the hotel's node id, so it is
+/// stable for the life of the installation and distinct per hotel.
+const CODE_ALPHABET: &[u8] = b"ACDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+fn lan_join_code_new(node: &str) -> String {
+    let mut state: u64 = 0;
+    for (i, b) in node.bytes().enumerate() {
+        state = state
+            .wrapping_mul(31)
+            .wrapping_add(b as u64)
+            .wrapping_add((i as u64) * 7)
+            % 0x7FFF_FFFF;
+    }
+    let mut code = String::with_capacity(9);
+    for i in 0..8 {
+        state = state
+            .wrapping_mul(1_103_515_245)
+            .wrapping_add(12_345 + i as u64)
+            % 0x7FFF_FFFF;
+        code.push(CODE_ALPHABET[(state % CODE_ALPHABET.len() as u64) as usize] as char);
+        if i == 3 {
+            code.push('-');
+        }
+    }
+    code
+}
+
+/// The stored code, generating it on first use.
+pub fn lan_join_code(conn: &Connection) -> String {
+    if let Ok(stored) = conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        params![LAN_JOIN_CODE_META_KEY],
+        |r| r.get::<_, String>(0),
+    ) {
+        return stored;
+    }
+    let code = lan_join_code_new(&node_id(conn));
+    let _ = conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+        params![LAN_JOIN_CODE_META_KEY, code],
+    );
+    code
+}
+
+/// Codes compare without their dash and case-insensitively: a person
+/// types them off a screen, and the dash is punctuation, not data.
+pub fn lan_join_code_matches(stored: &str, given: &str) -> bool {
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_uppercase())
+            .collect()
+    };
+    !given.trim().is_empty() && norm(stored) == norm(given)
+}
+
+/// Read (or issue) the join code. Before anybody has signed in, the
+/// onboarding wizard itself, it may be read only while setup is still
+/// open; after setup only the Administrator or the Developer reads it.
+pub fn lan_join_code_get_impl(conn: &Connection, token: &str) -> CmdResult<Value> {
+    if token.is_empty() {
+        let done: Option<i64> = conn
+            .query_row("SELECT 1 FROM hotel_profile WHERE setup_complete = 1 LIMIT 1", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if done.is_some() {
+            return Err("Sign in to read the hotel's join code.".into());
+        }
+    } else {
+        let role = session_viewer_role(conn, token)?;
+        if role != "Administrator" && role != "Developer" {
+            return Err("Only the Administrator or the Developer may read the hotel's join code.".into());
+        }
+    }
+    Ok(json!({ "ok": true, "code": lan_join_code(conn), "hotelName": hotel_name(conn), "port": LAN_PORT }))
+}
+
+/// The client record this machine stored when it joined its host.
+pub fn lan_client_get_impl(conn: &Connection) -> CmdResult<Value> {
+    let client = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![LAN_CLIENT_META_KEY],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok());
+    Ok(json!({ "ok": true, "client": client }))
+}
+
+/// The smallest HTTP client the join needs: one POST, one JSON reply, std
+/// only, so the core crate stays as light as stage 1 left it. HTTP/1.0
+/// keeps the reply a plain, non-chunked body.
+fn http_post_json(addr: &str, port: u16, path: &str, body: &Value, timeout: std::time::Duration) -> Result<Value, String> {
+    use std::io::{Read as _, Write as _};
+    let payload = body.to_string();
+    let mut stream = std::net::TcpStream::connect((addr, port)).map_err(|e| {
+        format!(
+            "The host did not answer at {addr}:{port} ({e}). Check that the host computer is on, MacSuite is running there, and both computers are on the same network."
+        )
+    })?;
+    stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    let request = format!(
+        "POST {path} HTTP/1.0\r\nHost: {addr}:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        payload.len(),
+        payload
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("The request could not be sent: {e}"))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("The host's reply could not be read: {e}"))?;
+    let text = String::from_utf8_lossy(&raw);
+    let reply_body = text.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+    serde_json::from_str(reply_body).map_err(|_| "The host's reply was not readable".to_string())
+}
+
+/// The client's one-tap join: ask the host who it is, check the hotel id
+/// and the join code when the caller brought one, then store the host on
+/// this machine so every command from now on travels to the host. The
+/// client's own database stays empty: the hotel's data lives on the host.
+pub fn lan_client_connect_impl(conn: &Connection, payload: Value) -> CmdResult<Value> {
+    let addr = payload["addr"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or("The host address is required.")?;
+    if payload["port"].as_u64().map(|p| p > 65535).unwrap_or(false) {
+        return Err("The port must be between 1 and 65535.".into());
+    }
+    let port = payload["port"].as_u64().unwrap_or(LAN_PORT as u64) as u16;
+    let code = payload["joinCode"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut hello_args = json!({});
+    if let Some(code) = &code {
+        hello_args["joinCode"] = json!(code);
+    }
+    let hello = http_post_json(
+        &addr,
+        port,
+        "/lan/hello",
+        &json!({ "cmd": "lan_hello", "args": hello_args }),
+        std::time::Duration::from_secs(6),
+    )?;
+    if hello["ok"] != json!(true) {
+        return Err(hello["error"].as_str().unwrap_or("The host refused the connection").to_string());
+    }
+    if let Some(expected) = payload["hotelId"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(found) = hello["hotelId"].as_str() {
+            if expected != found {
+                return Err(format!(
+                    "That address is serving a different hotel ({}).",
+                    hello["hotelName"].as_str().unwrap_or("unknown")
+                ));
+            }
+        }
+    }
+    let record = json!({
+        "hotelName": hello["hotelName"].as_str().unwrap_or(""),
+        "hotelId": hello["hotelId"].as_str().unwrap_or(""),
+        "addr": addr,
+        "port": port
+    });
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+        params![LAN_CLIENT_META_KEY, record.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "hotelName": record["hotelName"], "hotelId": record["hotelId"], "addr": addr, "port": port }))
+}
+
+/// The client's scan: one broadcast question, every host on the network
+/// answers with its identity. Runs for about `timeout_ms` and de-duplicates
+/// the answers per hotel and address.
+pub fn lan_discover(timeout_ms: u64) -> Vec<Value> {
+    let socket = match std::net::UdpSocket::bind(("0.0.0.0", 0)) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let _ = socket.set_broadcast(true);
+    let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(400)));
+    for target in ["255.255.255.255:5178", "127.0.0.1:5178"] {
+        let _ = socket.send_to(DISCOVERY_MAGIC, target);
+    }
+    let mut found: Vec<Value> = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.clamp(300, 4000));
+    while std::time::Instant::now() < deadline {
+        let mut buf = [0u8; 1024];
+        match socket.recv_from(&mut buf) {
+            Ok((n, src)) => {
+                let Ok(text) = std::str::from_utf8(&buf[..n]) else { continue };
+                let Ok(reply) = serde_json::from_str::<Value>(text) else { continue };
+                if reply["ok"] != json!(true) || reply["hotelId"].as_str().is_none() {
+                    continue;
+                }
+                let mut item = reply;
+                item["addr"] = json!(src.ip().to_string());
+                let dupe = found
+                    .iter()
+                    .any(|f| f["hotelId"] == item["hotelId"] && f["addr"] == item["addr"]);
+                if !dupe {
+                    found.push(item);
+                }
+            }
+            Err(_) => continue,
+        }
+    }
+    found
+}
+
 // ---- The HTTP host ----
 
 /// One listening host. `stop` takes it down cleanly; dropping it unblocks
@@ -331,6 +605,36 @@ pub fn start(db: Arc<Mutex<Connection>>, port: u16) -> std::io::Result<LanServer
             serve_one(&mut request, &db);
         }));
     }
+    // The discovery listener answers "who is hosting here?" pings so a
+    // client machine finds this hotel by name instead of typing an
+    // address. It shares the host's lifetime: the same stop flag ends it.
+    {
+        let db = db.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let socket = match std::net::UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT)) {
+                Ok(s) => s,
+                Err(_) => return, // another instance already answers; discovery is a convenience
+            };
+            let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            let mut buf = [0u8; 256];
+            loop {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                match socket.recv_from(&mut buf) {
+                    Ok((n, src)) if buf[..n].starts_with(DISCOVERY_MAGIC) => {
+                        let reply = match db.lock() {
+                            Ok(conn) => lan_identity(&conn),
+                            Err(_) => continue,
+                        };
+                        let _ = socket.send_to(reply.to_string().as_bytes(), src);
+                    }
+                    _ => continue,
+                }
+            }
+        });
+    }
     Ok(LanServer { stop, server, workers: Mutex::new(workers) })
 }
 
@@ -367,8 +671,14 @@ fn dispatch_locked(db: &Mutex<Connection>, cmd: &str, args: &Value) -> CmdResult
 /// string, so the network carries exactly what the shell would show.
 fn serve_one(request: &mut tiny_http::Request, db: &Mutex<Connection>) {
     let path = request.url().split('?').next().unwrap_or("").to_string();
-    let is_post = *request.method() == tiny_http::Method::Post;
-    let (status, reply) = if !is_post || (path != "/cmd" && path != "cmd") {
+    let method = request.method().clone();
+    let (status, reply) = if method == tiny_http::Method::Options {
+        // The client's browser context asks before its first cross-origin
+        // command; the preflight gets the same open answer.
+        (200, json!({ "ok": true }))
+    } else if path == "/lan/hello" || path == "lan/hello" {
+        read_and_hello(request, db)
+    } else if method != tiny_http::Method::Post || (path != "/cmd" && path != "cmd") {
         (
             404,
             json!({ "ok": false, "error": "Unknown endpoint; POST /cmd with { cmd, args }" }),
@@ -402,10 +712,55 @@ fn serve_one(request: &mut tiny_http::Request, db: &Mutex<Connection>) {
         }
     };
     let mut response = tiny_http::Response::from_string(reply.to_string()).with_status_code(status);
-    if let Ok(header) =
-        tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-    {
-        response.add_header(header);
+    // The client's commands come from the webview's own origin, so the
+    // host answers cross-origin on purpose: the session and role gates
+    // guard the data, not the browser's same-origin rule.
+    for (name, value) in [
+        ("Access-Control-Allow-Origin", "*"),
+        ("Access-Control-Allow-Headers", "Content-Type"),
+        ("Access-Control-Allow-Methods", "POST, OPTIONS"),
+    ] {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
     }
     let _ = request.respond(response);
+}
+
+/// The hello the client's first contact answers: who this hotel is, and
+/// whether the join code the caller brought is this hotel's. The reply
+/// never carries the code itself.
+fn read_and_hello(request: &mut tiny_http::Request, db: &Mutex<Connection>) -> (u16, Value) {
+    let mut body = Vec::new();
+    let read = {
+        let mut reader = request.as_reader().take((MAX_BODY_BYTES + 1) as u64);
+        reader.read_to_end(&mut body)
+    };
+    let req = read
+        .ok()
+        .and_then(|_| serde_json::from_slice::<Value>(&body).ok())
+        .unwrap_or_else(|| json!({}));
+    let given = req
+        .get("joinCode")
+        .and_then(|v| v.as_str())
+        .or_else(|| req.get("args").and_then(|a| a.get("joinCode")).and_then(|v| v.as_str()))
+        .map(|s| s.to_string());
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(_) => {
+            return (
+                200,
+                json!({ "ok": false, "error": "The host's database is busy; try again in a moment" }),
+            )
+        }
+    };
+    if let Some(code) = given {
+        if !lan_join_code_matches(&lan_join_code(&conn), &code) {
+            return (
+                200,
+                json!({ "ok": false, "error": "That join code is not this hotel's; read it again on the host's screen" }),
+            );
+        }
+    }
+    (200, lan_identity(&conn))
 }
