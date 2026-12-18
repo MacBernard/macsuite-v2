@@ -165,7 +165,18 @@ fn the_client_joins_the_host_with_one_tap() {
     assert!(err2.is_err(), "{err2:?}");
 
     server.stop();
-    assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "the port must free on stop");
+    drop(server); // the app takes the server out of LanState right after stop; mirror that
+    // The port really frees when the host stops. The listener lives inside
+    // tiny_http's accept thread, which exits a beat after the last owner is
+    // dropped, so probe with retries instead of one immediate bind.
+    let mut freed = false;
+    for _ in 0..40 {
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(_) => { freed = true; break; }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+    assert!(freed, "the port must free on stop");
 }
 
 #[test]

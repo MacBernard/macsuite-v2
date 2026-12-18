@@ -4,7 +4,7 @@
 //! this module only owns the switch.
 use crate::db::{CmdResult, Db};
 use macsuite_core::lan::{
-    lan_client_connect_impl, lan_client_get_impl, lan_cloud_set_impl, lan_discover, lan_host_get_impl,
+    lan_client_connect_impl, lan_client_get_impl, lan_cloud_set_impl, lan_host_get_impl,
     lan_host_set_impl, lan_join_code_get_impl, lan_online_join_impl, lan_sync_run_impl,
     lan_sync_target_get_impl, start, LanServer, LAN_PORT,
 };

@@ -9,6 +9,8 @@ mod winstate;
 
 pub use db::*;
 
+use std::sync::Mutex;
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
