@@ -99,7 +99,6 @@ pub fn room_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdRe
 }
 
 #[tauri::command]
-#[tauri::command]
 pub fn discipline_add(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().map_err(|_| "The database is busy")?;
     macsuite_core::discipline::discipline_add_impl(&conn, payload, token)
@@ -124,6 +123,7 @@ pub fn statistics_overview(db: tauri::State<Db>, payload: Value, token: String) 
     let conn = db.0.lock().map_err(|_| "The database is busy")?;
     macsuite_core::statistics::statistics_overview_impl(&conn, payload, token)
 }
+#[tauri::command]
 pub fn settings_update(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
     let mut conn = db.0.lock().map_err(|_| "The database is busy")?;
     macsuite_core::db::settings_update_impl(&mut conn, payload, token)
