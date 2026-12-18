@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "core"]
+members = ["src-tauri", "core", "mirror"]

@@ -716,11 +716,31 @@ pub fn lan_sync_hub_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
     if !lan_join_code_matches(&lan_join_code(conn), given) {
         return Err("That join code is not this hotel's; read it again on the host's screen.".into());
     }
+    // Stage 4: the hosted mirror (Benedict, Dec 18 2026). A mirror a
+    // Developer just deployed is empty: no hotel lives there yet. The
+    // FIRST machine that joins hands the mirror the hotel's full copy
+    // (seedPush) and the mirror adopts it; every later machine seeds from
+    // the mirror as usual. The handover happens once: a mirror that
+    // already holds a hotel refuses a seed, so no peer can ever overwrite
+    // the hotel with its own copy.
+    let mirror_empty = hotel_name(conn).is_empty();
+    let seed_push = args["seedPush"].as_bool().unwrap_or(false);
+    if seed_push && !mirror_empty {
+        return Err("This mirror already holds a hotel; only the first machine to join hands it over.".into());
+    }
+    // A mirror with no hotel absorbs nothing yet: an ordinary push would
+    // fill it piecemeal before the adoption handshake ever runs, and the
+    // seed that follows would then find a mirror that already looks
+    // populated. The spoke re-sends with its full copy on the next round
+    // trip, so deferring here loses nothing.
+    let defer_push = mirror_empty && !seed_push;
     let peer = args["nodeId"].as_str().unwrap_or("").to_string();
     let mut applied = json!({});
-    if let Some(batch) = args.get("push").filter(|b| b.is_object()) {
-        if batch["entries"].as_array().map(|e| !e.is_empty()).unwrap_or(false) {
-            applied = apply_batch_relay(conn, batch)?;
+    if !defer_push {
+        if let Some(batch) = args.get("push").filter(|b| b.is_object()) {
+            if batch["entries"].as_array().map(|e| !e.is_empty()).unwrap_or(false) {
+                applied = apply_batch_relay(conn, batch)?;
+            }
         }
     }
     let acked = args["ackedUpTo"].as_i64().unwrap_or(0);
@@ -768,6 +788,7 @@ pub fn lan_sync_hub_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
         "nodeId": node_id(conn),
         "batch": batch,
         "seed": seed,
+        "needsSeed": mirror_empty,
         "cursor": cursor
     }))
 }
@@ -833,10 +854,12 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
     let cursor = if hub_node.is_empty() { 0 } else { pull_since(conn, &hub_node)? };
     // The first pull with a mirror seeds the full copy; after that only
     // the changes flow.
-    let seed = !seeded;
+    let seed_flag = !seeded;
+    let seed = seed_flag;
     let push = export_batch(conn, 0, 1000)?;
     let pushed_count = push["entries"].as_array().map(|e| e.len()).unwrap_or(0);
     let pushed_max = push["maxRowid"].as_i64().unwrap_or(0);
+    let mut handed_over = false;
     let reply = http_post_json_url(
         &base,
         "/cmd",
@@ -853,8 +876,53 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
     if reply["ok"] != json!(true) {
         return Err(reply["error"].as_str().unwrap_or("The mirror refused the sync").to_string());
     }
-    // The mirror accepted the push: retire those entries locally.
-    if pushed_max > 0 {
+    // Stage 4: the mirror just said it is empty (needsSeed). The first
+    // machine that joins hands it the hotel's full copy and the mirror
+    // adopts it; an empty machine must not seed an empty mirror with
+    // nothing. The mirror now holds the complete state, pending entries
+    // included, so the whole outbox retires at once afterwards.
+    let reply = if reply["needsSeed"].as_bool().unwrap_or(false) {
+        handed_over = true;
+        let has_hotel: Option<i64> = conn
+            .query_row("SELECT 1 FROM hotel_profile WHERE setup_complete = 1 LIMIT 1", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if has_hotel.is_none() {
+            return Err(
+                "The mirror is empty and this machine holds no hotel yet; run the setup on the hotel's own machine first.".into(),
+            );
+        }
+        let seed = export_seed(conn)?;
+        http_post_json_url(
+            &base,
+            "/cmd",
+            &json!({ "cmd": "lan_sync", "args": {
+                "nodeId": node_id(conn),
+                "joinCode": code,
+                "seedPush": true,
+                "push": seed,
+                "ackedUpTo": 0,
+                "sinceRowid": 0,
+                // Always a seed round: the reply's cursor becomes this
+                // machine's fresh baseline against the mirror, even when
+                // this machine had synced an older copy of it before (a
+                // recreated mirror starts its outbox from rowid 1 again).
+                "seed": true
+            } }),
+            std::time::Duration::from_secs(120),
+        )?
+    } else {
+        reply
+    };
+    if reply["ok"] != json!(true) {
+        return Err(reply["error"].as_str().unwrap_or("The mirror refused the sync").to_string());
+    }
+    // The mirror accepted the push: retire those entries locally. After a
+    // handover the mirror holds the complete state, pending entries
+    // included, so the whole outbox retires at once.
+    if handed_over {
+        ack_pushed(conn, i64::MAX)?;
+    } else if pushed_max > 0 {
         ack_pushed(conn, pushed_max)?;
     }
     let hub_node = reply["nodeId"].as_str().unwrap_or("").to_string();
@@ -894,6 +962,7 @@ pub fn lan_sync_run_impl(conn: &Connection, args: &Value) -> CmdResult<Value> {
         "pushed": pushed_count,
         "pulled": entries,
         "seeded": seed,
+        "handedOver": handed_over,
         "cursor": new_cursor,
         "applied": reply["applied"]
     }))
@@ -954,6 +1023,25 @@ pub fn lan_online_join_impl(conn: &Connection, payload: Value) -> CmdResult<Valu
     }
     lan_cloud_write(conn, &record)?;
     let sync = lan_sync_run_impl(conn, &json!({}))?;
+    if record["hotelName"].as_str().unwrap_or("").is_empty() {
+        // A mirror that was empty learns the hotel from the machine that
+        // handed it over: read the identity again now that the handshake
+        // has run, so the join result and the stored record carry the
+        // hotel's real name.
+        if let Ok(hello) = http_post_json_url(
+            &base,
+            "/lan/hello",
+            &json!({ "cmd": "lan_hello", "args": { "joinCode": code } }),
+            std::time::Duration::from_secs(10),
+        ) {
+            let name = hello["hotelName"].as_str().unwrap_or("").to_string();
+            if !name.is_empty() {
+                record["hotelName"] = json!(name);
+                record["hotelId"] = hello["hotelId"].clone();
+                lan_cloud_write(conn, &record)?;
+            }
+        }
+    }
     Ok(json!({ "ok": true, "hotelName": record["hotelName"], "hotelId": record["hotelId"], "sync": sync }))
 }
 

@@ -1901,6 +1901,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "macsuite-mirror"
+version = "2.0.0"
+dependencies = [
+ "macsuite-core",
+ "rusqlite",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -77,6 +77,11 @@ jobs:
         shell: pwsh
         run: npx tauri build
 
+      # The hosted mirror (LAN stage 4) rides the same run: one cargo
+      # build, the core crate is already compiled for the installer.
+      - name: Build the hosted mirror exe
+        run: cargo build --release -p macsuite-mirror
+
       - name: Upload Windows Installer Artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -85,6 +90,7 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/macsuite.exe
+            src-tauri/target/release/macsuite-mirror.exe
           if-no-files-found: error
           retention-days: 30
 
