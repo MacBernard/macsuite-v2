@@ -2542,7 +2542,7 @@ await step("lan host: the settings switch serves the hotel's data on the network
   }).then((r) => r.json());
   const login = await ask("login", { username: "admin", password: "admin-ci-pass-1" });
   if (!login.ok || !login.token) throw new Error(`the host did not issue a session over HTTP: ${JSON.stringify(login)}`);
-  const rooms = await ask("rooms_list", {});
+  const rooms = await ask("rooms_list", { token: login.token });
   if (!rooms.ok) throw new Error(`rooms_list over HTTP failed: ${JSON.stringify(rooms)}`);
   const staff = await ask("staff_list", { token: login.token });
   if (!staff.ok) throw new Error(`staff_list over HTTP with the issued token failed: ${JSON.stringify(staff)}`);
