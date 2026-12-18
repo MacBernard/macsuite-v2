@@ -26,7 +26,6 @@ import Administrator from "./screens/Administrator";
 import ServiceDashboard from "./screens/ServiceDashboard";
 import PosScreen from "./screens/PosScreen";
 import Organisation from "./screens/Organisation";
-import Statistics from "./screens/Statistics";
 import Discipline from "./screens/Discipline";
 import { Sidebar, type NavKey } from "./components/Sidebar";
 import Diagnostics from "./screens/Diagnostics";
@@ -47,7 +46,6 @@ const TITLES: Record<NavKey, [string, string]> = {
   chart: ["Guest chart", "The in-stay ledger: who is here and what they owe"],
   payments: ["Payments", "Every deposit and payout the desk recorded"],
   accounting: ["Accounting", "Expenditures, the monthly profit and loss, and the numbers that matter"],
-  statistics: ["Statistics", "Occupancy, room performance and revenue by department"],
   administrator: ["Administrator", "Staff accounts and access"],
   organisation: ["Organisation", "Corporate accounts and their discount rates"],
   discipline: ["Discipline & tracking", "Staff conduct records and staff activity"],
@@ -257,7 +255,6 @@ export default function App() {
           {nav === "payments" && <Payments role={role} />}
           {nav === "accounting" && <Accounting />}
 
-          {nav === "statistics" && <Statistics />}
           {nav === "administrator" && <Administrator role={role} onOpenHotelDetails={() => setDetailsOpen(true)} />}
           {nav === "organisation" && <Organisation role={role} />}
 

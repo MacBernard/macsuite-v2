@@ -1,9 +1,9 @@
-import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, FileWarning, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, TrendingUp, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
+import { Activity, BedDouble, CalendarCheck2, Clock3, CreditCard, FileWarning, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Search, Shirt, Sparkles, Sun, Users, UtensilsCrossed, Wallet, Wine, Building2, Calculator, ShieldCheck, type LucideIcon, ShoppingCart } from "lucide-react";
 import { cn } from "../lib/utils";
 import { VERSION_LABEL } from "../api";
 import { canOpen, isServiceRole } from "../lib/roles";
 
-export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "statistics" | "administrator" | "organisation" | "discipline" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos" | "settings";
+export type NavKey = "rack" | "bookings" | "rooms" | "reservations" | "housekeeping" | "guests" | "chart" | "payments" | "accounting" | "administrator" | "organisation" | "discipline" | "keycards" | "diagnostics" | "restaurant" | "bar" | "laundry" | "pos" | "settings";
 
 const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "rack", label: "Room rack", icon: LayoutGrid },
@@ -15,9 +15,6 @@ const LIVE: { key: NavKey; label: string; icon: LucideIcon }[] = [
   { key: "chart", label: "Guest chart", icon: ScrollText },
   { key: "payments", label: "Payments", icon: Wallet },
   { key: "accounting", label: "Accounting", icon: Calculator },
-  // Statistics (correction list #4 item 11): the house's operational
-  // analytics, opened to management and accounting by canOpen.
-  { key: "statistics", label: "Statistics", icon: TrendingUp },
   { key: "administrator", label: "Administrator", icon: ShieldCheck },
   { key: "organisation", label: "Organisation", icon: Building2 },
   // Discipline and tracking (correction list #4 item 10): management work.

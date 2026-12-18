@@ -293,16 +293,18 @@ await step("accounting opens without an active subscription", async () => {
 // tests); the CI login is a Manager, so this step proves acceptance on the
 // real exe: the code is typed in, the license activates, and the licenses
 // table shows the modules it activated. ----
-// ---- Correction list #4 item 11: the statistics module opens and shows
-// the month's analytics (the CI login is a Manager, who reads them). ----
+// ---- Correction list #4 item 11, folded by correction list #7 item 5
+// (Benedict, Dec 18 2026): the statistics module now lives inside
+// Accounting's KPIs tab; the CI login is a Manager, who reads them. ----
 await step("statistics opens", async () => {
-  await page.getByRole("button", { name: "Statistics", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Statistics" }).first().waitFor({ state: "visible", timeout: 8000 });
-  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Accounting", exact: true }).first().click();
+  await page.getByRole("heading", { name: "Accounting" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.getByRole("button", { name: "KPIs" }).first().click();
+  await page.waitForTimeout(1200);
   await shot("statistics-opens");
   const body = await page.locator("body").innerText();
   if (!/Revenue by department/i.test(body) || !/Room performance/i.test(body))
-    throw new Error("the statistics screen does not show the revenue and room performance tables");
+    throw new Error("the KPIs tab does not show the revenue and room performance tables");
 });
 
 // ---- Correction list #4 item 10: discipline and tracking open for the

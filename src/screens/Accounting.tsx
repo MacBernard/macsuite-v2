@@ -9,6 +9,7 @@ import { naira, toKobo, todayStr } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
 import { DailyPosSales, DailyStock } from "./DailyReports";
 import type { Profile } from "../lib/types";
+import { StatisticsPanel } from "./Statistics";
 
 // Accounting (proposal 3.4): the money the hotel spends and the monthly
 // profit-and-loss statement, as v1's Accounting screens worked. Every
@@ -1173,6 +1174,9 @@ export default function Accounting() {
                 ))}
               </div>
             ) : null}
+            {/* Correction list #7 item 5 (Benedict, Dec 18 2026): the Statistics
+                screen folded in here as the month's house statistics. */}
+            <StatisticsPanel month={month} />
           </div>
         ) : (
           <div className="text-sm text-muted">Loading the KPIs…</div>

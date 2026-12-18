@@ -2,18 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { profileGet, statisticsOverview } from "../api";
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Button } from "../components/ui/button";
-import { Field, Input } from "../components/ui/input";
-import { naira, todayStr } from "../lib/utils";
+import { naira } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
 import type { Profile } from "../lib/types";
 
 // Statistics (correction list #4 item 11, Benedict, Dec 17 2026): the
-// house's operational analytics, its own module beside Accounting. The
-// money documents live in Accounting; this screen answers the questions a
-// manager asks each month: how full the house ran, which rooms sold, what
-// each division brought in, and how many guests arrived and left. Every
-// figure is computed server-side from the real records; a quiet month
-// reads as zero, never a guess.
+// house's operational analytics. Correction list #7 item 5 (Benedict, Dec
+// 18 2026) folded it into Accounting's KPIs tab, so this is now a panel
+// the Accounting screen renders, not a screen of its own. It answers the
+// questions a manager asks each month: how full the house ran, which rooms
+// sold, what each division brought in, and how many guests arrived and
+// left. Every figure is computed server-side from the real records; a
+// quiet month reads as zero, never a guess.
 type OccDay = { day: string; occupied: number; totalRooms: number; rateBp: number };
 type RoomRow = { number: string; typeName: string; nights: number; revenueKobo: number };
 type Overview = {
@@ -84,8 +84,7 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-export default function Statistics() {
-  const [month, setMonth] = useState(todayStr().slice(0, 7));
+export function StatisticsPanel({ month }: { month: string }) {
   const [data, setData] = useState<Overview | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [features, setFeatures] = useState<{ bar: boolean; restaurant: boolean; laundry: boolean } | null>(null);
@@ -137,12 +136,7 @@ export default function Statistics() {
       {error ? <div className="border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</div> : null}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex items-end gap-3">
-          <Field label="Month">
-            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value || todayStr().slice(0, 7))} />
-          </Field>
-          <Button onClick={load} disabled={loading}>Refresh</Button>
-        </div>
+        <div className="text-sm font-medium text-text">The month's house statistics</div>
         <Button variant="primary" onClick={() => setPrintOpen(true)} disabled={!data}>Print report</Button>
       </div>
 
