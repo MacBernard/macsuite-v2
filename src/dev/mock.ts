@@ -443,6 +443,8 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
           if (other) throw "Room " + room.number + " still holds a stay that has not checked out";
         }
       }
+      if (!p.checkInNow && (p.checkIn ?? "") <= today) throw "A reservation must start on a date ahead of today; use Check-in for a guest arriving today";
+      if (p.checkInNow && (p.checkIn ?? "") !== today) throw "A check-in must be dated today (" + today + "); pick today's date or make it a reservation";
       const b: Booking = {
         id: uuid(), code: "MS-DEV-" + String(state.bookings.length + 10001).padStart(5, "0"), guestId, source: p.source ?? "walk_in",
         status: p.checkInNow ? "checked_in" : "reserved", checkIn: p.checkIn ?? "", checkOut: p.checkOut ?? "",
@@ -599,7 +601,9 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       // the nights actually stayed.
       const today = todayStr();
       if (b.checkOut > today) {
-        b.nights = nightsBetween(b.checkIn, today);
+        // A guest who arrives and leaves the same day is a day-use stay:
+        // zero nights, not an error.
+        b.nights = b.checkIn === today ? 0 : nightsBetween(b.checkIn, today);
         b.checkOut = today;
       }
       b.status = "checked_out";

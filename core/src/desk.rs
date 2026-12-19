@@ -190,7 +190,14 @@ pub fn checkout_in_tx(
     } else {
         (old_check_out.clone(), 0)
     };
-    let nights = nights_between(&check_in, &new_check_out)?;
+    // Date discipline (Benedict, Dec 19 2026): with the check-in locked to
+    // today, a guest who arrives and leaves the same day is a day-use stay:
+    // it checks out with zero nights instead of being refused.
+    let nights = if new_check_out == check_in {
+        0
+    } else {
+        nights_between(&check_in, &new_check_out)?
+    };
     tx.execute(
         "UPDATE bookings SET status='checked_out', check_out = ?2, nights = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
         params![id, new_check_out, nights, now],
@@ -621,6 +628,23 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     let mut discount_kobo = payload["discountPerNight"].as_i64().unwrap_or(0);
     let check_in_now = payload["checkInNow"].as_bool().unwrap_or(false);
 
+    // Date discipline (Benedict, Dec 19 2026): a check-in is dated today,
+    // strictly, and a reservation sits strictly ahead of today. The desk
+    // cannot backdate an arrival, and a guest arriving today is checked in,
+    // not reserved.
+    if check_in_now {
+        if check_in != today {
+            return Err(format!(
+                "A check-in must be dated today ({}); pick today's date or make it a reservation",
+                today
+            ));
+        }
+    } else if check_in <= today {
+        return Err(
+            "A reservation must start on a date ahead of today; use Check-in for a guest arriving today".into(),
+        );
+    }
+
     let rooms = payload["rooms"].as_array().ok_or("Pick at least one room")?;
     if rooms.is_empty() { return Err("Pick at least one room".into()); }
 
@@ -987,8 +1011,12 @@ pub fn booking_no_show_impl(conn: &mut Connection, id: String, token: String) ->
 
 pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
-    let status: String = conn
-        .query_row("SELECT status FROM bookings WHERE id = ?1 AND deleted_at IS NULL", params![id], |r| r.get(0))
+    let (status, check_in, check_out): (String, String, String) = conn
+        .query_row(
+            "SELECT status, check_in, check_out FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .map_err(|_| "Booking not found".to_string())?;
     if status != "reserved" { return Err("Only a reserved booking can be checked in".into()); }
     let today = crate::db::lagos_today();
@@ -997,6 +1025,30 @@ pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -
     let code: String = tx
         .query_row("SELECT code FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
         .map_err(|e| e.to_string())?;
+    // Date discipline (Benedict, Dec 19 2026): a check-in is dated today,
+    // strictly. A guest who shows up after the reserved arrival is checked
+    // in as of today: the stay's nights start from today, the nights that
+    // were reserved before today leave the calendar, and the audit trail
+    // records the arrival that was replaced.
+    let mut arrival_moved: Option<String> = None;
+    if check_in < today {
+        tx.execute(
+            "UPDATE booking_nights SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE booking_id = ?1 AND date < ?3 AND deleted_at IS NULL",
+            params![id, now, today],
+        )
+        .map_err(|e| e.to_string())?;
+        let nights = if check_out > today {
+            nights_between(&today, &check_out)?
+        } else {
+            0
+        };
+        tx.execute(
+            "UPDATE bookings SET check_in = ?2, nights = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
+            params![id, today, nights, now],
+        )
+        .map_err(|e| e.to_string())?;
+        arrival_moved = Some(check_in.clone());
+    }
     // The three guards: arrival day, clean rooms, previous guest gone.
     checkin_guards(&tx, &id, &today)?;
     tx.execute("UPDATE bookings SET status='checked_in', updated_at=?2, rev=rev+1 WHERE id=?1", params![id, now])
@@ -1006,8 +1058,13 @@ pub fn booking_check_in_impl(conn: &mut Connection, id: String, token: String) -
     if profile_smart_cards(&tx) {
         issue_cards(&tx, &id)?;
     }
+    let after = if let Some(old_arrival) = &arrival_moved {
+        json!({ "status": "checked_in", "checkedInOn": today, "arrivalMovedFrom": old_arrival })
+    } else {
+        json!({ "status": "checked_in", "checkedInOn": today })
+    };
     audit(&tx, &actor, "booking.check_in", "booking", &id, &code,
-        Some(&json!({ "status": "reserved" })), Some(&json!({ "status": "checked_in", "checkedInOn": today })))?;
+        Some(&json!({ "status": "reserved" })), Some(&after))?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true }))
 }
@@ -1201,11 +1258,9 @@ pub fn booking_move_impl(conn: &mut Connection, id: String, new_check_in: String
         .map_err(|_| "The booking's check-in date is invalid".to_string())?;
     let new_in = chrono::NaiveDate::parse_from_str(&new_check_in, "%Y-%m-%d")
         .map_err(|_| "The new check-in date must be YYYY-MM-DD".to_string())?;
-    let today = chrono::NaiveDate::parse_from_str(&crate::db::lagos_today(), "%Y-%m-%d")
-        .map_err(|_| "Could not read today's date".to_string())?;
-    if new_in < today {
-        return Err("A reservation cannot move to a day that has passed".into());
-    }
+    // Date discipline (Benedict, Dec 19 2026): the rack selection is fine;
+    // a drag may pull a reservation onto or past today. The guest card is
+    // where backdating is barred.
     let delta = (new_in - old_in).num_days();
     if delta == 0 {
         return Ok(json!({ "ok": true, "moved": false }));

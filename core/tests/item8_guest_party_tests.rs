@@ -39,15 +39,33 @@ fn session(conn: &Connection, username: &str) -> String {
 }
 
 fn make_booking(conn: &mut Connection, room: &str) -> String {
+    // Date discipline (Benedict, Dec 19 2026): the command refuses a
+    // reservation dated today or earlier, so the seed books strictly ahead
+    // and repairs the record to the arrival day the test asked for, the way
+    // real data looks.
     let payload = json!({
-        "checkIn": day(0), "checkOut": day(2), "source": "reservation",
+        "checkIn": day(2), "checkOut": day(4), "source": "reservation",
         "rooms": [{"roomId": room}],
         "guest": {"fullName": "Lead Guest", "phone": "08011112222", "idType": "NIN", "idNumber": "12345678901"},
         "checkInNow": false
     });
     let tok = session(conn, "manager");
     let res = booking_create_impl(conn, payload, tok).expect("booking seeds");
-    res["id"].as_str().unwrap().to_string()
+    let id = res["id"].as_str().unwrap().to_string();
+    conn.execute("DELETE FROM booking_nights WHERE booking_id = ?1", params![id]).unwrap();
+    conn.execute(
+        "UPDATE bookings SET check_in = ?2, check_out = ?3, nights = 2 WHERE id = ?1",
+        params![id, day(0), day(2)],
+    )
+    .unwrap();
+    for i in 0..2 {
+        conn.execute(
+            "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, '2026-12-19T00:00:00Z', 'local')",
+            params![format!("{}-seed{}", id, i), id, room, day(i)],
+        )
+        .unwrap();
+    }
+    id
 }
 
 fn party_guest(conn: &mut Connection) -> String {

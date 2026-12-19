@@ -48,6 +48,13 @@ fn make_booking(conn: &mut Connection, room: &str, check_in: &str, check_out: &s
     res["id"].as_str().unwrap().to_string()
 }
 
+/// Simulate real data from before the date discipline (Benedict, Dec 19
+/// 2026): a reservation whose arrival day has come or passed. Only tests
+/// touch this path; the desk cannot create such a record any more.
+fn backdate(conn: &Connection, booking_id: &str, to: &str) {
+    conn.execute("UPDATE bookings SET check_in = ?2 WHERE id = ?1", params![booking_id, to]).unwrap();
+}
+
 fn history(conn: &Connection, booking_id: &str) -> Vec<(String, String)> {
     let mut stmt = conn
         .prepare("SELECT status, recorded_by FROM booking_status_history WHERE booking_id = ?1 ORDER BY created_at DESC, id DESC")
@@ -69,9 +76,12 @@ fn live_nights(conn: &Connection, booking_id: &str) -> i64 {
 fn booked_then_checked_in_then_out_records_each_step() {
     let mut conn = db();
     seed(&conn);
-    // The arrival is yesterday: checking out today is the stay's second
-    // day, which the one-night minimum allows.
-    let id = make_booking(&mut conn, "r101", &day(-1), &day(1), false);
+    // A late arrival (date discipline, Benedict Dec 19 2026): the stay was
+    // reserved ahead, the record carries an arrival that has passed, and
+    // the check-in stamps today; checking out today closes a day-use stay,
+    // which the zero-night allowance permits.
+    let id = make_booking(&mut conn, "r101", &day(1), &day(3), false);
+    backdate(&conn, &id, &day(-1));
     // Booked opens the history, recorded by the desk that took it.
     let h = history(&conn, &id);
     assert_eq!(h.len(), 1, "a fresh booking opens with one history entry: {:?}", h);
@@ -107,8 +117,10 @@ fn no_show_frees_the_nights_and_refuses_wrong_states() {
     assert!(err.contains("has not started"), "too-early no-show refused: {}", err);
     assert_eq!(history(&conn, &early).len(), 1, "a refused no-show records nothing");
 
-    // A stay that starts today can be marked: the guest did not turn up.
-    let id = make_booking(&mut conn, "r101", &day(0), &day(2), false);
+    // A stay whose arrival day has come (the record was reserved ahead and
+    // the day arrived) can be marked: the guest did not turn up.
+    let id = make_booking(&mut conn, "r101", &day(2), &day(4), false);
+    backdate(&conn, &id, &day(0));
     booking_no_show_impl(&mut conn, id.clone(), tok.clone()).expect("no-show marks");
     let b = booking_get_impl(&conn, id.clone()).expect("detail reads");
     assert_eq!(b["status"].as_str().unwrap(), "no_show");
@@ -130,7 +142,7 @@ fn cancellation_and_walkin_record_their_entries() {
     let mut conn = db();
     seed(&conn);
     // A cancelled reservation closes its history with the cancellation.
-    let id = make_booking(&mut conn, "r102", &day(0), &day(2), false);
+    let id = make_booking(&mut conn, "r102", &day(2), &day(4), false);
     let tok = session(&conn, "manager");
     booking_cancel_impl(&mut conn, id.clone(), tok.clone()).expect("cancels");
     let h = history(&conn, &id);

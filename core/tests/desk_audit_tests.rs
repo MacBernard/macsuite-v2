@@ -48,15 +48,47 @@ fn day(offset: i64) -> String {
 }
 
 fn make_booking(conn: &mut Connection, room: &str, check_in: &str, check_out: &str) -> String {
+    // Date discipline (Benedict, Dec 19 2026): the command refuses a
+    // reservation dated today or earlier, so the seed books strictly ahead
+    // and then repairs the record to the historical dates the test asked
+    // for, the way real data looks.
+    let ci = chrono::NaiveDate::parse_from_str(check_in, "%Y-%m-%d").unwrap();
+    let co = chrono::NaiveDate::parse_from_str(check_out, "%Y-%m-%d").unwrap();
+    let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap();
+    let span = (co - ci).num_days();
+    let seeded_in = if ci > today {
+        ci
+    } else {
+        static SEED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let slot = SEED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as i64;
+        today + chrono::Duration::days(30 + 14 * slot)
+    };
+    let seeded_out = seeded_in + chrono::Duration::days(span);
     let payload = json!({
-        "checkIn": check_in, "checkOut": check_out, "source": "reservation",
+        "checkIn": seeded_in.to_string(), "checkOut": seeded_out.to_string(), "source": "reservation",
         "rooms": [{"roomId": room}],
         "guest": {"fullName": "Test Guest", "phone": "08000000001"},
         "checkInNow": false
     });
     let tok = session(conn, "manager");
     let res = booking_create_impl(conn, payload, tok).expect("booking seeds");
-    res["id"].as_str().unwrap().to_string()
+    let id = res["id"].as_str().unwrap().to_string();
+    if seeded_in != ci {
+        conn.execute("DELETE FROM booking_nights WHERE booking_id = ?1", params![id]).unwrap();
+        conn.execute(
+            "UPDATE bookings SET check_in = ?2, check_out = ?3, nights = ?4 WHERE id = ?1",
+            params![id, check_in, check_out, span],
+        )
+        .unwrap();
+        for i in 0..span {
+            conn.execute(
+                "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, '2026-12-19T00:00:00Z', 'local')",
+                params![format!("{}-seed{}", id, i), id, room, (ci + chrono::Duration::days(i)).to_string()],
+            )
+            .unwrap();
+        }
+    }
+    id
 }
 
 /// A real backend-issued session for a seeded staff account.

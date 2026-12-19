@@ -251,9 +251,11 @@ fn no_active_subscription_no_new_booking() {
     conn.execute("INSERT INTO room_types (id, name, rate_kobo) VALUES ('rt','Standard',20000)", []).unwrap();
     conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r1','101','rt','ready')", []).unwrap();
     let today = lagos_today_date();
+    // Date discipline (Benedict, Dec 19 2026): a reservation sits strictly
+    // ahead of today, so the gate walk books tomorrow.
     let payload = json!({
-        "checkIn": today.to_string(),
-        "checkOut": today.succ_opt().unwrap().to_string(),
+        "checkIn": (today + chrono::Duration::days(1)).to_string(),
+        "checkOut": (today + chrono::Duration::days(2)).to_string(),
         "rooms": [{ "roomId": "r1" }],
         "guest": { "fullName": "Gate Guest" }
     });
@@ -309,8 +311,8 @@ fn the_developer_passes_the_license_gates() {
     conn.execute("INSERT INTO room_types (id, name, rate_kobo) VALUES ('rt','Standard',20000)", []).unwrap();
     conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r1','101','rt','ready')", []).unwrap();
     let booking = json!({
-        "checkIn": today.to_string(),
-        "checkOut": today.succ_opt().unwrap().to_string(),
+        "checkIn": (today + chrono::Duration::days(1)).to_string(),
+        "checkOut": (today + chrono::Duration::days(2)).to_string(),
         "rooms": [{ "roomId": "r1" }],
         "guest": { "fullName": "Developer Walkthrough" }
     });

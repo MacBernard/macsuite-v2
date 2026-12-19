@@ -25,6 +25,9 @@ export function toKobo(nairaValue: number | string) {
 export const todayStr = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: HOTEL_TZ }).format(new Date());
 
+/** Tomorrow in Lagos, as YYYY-MM-DD: the earliest day a reservation may start. */
+export const tomorrowStr = () => addDays(todayStr(), 1);
+
 export const addDays = (iso: string, n: number) => {
   // Parse as noon UTC so the arithmetic never shifts across zones, then read
   // the date parts back in UTC.

@@ -16,7 +16,8 @@ import { DataTable, Td, Th } from "../components/ui/table";
 import { Drawer } from "../components/ui/dialog";
 import { StateAutocomplete } from "../components/StateAutocomplete";
 import { Field, Input, Select } from "../components/ui/input";
-import { fmtDateTime, naira, todayStr, addDays, toKobo, cn } from "../lib/utils";
+import { fmtDateTime, naira, todayStr,
+  tomorrowStr, addDays, toKobo, cn } from "../lib/utils";
 import Letterhead from "../components/Letterhead";
 
 // Correction list #5 item 3 (Benedict, Dec 17 2026): the words the status
@@ -932,7 +933,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           <p className="mb-3 text-xs text-muted">This shifts the whole stay to new dates; the number of nights and the rate stay the same. To add nights at the end instead, use Extend stay.</p>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="New check-in date" required>
-              <Input type="date" value={newCheckIn} min={todayStr()} onChange={e => setNewCheckIn(e.target.value)} />
+              <Input type="date" value={newCheckIn} min={tomorrowStr()} onChange={e => setNewCheckIn(e.target.value)} />
             </Field>
             <Button onClick={() => act(() => bookingMove(b.id, newCheckIn))} disabled={busy || newCheckIn < todayStr() || newCheckIn === b.checkIn}>Save new dates</Button>
             <Button variant="ghost" onClick={() => { setMoveOpen(false); setNewCheckIn(b.checkIn); }}>Close</Button>
@@ -1125,7 +1126,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
     try {
       // Only a stay starting today checks in now; a future walk-in date is
       // really a reservation.
-      const checkInNow = source === "walk_in" && checkIn <= todayStr();
+      const checkInNow = source === "walk_in" && checkIn === todayStr();
       const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
         rooms: roomIds.map(id => ({ roomId: id, rate: picked[id], discountKobo: toKobo(pickedDisc[id] || "0") })),
@@ -1212,7 +1213,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
           {/* Changing the check-in moves the check-out with it: one night after
               the new arrival, which the desk then lengthens if the stay is
               longer. */}
-          <Input type="date" value={checkIn} onChange={e => {
+          <Input type="date" min={todayStr()} value={checkIn} onChange={e => {
             const v = e.target.value;
             if (v) {
               // Moving the arrival keeps the stay length: check-out slides
@@ -1223,7 +1224,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
             }
           }} />
         </Field>
-        <Field label="Check out"><Input type="date" value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>
+        <Field label="Check out"><Input type="date" min={checkIn || todayStr()} value={checkOut} onChange={e => setCheckOut(e.target.value)} /></Field>
       </div>
 
       <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-muted">Pick rooms</h3>

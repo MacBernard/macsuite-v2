@@ -65,10 +65,22 @@ fn db() -> rusqlite::Connection {
 }
 
 fn book(conn: &mut rusqlite::Connection, token: &str, check_in: &str, check_out: &str, room: &str) -> (String, String) {
+    // Date discipline (Benedict, Dec 19 2026): the command refuses a
+    // reservation dated today or earlier, so the seed books strictly ahead
+    // and repairs the record to the window the test asked for, the way
+    // real front-desk data looks.
+    let ci = chrono::NaiveDate::parse_from_str(check_in, "%Y-%m-%d").unwrap();
+    let co = chrono::NaiveDate::parse_from_str(check_out, "%Y-%m-%d").unwrap();
+    let nights = (co - ci).num_days().max(1);
+    let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d").unwrap();
+    let mut safe_ci = ci.succ_opt().unwrap();
+    if safe_ci <= today {
+        safe_ci = today.succ_opt().unwrap();
+    }
     let b = booking_create_impl(
         conn,
         json!({
-            "checkIn": check_in, "checkOut": check_out, "source": "walk_in",
+            "checkIn": safe_ci.to_string(), "checkOut": safe_ci.succ_opt().unwrap().to_string(), "source": "walk_in",
             "rooms": [{"roomId": room}],
             "guest": {"fullName": "Occupancy Guest", "phone": "08000000001"},
             "checkInNow": false
@@ -76,8 +88,22 @@ fn book(conn: &mut rusqlite::Connection, token: &str, check_in: &str, check_out:
         token.to_string(),
     )
     .expect("booking books");
+    let id = b["id"].as_str().unwrap().to_string();
+    conn.execute("DELETE FROM booking_nights WHERE booking_id = ?1", rusqlite::params![id]).unwrap();
+    conn.execute(
+        "UPDATE bookings SET check_in = ?2, check_out = ?3, nights = ?4 WHERE id = ?1",
+        rusqlite::params![id, check_in, check_out, nights],
+    )
+    .unwrap();
+    for i in 0..nights {
+        conn.execute(
+            "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, '2026-12-19T00:00:00Z', 'n1')",
+            rusqlite::params![format!("{}-seed{}", id, i), id, room, (ci + chrono::Duration::days(i)).to_string()],
+        )
+        .unwrap();
+    }
     (
-        b["id"].as_str().unwrap().to_string(),
+        id,
         b["code"].as_str().unwrap().to_string(),
     )
 }
@@ -184,10 +210,27 @@ fn the_bookings_screen_lists_strictly_current_date_activity() {
     booking_check_in_impl(&mut conn, inhouse.clone(), token.clone()).expect("check in");
 
     // A stay checked out three days ago is history (the video's complaint:
-    // MS-10002 checked out Dec 15 still listed on Dec 18).
-    let (past, past_code) = book(&mut conn, &token, &day(-4), &day(-3), "r102");
-    booking_check_in_impl(&mut conn, past.clone(), token.clone()).expect("check in");
-    booking_check_out_impl(&mut conn, past.clone(), token.clone()).expect("check out");
+    // MS-10002 checked out Dec 15 still listed on Dec 18). Under the date
+    // rules no command can produce that record any more, so the seed writes
+    // the history the way old data looks.
+    conn.execute(
+        "INSERT INTO guests (id, full_name, phone, created_at, updated_at, origin_node) VALUES ('g-past','Past Guest','08044445555','2026-12-15T00:00:00Z','2026-12-15T00:00:00Z','n1')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO bookings (id, code, guest_id, source, status, check_in, check_out, nights, adults, created_at, updated_at, origin_node) VALUES ('b-past','MS-SEEDPAST','g-past','walk_in','checked_out',?1,?2,1,1,'2026-12-15T00:00:00Z','2026-12-16T00:00:00Z','n1')",
+        rusqlite::params![day(-4), day(-3)],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo, updated_at, origin_node) VALUES ('br-past','b-past','r102',20000,'2026-12-15T00:00:00Z','n1')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES ('bn-past','b-past','r102',?1,'2026-12-15T00:00:00Z','n1')",
+        rusqlite::params![day(-4)],
+    ).unwrap();
+    let past = "b-past".to_string();
+    let past_code = "MS-SEEDPAST".to_string();
 
     // A reservation arriving today is today's activity.
     let (arriving, arriving_code) = book(&mut conn, &token, &day(0), &day(1), "r103");

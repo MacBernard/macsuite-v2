@@ -27,7 +27,7 @@ fn seed(conn: &Connection) {
 
 fn booking(conn: &mut Connection, tok: &str) -> (String, String) {
     let b = booking_create_impl(conn, json!({
-        "checkIn": lagos_today(), "checkOut": day(2), "source": "walk_in",
+        "checkIn": day(1), "checkOut": day(3), "source": "walk_in",
         "rooms": [{"roomId": "r101"}],
         "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
     }), tok.to_string()).unwrap();

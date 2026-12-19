@@ -201,11 +201,12 @@ fn sweep(conn: &mut Connection) {
 
     // Booking lifecycle
     let b1 = booking_create_impl(conn, json!({
-        "checkIn": today, "checkOut": day(2), "source": "reservation",
+        "checkIn": day(2), "checkOut": day(4), "source": "reservation",
         "rooms": [{"roomId": "r101"}],
         "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
     }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
-    assert!(!bookings_list_impl(conn, "".into(), "".into()).unwrap().as_array().unwrap().is_empty());
+    // A reservation dated ahead does not sit on the today list (date
+    // discipline, Benedict Dec 19 2026); the checked-in stay below does.
     let det = booking_get_impl(conn, b1.clone()).unwrap();
     assert!(det["rooms"].as_array().unwrap().len() >= 1);
     booking_extend_impl(conn, b1.clone(), day(3), tok.clone()).expect("extend while reserved");
@@ -214,12 +215,26 @@ fn sweep(conn: &mut Connection) {
 
     // A second stay runs the whole in-house flow: check in, pay, charge, out.
     let b2 = booking_create_impl(conn, json!({
-        "checkIn": day(-1), "checkOut": today, "source": "walk_in",
+        "checkIn": day(1), "checkOut": day(3), "source": "walk_in",
         "rooms": [{"roomId": "r102"}],
         "guest": {"fullName": "Ada Obi", "phone": "08022222222"}, "checkInNow": false
     }), tok.clone()).unwrap()["id"].as_str().unwrap().to_string();
+    // A late arrival (date discipline, Benedict Dec 19 2026): the walk
+    // repairs the record the way real data looks — an arrival the desk once
+    // backdated — then checks in, so the stay is stamped today and its past
+    // nights leave the calendar.
+    conn.execute("UPDATE bookings SET check_in = ?2, nights = 4 WHERE id = ?1", params![b2, day(-1)]).unwrap();
+    for off in [-1i64, 0] {
+        conn.execute(
+            "INSERT INTO booking_nights (id, booking_id, room_id, date, updated_at, origin_node) VALUES (?1, ?2, 'r102', ?3, '2026-12-19T00:00:00Z', 'local')",
+            params![format!("late{}", off), b2, day(off)],
+        )
+        .unwrap();
+    }
     booking_check_in_impl(conn, b2.clone(), tok.clone()).expect("check in");
     assert!(keycards_list_impl(conn).unwrap().as_array().unwrap().is_empty(), "manual-key hotels issue no cards");
+    assert!(!bookings_list_impl(conn, "".into(), "".into()).unwrap().as_array().unwrap().is_empty(),
+        "the checked-in stay shows on today's list");
     payments_list_impl(conn, json!({}), tok.clone());
     expenditure_add_impl(conn, json!({
         "department": "Housekeeping", "category": "Cleaning Materials",
