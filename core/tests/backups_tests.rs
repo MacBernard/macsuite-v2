@@ -160,3 +160,86 @@ fn autorun_catches_up_and_honours_the_switch() {
     conn.execute("DELETE FROM meta WHERE key = 'backups.last_run_epoch'", []).unwrap();
     assert!(backups_autorun_if_due(&conn, &root).is_none(), "a switched-off schedule never runs");
 }
+
+#[test]
+fn a_failed_autorun_records_the_error_and_an_audit_row() {
+    let (db, root) = fresh_db("autorun-fails");
+    let blocker = root.join("not-a-folder.txt");
+    std::fs::write(&blocker, b"x").expect("blocker file");
+    let conn = db.0.lock().unwrap();
+    // A schedule on and due (never run), with the second folder pointing at
+    // a regular file: the snapshot cannot start. The bad config arrives the
+    // way a hand-edited meta row would, since a save validates its folders.
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('backups.config', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [json!({
+            "enabled": true, "interval": "daily", "keep": 14,
+            "folder": root.join("backups").to_string_lossy(),
+            "secondFolder": blocker.to_string_lossy()
+        }).to_string()],
+    )
+    .expect("config written");
+    let cfg = backups_config_get_impl(&conn, session(&conn, "bk-admin"), &root).expect("config reads");
+    assert!(
+        cfg["lastError"].as_str().unwrap_or("").is_empty(),
+        "no error before the first attempt: {}",
+        cfg["lastError"]
+    );
+    let out = backups_autorun_if_due(&conn, &root);
+    assert!(out.is_none(), "a failed tick returns nothing");
+    let cfg = backups_config_get_impl(&conn, session(&conn, "bk-admin"), &root).expect("config reads");
+    let last_error = cfg["lastError"].as_str().unwrap_or("").to_string();
+    assert!(
+        last_error.contains("second backup folder"),
+        "records the real error: {last_error}"
+    );
+    let n: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'backups.failed' AND actor = 'system'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("audit readable");
+    assert!(n >= 1, "the failure is audited");
+}
+
+#[test]
+fn a_successful_backup_clears_the_recorded_error() {
+    let (db, root) = fresh_db("autorun-clears");
+    let blocker = root.join("not-a-folder.txt");
+    std::fs::write(&blocker, b"x").expect("blocker file");
+    let conn = db.0.lock().unwrap();
+    let token = session(&conn, "bk-admin");
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('backups.config', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [json!({
+            "enabled": true, "interval": "daily", "keep": 14,
+            "folder": root.join("backups").to_string_lossy(),
+            "secondFolder": blocker.to_string_lossy()
+        }).to_string()],
+    )
+    .expect("config written");
+    assert!(
+        backups_run_now_impl(&conn, token.clone(), &root).is_err(),
+        "the blocked run fails"
+    );
+    let cfg = backups_config_get_impl(&conn, token.clone(), &root).expect("config reads");
+    assert!(
+        !cfg["lastError"].as_str().unwrap_or("").is_empty(),
+        "the failure is recorded"
+    );
+    backups_config_save_impl(
+        &conn,
+        json!({"enabled": true, "interval": "daily", "keep": 14, "folder": root.join("backups"), "secondFolder": ""}),
+        token.clone(),
+        &root,
+    )
+    .expect("config saves");
+    backups_run_now_impl(&conn, token.clone(), &root).expect("the run succeeds now");
+    let cfg = backups_config_get_impl(&conn, token, &root).expect("config reads");
+    assert!(
+        cfg["lastError"].as_str().unwrap_or("").is_empty(),
+        "the error clears: {}",
+        cfg["lastError"]
+    );
+}

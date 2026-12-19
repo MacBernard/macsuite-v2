@@ -71,7 +71,18 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const [syncNote, setSyncNote] = useState("");
   // Backups (Benedict's backup plan, Dec 19 2026): the automatic rolling
   // snapshots of the database file, with a manual "Back up now".
-  const [backups, setBackups] = useState<{ enabled: boolean; interval: string; keep: number; folder: string; secondFolder: string; primaryFolder: string; lastRun: string }>({ enabled: true, interval: "daily", keep: 14, folder: "", secondFolder: "", primaryFolder: "", lastRun: "" });
+  // A failed backup attempt records its error as a small JSON record; the
+// badge in the Backups panel reads it back humanly.
+const backupErrorText = (raw: string): string => {
+  try {
+    const e = JSON.parse(raw) as { at?: string; error?: string };
+    return [e.at, e.error].filter(Boolean).join(": ");
+  } catch {
+    return raw;
+  }
+};
+
+const [backups, setBackups] = useState<{ enabled: boolean; interval: string; keep: number; folder: string; secondFolder: string; primaryFolder: string; lastRun: string; lastError: string }>({ enabled: true, interval: "daily", keep: 14, folder: "", secondFolder: "", primaryFolder: "", lastRun: "", lastError: "" });
   const [backupFiles, setBackupFiles] = useState<Array<{ folder: string; name: string; bytes: number; modified: number }>>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -417,6 +428,9 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             <Button onClick={saveBackups} disabled={busy === "backups"}>{busy === "backups" ? "Saving..." : "Save backup settings"}</Button>
           </div>
           <p className="text-xs text-muted">Snapshots go to <span className="font-medium">{backups.primaryFolder || "…"}</span>. Last backup: {backups.lastRun || "never"}.</p>
+          {backups.lastError && (
+            <p className="text-xs text-red-600 dark:text-red-300">Last failed backup attempt: {backupErrorText(backups.lastError)}</p>
+          )}
           {backupFiles.length > 0 && (
             <div className="space-y-1">
               {backupFiles.slice(0, 8).map((f) => (

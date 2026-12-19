@@ -17,6 +17,7 @@ use crate::db::{audit, require_session, CmdResult};
 const META_CONFIG: &str = "backups.config";
 const META_LAST: &str = "backups.last_run";
 const META_LAST_EPOCH: &str = "backups.last_run_epoch";
+const META_LAST_ERROR: &str = "backups.last_error";
 const FILE_PREFIX: &str = "macsuite-backup-";
 const DAILY_SECS: u64 = 86_400;
 const WEEKLY_SECS: u64 = 604_800;
@@ -178,9 +179,19 @@ fn run_backup(conn: &Connection, default_dir: &Path, cfg: &Value, actor: &str, r
         .map_err(|e| format!("The backup could not be written: {}", e))?;
     let bytes = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let mut copied_second = false;
+    let mut second_error = String::new();
     if let Some(second) = &second {
         if let Some(name) = target.file_name() {
-            copied_second = fs::copy(&target, second.join(name)).is_ok();
+            match fs::copy(&target, second.join(name)) {
+                Ok(_) => copied_second = true,
+                Err(e) => {
+                    second_error = format!(
+                        "the second copy to {} failed: {}",
+                        second.display(),
+                        e
+                    );
+                }
+            }
         }
     }
     let keep = cfg["keep"].as_u64().unwrap_or(14).max(1) as usize;
@@ -199,6 +210,7 @@ fn run_backup(conn: &Connection, default_dir: &Path, cfg: &Value, actor: &str, r
         "bytes": bytes,
         "primaryFolder": primary.to_string_lossy(),
         "secondFolder": copied_second,
+        "secondError": second_error,
     });
     audit(conn, actor, "backups.run", "database", &name, reason, None, Some(&after))?;
     Ok(after)
@@ -221,6 +233,7 @@ pub fn backups_config_get_impl(conn: &Connection, token: String, default_dir: &P
         "secondFolder": cfg["secondFolder"],
         "primaryFolder": primary.to_string_lossy(),
         "lastRun": last,
+        "lastError": meta_get(conn, META_LAST_ERROR).unwrap_or_default(),
         "due": due,
     }))
 }
@@ -256,10 +269,44 @@ pub fn backups_config_save_impl(conn: &Connection, payload: Value, token: String
     backups_config_get_impl(conn, token, default_dir)
 }
 
+/// One backup attempt with its outcome surfaced either way: a success
+/// clears the recorded error, a failure records it with a timestamp and
+/// writes an audit row, so a failed night shows in Settings and the log
+/// instead of vanishing with the tick (audit fix 3, Benedict, Dec 19 2026).
+fn run_backup_recorded(
+    conn: &Connection,
+    default_dir: &Path,
+    cfg: &Value,
+    actor: &str,
+    reason: &str,
+) -> Result<Value, String> {
+    match run_backup(conn, default_dir, cfg, actor, reason) {
+        Ok(result) => {
+            let _ = meta_set(conn, META_LAST_ERROR, "");
+            Ok(result)
+        }
+        Err(e) => {
+            let record = json!({ "at": crate::db::now_utc(), "error": e });
+            let _ = meta_set(conn, META_LAST_ERROR, &record.to_string());
+            let _ = audit(
+                conn,
+                actor,
+                "backups.failed",
+                "database",
+                "backups",
+                &e,
+                None,
+                Some(&record),
+            );
+            Err(e)
+        }
+    }
+}
+
 pub fn backups_run_now_impl(conn: &Connection, token: String, default_dir: &Path) -> CmdResult<Value> {
     let actor = require_session(conn, &token, &[])?;
     let cfg = read_config(conn);
-    run_backup(conn, default_dir, &cfg, &actor, "manual backup from Settings")
+    run_backup_recorded(conn, default_dir, &cfg, &actor, "manual backup from Settings")
 }
 
 pub fn backups_list_impl(conn: &Connection, token: String, default_dir: &Path) -> CmdResult<Value> {
@@ -293,8 +340,9 @@ pub fn backups_list_impl(conn: &Connection, token: String, default_dir: &Path) -
 /// the interval (or there has never been one), take the snapshot. A first
 /// run right after install gives every hotel day one backup from the
 /// start; a hotel that stayed closed for a week gets caught up on the
-/// next opening. A failed tick is silent here and retries on the next
-/// wake; the manual run surfaces errors in the Settings panel.
+/// next opening. A failed tick records its error with a timestamp and an
+/// audit row, shows as a badge in Settings, and retries on the next wake;
+/// a manual run surfaces errors in the Settings panel directly.
 pub fn backups_autorun_if_due(conn: &Connection, default_dir: &Path) -> Option<Value> {
     let cfg = read_config(conn);
     if !cfg["enabled"].as_bool().unwrap_or(true) {
@@ -306,5 +354,5 @@ pub fn backups_autorun_if_due(conn: &Connection, default_dir: &Path) -> Option<V
     {
         return None;
     }
-    run_backup(conn, default_dir, &cfg, "system", "automatic rolling backup").ok()
+    run_backup_recorded(conn, default_dir, &cfg, "system", "automatic rolling backup").ok()
 }
