@@ -344,6 +344,23 @@ await step("booking gate: no subscription, no booking", async () => {
   await page.waitForTimeout(400);
 });
 
+// ---- Tamusa onboarding review, item 2 (Benedict, Dec 19 2026): a docket
+// was opened, took orders and collected payment with zero licenses
+// accepted. POS now sits behind each outlet's own module license. This
+// step runs before the license below is accepted, so a restaurant docket
+// must be refused with the renewal warning. ----
+
+await step("pos gate: no subscription, no docket", async () => {
+  await page.getByRole("button", { name: "POS", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Open docket" }).first().click();
+  await page.waitForTimeout(1500);
+  const body = await page.locator("body").innerText();
+  if (!/restaurant license is not active/i.test(body))
+    throw new Error("opening a docket without a restaurant license did not show the renewal warning");
+  await shot("pos-gate-refusal");
+});
+
 // ---- Benedict, Dec 17: licensing softened to month-level. Without an
 // active subscription the Accounting section still opens and its covered
 // months stay viewable; only adding new records and uncovered months stay

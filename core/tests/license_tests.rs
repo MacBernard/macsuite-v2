@@ -7,6 +7,7 @@
 use macsuite_core::accounting::{accounting_grace_today, accounting_last_covered_month, accounting_month_covered, credit_sale_add_impl, expenditure_add_impl, profit_and_loss_impl, sales_analysis_impl};
 use macsuite_core::db::{license_accept_impl, license_generate_impl, licenses_list_impl};
 use macsuite_core::desk::booking_create_impl;
+use macsuite_core::pos::{pos_docket_create_impl, pos_docket_item_add_impl, pos_payment_add_impl};
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
 use serde_json::json;
@@ -267,4 +268,30 @@ fn no_active_subscription_no_new_booking() {
     conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-live', 'MS2:accommodation:', 'accommodation', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
     let ok = booking_create_impl(&mut conn, payload, tok).expect("the booking saves with an active accommodation license");
     assert!(ok.is_object());
+}
+
+// Tamusa onboarding review, item 2 (Benedict, Dec 19 2026): a docket was
+// opened, took orders and collected payment with zero licenses accepted.
+// Each outlet now sits behind its own module license — a restaurant docket
+// needs the restaurant license, a bar docket the bar license — for
+// opening the docket, adding to the order and taking payment alike.
+#[test]
+fn pos_dockets_need_the_outlets_license() {
+    let mut conn = db();
+    seed(&conn);
+    let tok = session(&conn, "manager");
+    let err = pos_docket_create_impl(&mut conn, json!({ "division": "restaurant", "customerType": "walk_in", "orderType": "dine_in" }), tok.clone()).unwrap_err();
+    assert!(err.contains("restaurant license is not active"), "a docket is refused without the restaurant license, got: {err}");
+    // The restaurant license does not open the bar.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-rest', 'MS2:restaurant:', 'restaurant', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
+    let err = pos_docket_create_impl(&mut conn, json!({ "division": "bar", "customerType": "walk_in", "orderType": "dine_in" }), tok.clone()).unwrap_err();
+    assert!(err.contains("bar license is not active"), "a bar docket needs the bar license, got: {err}");
+    // With the outlet's own license the docket opens, takes the order and the payment.
+    let ok = pos_docket_create_impl(&mut conn, json!({ "division": "restaurant", "customerType": "walk_in", "orderType": "dine_in" }), tok.clone()).expect("the docket opens with the restaurant license");
+    let docket_id = ok["id"].as_str().expect("the docket id").to_string();
+    let ok = pos_docket_item_add_impl(&mut conn, json!({ "docketId": docket_id, "name": "Jollof rice", "unitKobo": 250000, "qty": 2 }), tok.clone()).expect("the order adds");
+    let total = ok["totalKobo"].as_i64().expect("the docket total");
+    assert_eq!(total, 500000);
+    let ok = pos_payment_add_impl(&mut conn, json!({ "docketId": docket_id, "method": "cash", "amountKobo": total }), tok).expect("the payment lands");
+    assert_eq!(ok["status"].as_str().unwrap(), "paid");
 }
