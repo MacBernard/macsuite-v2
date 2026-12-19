@@ -751,13 +751,19 @@ await step("rack: the departure tick marks the checkout day", async () => {
   const count = await ticks.count();
   if (count < 1)
     throw new Error(`no departure tick anywhere in room 103's row (screenshot rack-departure-tick)`);
-  const cols = await ticks.evaluateAll((els) => els.map((el) => el.closest("td").cellIndex));
+  // The tick carries its checkout date in its title ("<guest> departs
+  // <date>"), which is the honest check. A td cellIndex counts the row's
+  // collapsed cells, so any multi-night bar before the tick shifts every
+  // later cellIndex away from the header's th index: run 50392123126
+  // failed this way while the screenshot showed the tick exactly on the
+  // checkout day.
+  const titles = await ticks.evaluateAll((els) => els.map((el) => el.getAttribute("title") || ""));
   const headIdx = await page.evaluate((want) => {
     const head = Array.from(document.querySelectorAll("thead th"));
     return head.findIndex((th) => (th.textContent || "").includes(want));
   }, label);
-  if (headIdx === -1 || !cols.includes(headIdx))
-    throw new Error(`no departure tick on the checkout column (${label}) in room 103's row; ticks at columns ${cols.join(", ")}, label column ${headIdx} (screenshot rack-departure-tick)`);
+  if (headIdx === -1 || !titles.some((t) => t.includes(`departs ${lagosPlus4}`)))
+    throw new Error(`no departure tick on the checkout day (${label}, ${lagosPlus4}) in room 103's row; ticks: ${titles.join(" | ")} (screenshot rack-departure-tick)`);
   await shot("rack-departure-tick");
 });
 
@@ -2493,18 +2499,20 @@ await step("stock: the menu panel agrees with the POS after a deletion", async (
 // only. ----
 await step("records separated: the bartender sees only the bar's records", async () => {
   try {
-    // The manager adds a bar item on the Administrator menu.
+    // The manager adds a bar item on the Bar tab's own menu panel. Since
+    // the tab-owned lists push (df166d0, correction list #10 item 5), the
+    // Administrator keeps a menu list only while its module is off, so the
+    // item is added where the bar's menu now lives.
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: "Administrator" }).first().click();
-    await page.getByRole("heading", { name: "Restaurant and bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
+    await page.getByRole("button", { name: "Bar", exact: true }).first().click();
+    await page.getByRole("heading", { name: "Bar menu" }).first().waitFor({ state: "visible", timeout: 8000 });
     await fillField("Item", "Star lager");
-    await page.locator("label", { hasText: "Category" }).first().locator("select").selectOption("bar");
     await fillField("Price (naira)", "1200");
     await page.getByRole("button", { name: "Add item" }).first().click();
     await page.waitForTimeout(1200);
     let body = await page.locator("body").innerText();
-    if (!/Star lager/.test(body)) throw new Error("the bar item did not appear in the Administrator menu list");
+    if (!/Star lager/.test(body)) throw new Error("the bar item did not appear in the Bar tab's menu list");
     // The manager opens and pays a bar docket on the POS.
     await page.getByRole("button", { name: "POS", exact: true }).first().click();
     await page.getByText("New order").first().waitFor({ timeout: 8000 });
