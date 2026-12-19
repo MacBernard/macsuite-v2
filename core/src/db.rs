@@ -899,6 +899,11 @@ pub fn session_viewer_role(conn: &Connection, token: &str) -> Result<String, Str
 }
 
 pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
+    if let Some(remaining) = login_locked_remaining_secs(conn, &username) {
+        let minutes = remaining.div_ceil(60).max(1);
+        let plural = if minutes == 1 { "" } else { "s" };
+        return Ok(json!({ "ok": false, "error": format!("Too many failed attempts. Try again in {minutes} minute{plural}.") }));
+    }
     let row = conn.query_row(
         "SELECT s.role, s.password_hash, p.hotel_name, p.palette_brand, p.palette_accent FROM staff s, hotel_profile p WHERE s.username = ?1 AND s.deleted_at IS NULL AND p.setup_complete = 1",
         params![username],
@@ -907,14 +912,94 @@ pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdR
     match row {
         Ok((role, hash, hotel, pbrand, paccent)) => {
             if verify_and_upgrade(&conn, &password, &username, &hash) {
+                login_record_success(conn, &username);
+                let _ = prune_expired_sessions(conn);
                 let token = issue_session(&conn, &username, 12).map_err(|e| e.to_string())?;
                 Ok(json!({ "ok": true, "role": role, "hotel_name": hotel, "paletteBrand": pbrand, "paletteAccent": paccent, "token": token }))
             } else {
+                login_record_failure(conn, &username);
                 Ok(json!({ "ok": false, "error": "Incorrect username or password" }))
             }
         }
         Err(_) => Ok(json!({ "ok": false, "error": "Incorrect username or password" })),
     }
+}
+
+// ---- Login throttle and session hygiene -------------------------------------
+// Audit fix 5 (Benedict, Dec 19 2026 "let's start fixing it one by one"):
+// five wrong passwords for one username lock that username out for fifteen
+// minutes, recorded on the hotel's own machine so a restart does not forget
+// it, and a correct password clears the count. Failures count only for
+// usernames that exist, so a stranger probing random names cannot lock an
+// account they have never touched. Every sign-in also sweeps expired
+// sessions out of the table instead of letting them accumulate forever.
+
+const LOGIN_ATTEMPTS_META: &str = "login_attempts";
+const LOGIN_MAX_FAILS: u64 = 5;
+const LOGIN_LOCK_SECS: i64 = 900;
+
+fn login_attempts_read(conn: &Connection) -> serde_json::Map<String, Value> {
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        [LOGIN_ATTEMPTS_META],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+    .and_then(|v| v.as_object().cloned())
+    .unwrap_or_default()
+}
+
+fn login_attempts_write(conn: &Connection, attempts: &serde_json::Map<String, Value>) {
+    let _ = conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![LOGIN_ATTEMPTS_META, Value::Object(attempts.clone()).to_string()],
+    );
+}
+
+fn login_locked_remaining_secs(conn: &Connection, username: &str) -> Option<i64> {
+    let entry = login_attempts_read(conn).get(username)?.as_object()?.clone();
+    let locked_until = entry.get("locked_until")?.as_i64()?;
+    let now = chrono::Utc::now().timestamp();
+    (locked_until > now).then(|| locked_until - now)
+}
+
+fn login_record_failure(conn: &Connection, username: &str) {
+    let mut attempts = login_attempts_read(conn);
+    let now = chrono::Utc::now().timestamp();
+    let entry = attempts
+        .get(username)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let locked_until = entry.get("locked_until").and_then(|v| v.as_i64()).unwrap_or(0);
+    if locked_until > now {
+        return; // the lock stands; further guesses do not extend it
+    }
+    let fails = entry.get("fails").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+    let mut next = entry;
+    next.insert("fails".into(), json!(fails));
+    if fails >= LOGIN_MAX_FAILS {
+        next.insert("locked_until".into(), json!(now + LOGIN_LOCK_SECS));
+    }
+    attempts.insert(username.to_string(), Value::Object(next));
+    login_attempts_write(conn, &attempts);
+}
+
+fn login_record_success(conn: &Connection, username: &str) {
+    let mut attempts = login_attempts_read(conn);
+    if attempts.remove(username).is_some() {
+        login_attempts_write(conn, &attempts);
+    }
+}
+
+/// Expired sessions are deleted, not left to accumulate forever (audit fix
+/// 5): every sign-in sweeps the table clean of rows whose expiry has
+/// passed.
+fn prune_expired_sessions(conn: &Connection) -> usize {
+    conn.execute("DELETE FROM sessions WHERE expires_at < ?1", [now_utc()]).unwrap_or(0)
 }
 
 pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
