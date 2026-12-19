@@ -4,7 +4,7 @@
 // switches and the payment feed stay with the Administrator (the Developer
 // passes every gate). A normal user sees only their own profile.
 import { useEffect, useState } from "react";
-import { feedConfigGet, feedConfigSave, lanCloudSet, lanHostGet, lanHostSet, lanJoinCodeGet, lanSyncRun, lanSyncTargetGet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
+import { backupsConfigGet, backupsConfigSave, backupsList, backupsRunNow, feedConfigGet, feedConfigSave, lanCloudSet, lanHostGet, lanHostSet, lanJoinCodeGet, lanSyncRun, lanSyncTargetGet, mailConfigGet, mailConfigSave, settingsUpdate } from "../api";
 import { PRESETS } from "../theme";
 import Letterhead from "../components/Letterhead";
 import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE } from "../lib/letterheadTemplates";
@@ -69,6 +69,10 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const [cloudUrl, setCloudUrl] = useState("");
   const [cloudCode, setCloudCode] = useState("");
   const [syncNote, setSyncNote] = useState("");
+  // Backups (Benedict's backup plan, Dec 19 2026): the automatic rolling
+  // snapshots of the database file, with a manual "Back up now".
+  const [backups, setBackups] = useState<{ enabled: boolean; interval: string; keep: number; folder: string; secondFolder: string; primaryFolder: string; lastRun: string }>({ enabled: true, interval: "daily", keep: 14, folder: "", secondFolder: "", primaryFolder: "", lastRun: "" });
+  const [backupFiles, setBackupFiles] = useState<Array<{ folder: string; name: string; bytes: number; modified: number }>>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -94,6 +98,12 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
         merchantReference: (cfg.merchantReference as string) ?? "",
       });
     }).catch((e) => setError(String(e)));
+  }, [admin]);
+
+  useEffect(() => {
+    if (!admin) return;
+    backupsConfigGet().then((r) => setBackups((b) => ({ ...b, ...(r as Partial<typeof b>) }))).catch((e) => setError(String(e)));
+    backupsList().then((r) => setBackupFiles(((r as { items?: Array<{ folder: string; name: string; bytes: number; modified: number }> }).items) ?? [])).catch(() => {});
   }, [admin]);
 
   useEffect(() => {
@@ -222,6 +232,28 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
     } catch (e) { setError(String(e)); } finally { setBusy(""); }
   };
 
+  const saveBackups = async () => {
+    setBusy("backups"); setError(""); setNote("");
+    try {
+      await backupsConfigSave({ enabled: backups.enabled, interval: backups.interval, keep: Number(backups.keep) || 14, folder: backups.folder.trim(), secondFolder: backups.secondFolder.trim() });
+      const fresh = (await backupsConfigGet()) as Partial<typeof backups>;
+      setBackups((b) => ({ ...b, ...fresh }));
+      setNote("Backup settings saved.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
+  const runBackups = async () => {
+    setBusy("backup-now"); setError(""); setNote("");
+    try {
+      await backupsRunNow();
+      const fresh = (await backupsConfigGet()) as Partial<typeof backups>;
+      setBackups((b) => ({ ...b, ...fresh }));
+      const list = (await backupsList()) as { items?: Array<{ folder: string; name: string; bytes: number; modified: number }> };
+      setBackupFiles(list.items ?? []);
+      setNote("Backup taken.");
+    } catch (e) { setError(String(e)); } finally { setBusy(""); }
+  };
+
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-10">
       {error && <p className="rounded-[var(--radius-control)] border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
@@ -339,6 +371,46 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             {feed.provider === "monnify" && <Field label="Merchant reference"><Input value={feed.merchantReference} onChange={(e) => setFeed({ ...feed, merchantReference: e.target.value })} className="w-56" /></Field>}
             <Button onClick={saveFeed} disabled={busy === "feed" || feed.provider === "none"}>{busy === "feed" ? "Saving..." : "Save feed"}</Button>
           </div>
+        </section>
+      )}
+
+      {admin && (
+        <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
+          <h2 className="text-sm font-semibold text-text">Backups</h2>
+          <p className="text-xs text-muted">Automatic rolling snapshots of the whole database file, every booking, guest, payment and setting included. A snapshot is a consistent copy taken even while the desk works. Restore (putting an older snapshot back after a crash) comes with the next stage.</p>
+          <label className="flex items-start gap-2.5 text-sm text-text">
+            <input type="checkbox" checked={backups.enabled} onChange={(e) => setBackups({ ...backups, enabled: e.target.checked })} className="mt-0.5" />
+            <span><span className="font-medium">Automatic backups</span> <span className="text-xs text-muted">— {backups.interval === "weekly" ? "one snapshot a week" : "one snapshot a day"}, keeping the latest {backups.keep || 14}</span></span>
+          </label>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="How often">
+              <Select value={backups.interval} onChange={(e) => setBackups({ ...backups, interval: e.target.value })}>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+              </Select>
+            </Field>
+            <Field label="Keep the latest">
+              <Input type="number" min={1} max={365} value={backups.keep} onChange={(e) => setBackups({ ...backups, keep: Number(e.target.value) })} className="w-24" />
+            </Field>
+            <Button onClick={runBackups} disabled={busy === "backup-now"}>{busy === "backup-now" ? "Backing up..." : "Back up now"}</Button>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Backup folder (empty = the app's own data folder)">
+              <Input value={backups.folder} onChange={(e) => setBackups({ ...backups, folder: e.target.value })} className="w-72" />
+            </Field>
+            <Field label="Second folder (optional, e.g. an external drive)">
+              <Input value={backups.secondFolder} onChange={(e) => setBackups({ ...backups, secondFolder: e.target.value })} className="w-72" />
+            </Field>
+            <Button onClick={saveBackups} disabled={busy === "backups"}>{busy === "backups" ? "Saving..." : "Save backup settings"}</Button>
+          </div>
+          <p className="text-xs text-muted">Snapshots go to <span className="font-medium">{backups.primaryFolder || "…"}</span>. Last backup: {backups.lastRun || "never"}.</p>
+          {backupFiles.length > 0 && (
+            <div className="space-y-1">
+              {backupFiles.slice(0, 8).map((f) => (
+                <p key={`${f.folder}-${f.name}`} className="text-xs text-muted">{f.name} · {(f.bytes / 1048576).toFixed(1)} MB · {f.folder === "second" ? "second folder" : "primary folder"}</p>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

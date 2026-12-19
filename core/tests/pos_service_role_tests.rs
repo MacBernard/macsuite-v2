@@ -27,6 +27,9 @@ fn seed(conn: &Connection) {
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s4','Bartender One','bartender1','Bartender','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s5','Laundry One','laundry1','Laundry attendant','x','2026-12-14T00:00:00Z')", []).unwrap();
     conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1','Test Hotel','','','','','','','','','','','','','','','12:00','{}','manual',1,'2026-12-14T00:00:00Z','2026-12-14T00:00:00Z','node1')", []).unwrap();
+    // The license gate (Benedict, Dec 19 2026) must not block these role
+    // tests: a license accepted long ago, covering every outlet.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accommodation,restaurant,bar,laundry,accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
     conn.execute("INSERT INTO menu_items (id, name, category, price_kobo) VALUES ('m1','Jollof plate','restaurant',350000)", []).unwrap();
     conn.execute("INSERT INTO menu_items (id, name, category, price_kobo) VALUES ('m2','Beer bottle','bar',150000)", []).unwrap();
     conn.execute("INSERT INTO laundry_items (id, name, service, price_kobo) VALUES ('l1','Shirt wash','Wash and press',80000)", []).unwrap();

@@ -15,7 +15,7 @@ use macsuite_core::desk::{
     profile_update_impl, rack_grid_impl, room_set_state_impl, rooms_board_impl,
 };
 use macsuite_core::accounting::{accounting_kpis_impl, accounting_kpis_occupancy_days_impl, accounting_reconciliation_impl, credit_collection_add_impl, credit_sale_add_impl, credit_sale_list_impl, expenditure_add_impl, expenditure_list_impl, profit_and_loss_impl, profit_and_loss_year_impl};
-use macsuite_core::db::{ensure_a_manager, org_add_impl, org_list_impl, org_update_impl};
+use macsuite_core::db::{ensure_a_manager, license_accept_impl, license_generate_impl, org_add_impl, org_list_impl, org_update_impl};
 use macsuite_core::{staff_add_impl, staff_update_impl};
 use macsuite_core::{
     dashboard_stats_impl, db_info_impl, issue_session, lagos_today, login_impl, memo_add_impl,
@@ -139,7 +139,7 @@ fn seed(conn: &Connection) {
     // The subscription gate (correction item 2) must not block the sweep
     // or the accountant: the test hotel carries an accounting license
     // accepted long ago, perpetual, so every month of the books is covered.
-    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accommodation,restaurant,bar,laundry,accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
     conn.execute("INSERT INTO hotel_profile (id, hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, bank_name, bank_account_name, bank_account_number, rc_number, director_email, manager_signature, hotel_stamp, checkout_time, features, lock_vendor, setup_complete, created_at, updated_at, origin_node) VALUES ('p1','Test Hotel','','','','','','','','','','','','','','','12:00','{}','manual',1,'2026-12-14T00:00:00Z','2026-12-14T00:00:00Z','node1')", []).unwrap();
 }
 
@@ -159,6 +159,17 @@ fn sweep(conn: &mut Connection) {
     // This sweep exercises every command, so the actor carries the
     // Administrator role: rates and menu prices are the Administrator's now.
     conn.execute("UPDATE staff SET role = 'Administrator' WHERE username = 'manager'", []).unwrap();
+
+    // The license gate (Benedict, Dec 19 2026): bookings and reservations
+    // sit behind the accommodation license, so the sweep activates the
+    // full code set first, exactly the way a real install does: the
+    // Developer generates the code and the Administrator accepts it.
+    conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('sdev','Developer One','developer','Developer','x','2026-12-14T00:00:00Z')", []).unwrap();
+    let dev_tok = issue_session(conn, "developer", 1).expect("developer session");
+    let gen = license_generate_impl(conn, json!({"modules": ["accommodation", "restaurant", "bar", "laundry"], "expiresAt": ""}), dev_tok)
+        .expect("the sweep generates the license code");
+    license_accept_impl(conn, json!({"code": gen["code"].as_str().unwrap()}), tok.clone())
+        .expect("the sweep accepts the license code");
 
     // Software, session and hotel setup
     let st = setup_get_state_impl(conn).unwrap();

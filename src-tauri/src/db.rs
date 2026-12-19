@@ -2,6 +2,7 @@
 //! `macsuite-core` crate (core/), which compiles and tests without Tauri
 //! anywhere (Benedict's standard, Dec 15 2026).
 pub use macsuite_core::db::*;
+use macsuite_core::backups::{backups_config_get_impl, backups_config_save_impl, backups_list_impl, backups_run_now_impl};
 use macsuite_core::reports::{daily_sales_analysis_impl, stock_analysis_impl, stock_entry_add_impl, stock_movements_list_impl, stock_quantities_list_impl};
 use serde_json::Value;
 
@@ -273,4 +274,28 @@ pub fn deployment_set(db: tauri::State<Db>, payload: Value, token: Option<String
 pub fn sync_status(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     sync_status_impl(&conn, token)
+}
+
+
+// ---- Automatic rolling backups (Benedict's backup plan, Dec 19 2026).
+// The default folder is the app's own data folder, managed at startup. ----
+#[tauri::command]
+pub fn backups_config_get(db: tauri::State<Db>, dir: tauri::State<std::path::PathBuf>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    backups_config_get_impl(&conn, token, &dir)
+}
+#[tauri::command]
+pub fn backups_config_save(db: tauri::State<Db>, dir: tauri::State<std::path::PathBuf>, payload: Value, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    backups_config_save_impl(&conn, payload, token, &dir)
+}
+#[tauri::command]
+pub fn backups_run_now(db: tauri::State<Db>, dir: tauri::State<std::path::PathBuf>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    backups_run_now_impl(&conn, token, &dir)
+}
+#[tauri::command]
+pub fn backups_list(db: tauri::State<Db>, dir: tauri::State<std::path::PathBuf>, token: String) -> CmdResult<Value> {
+    let conn = db.0.lock().unwrap();
+    backups_list_impl(&conn, token, &dir)
 }

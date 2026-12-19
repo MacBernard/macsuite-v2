@@ -19,6 +19,9 @@ fn db() -> Connection {
 }
 
 fn seed(conn: &Connection) {
+    // The license gate (Benedict, Dec 19 2026) must not block these tests:
+    // a license accepted long ago, covering every module.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accommodation,restaurant,bar,laundry,accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
     conn.execute("INSERT INTO room_types (id, name, rate_kobo, updated_at, origin_node) VALUES ('t1','Standard',19250,'2026-12-14T00:00:00Z','node1')", []).unwrap();
     conn.execute("INSERT INTO rooms (id, number, type_id, state, updated_at, origin_node) VALUES ('r101','101','t1','dirty','2026-12-14T00:00:00Z','node1')", params![]).unwrap();
     conn.execute("INSERT INTO staff (id, full_name, username, role, password_hash, created_at) VALUES ('s1','Manager One','manager','Manager','x','2026-12-14T00:00:00Z')", []).unwrap();

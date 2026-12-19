@@ -31,7 +31,7 @@ fn db() -> rusqlite::Connection {
     // The booking gate (correction item 2) refuses bookings without an
     // active license; the test hotel carries one so the rack path runs.
     c.execute(
-        "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accounting', '', '2000-01-01T00:00:00Z', 'admin', '2000-01-01T00:00:00Z', 1)",
+        "INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accommodation,restaurant,bar,laundry,accounting', '', '2000-01-01T00:00:00Z', 'admin', '2000-01-01T00:00:00Z', 1)",
         [],
     )
     .unwrap();

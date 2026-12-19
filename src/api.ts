@@ -288,6 +288,12 @@ export const posPaymentsList = (payload: Record<string, unknown> = {}) => call("
 export const licenseGenerate = (payload: Record<string, unknown>) => call("license_generate", { payload });
 export const licenseAccept = (payload: Record<string, unknown>) => call("license_accept", { payload });
 export const licensesList = () => call("licenses_list");
+// Backups (Benedict's backup plan, Dec 19 2026): the automatic rolling
+// snapshots of the SQLite database file, with a manual "Back up now".
+export const backupsConfigGet = () => call<Record<string, unknown>>("backups_config_get");
+export const backupsConfigSave = (payload: Record<string, unknown>) => call("backups_config_save", { payload });
+export const backupsRunNow = () => call<Record<string, unknown>>("backups_run_now");
+export const backupsList = () => call<Record<string, unknown>>("backups_list");
 export const chargeDelete = (id: string) => call("charge_delete", { id });
 
 export const housekeepingList = () => call("housekeeping_list");

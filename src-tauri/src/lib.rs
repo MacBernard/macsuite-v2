@@ -19,6 +19,9 @@ pub fn run() {
             std::fs::create_dir_all(&dir).expect("cannot create app data dir");
             let database = db::Db::open(&dir.join("macsuite.db")).expect("cannot open database");
             app.manage(database);
+            // The backups stage (Benedict's backup plan, Dec 19 2026) needs
+            // the app data folder as the default root of its snapshot folders.
+            app.manage(dir.clone());
             // LAN host mode (stage 1): when the last session left the switch
             // on, the server comes back up with the app.
             app.manage(lan::LanState(Mutex::new(None)));
@@ -35,6 +38,22 @@ pub fn run() {
                         Err(_) => { /* the port is held by something else; the panel reports it */ }
                     }
                 }
+            }
+            // Automatic rolling backups (Benedict's backup plan, Dec 19
+            // 2026): a background thread wakes every ten minutes and takes
+            // the snapshot when the schedule falls due, catching up a
+            // missed night after the app was closed. The first wake runs
+            // right away, so a fresh install gets its first snapshot at
+            // once and a hotel reopening after days gets caught up.
+            {
+                let conn_arc = app.state::<db::Db>().0.clone();
+                let bdir = dir.clone();
+                std::thread::spawn(move || loop {
+                    if let Ok(conn) = conn_arc.lock() {
+                        let _ = macsuite_core::backups::backups_autorun_if_due(&conn, &bdir);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(600));
+                });
             }
             if let Some(window) = app.get_webview_window("main") {
                 winstate::restore(&window, &dir);
@@ -76,6 +95,10 @@ pub fn run() {
             db::license_generate,
             db::license_accept,
             db::licenses_list,
+            db::backups_config_get,
+            db::backups_config_save,
+            db::backups_run_now,
+            db::backups_list,
             db::deployment_get,
             db::deployment_unlock,
             db::deployment_set,

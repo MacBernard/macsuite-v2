@@ -25,6 +25,9 @@ fn db() -> rusqlite::Connection {
         [],
     )
     .unwrap();
+    // The license gate (Benedict, Dec 19 2026) must not block these tests:
+    // a license accepted long ago, covering every module.
+    c.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-test', 'MS2:test', 'accommodation,restaurant,bar,laundry,accounting', '', '2000-01-01T00:00:00Z', 'manager', '2000-01-01T00:00:00Z', 1)", []).unwrap();
     c
 }
 
