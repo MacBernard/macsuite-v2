@@ -88,12 +88,15 @@ pub fn feed_config_normalize(payload: &Value) -> Result<Value, String> {
     }
     if provider == "monnify" {
         let key = creds["apiKey"].as_str().unwrap_or("").trim().to_string();
-        let secret = creds["secret"].as_str().unwrap_or("").trim().to_string();
+        // The Settings panel sends secretKey (folded above); the wizard sends
+        // credentials.secret. Accept either shape, store both.
+        let secret = creds["secretKey"].as_str().or_else(|| creds["secret"].as_str()).unwrap_or("").trim().to_string();
         if key.len() < 8 || secret.len() < 8 {
             return Err("Monnify needs the API key and secret from your Monnify dashboard".into());
         }
         creds["apiKey"] = json!(key);
         creds["secret"] = json!(secret);
+        creds["secretKey"] = json!(secret);
     }
     let interval = payload["intervalMinutes"].as_i64().unwrap_or(5).clamp(1, 60);
     let unit = payload["amountUnit"].as_str().unwrap_or("auto").trim().to_string();

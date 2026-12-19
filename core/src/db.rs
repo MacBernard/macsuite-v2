@@ -900,7 +900,7 @@ pub fn session_viewer_role(conn: &Connection, token: &str) -> Result<String, Str
 
 pub fn login_impl(conn: &Connection, username: String, password: String) -> CmdResult<Value> {
     if let Some(remaining) = login_locked_remaining_secs(conn, &username) {
-        let minutes = remaining.div_ceil(60).max(1);
+        let minutes = ((remaining + 59) / 60).max(1);
         let plural = if minutes == 1 { "" } else { "s" };
         return Ok(json!({ "ok": false, "error": format!("Too many failed attempts. Try again in {minutes} minute{plural}.") }));
     }

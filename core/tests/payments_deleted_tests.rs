@@ -5,6 +5,7 @@
 //! already followed, so the checks stay clean instead of drifting.
 
 use macsuite_core::accounting::{accounting_reconciliation_impl, profit_and_loss_impl};
+use macsuite_core::db::{license_accept_impl, license_generate_impl};
 use macsuite_core::{issue_session, open_in_memory};
 use rusqlite::Connection;
 use serde_json::{json, Value};

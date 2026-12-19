@@ -26,7 +26,7 @@ fn auto_reads_a_json_integer_as_kobo() {
 #[test]
 fn auto_reads_a_string_and_a_decimal_as_naira() {
     let n = normalize_row("moniepoint", &mp_row(json!("5000.50")), "auto").unwrap().unwrap();
-    assert_eq!(n["amountKobo"], 500_500);
+    assert_eq!(n["amountKobo"], 500_050);
     // A whole-naira decimal stays whole: no phantom fifty kobo.
     let n = normalize_row("moniepoint", &mp_row(json!(105.0)), "auto").unwrap().unwrap();
     assert_eq!(n["amountKobo"], 10_500);
@@ -83,8 +83,14 @@ fn the_amount_unit_saves_with_the_config_and_defaults_to_auto() {
     assert_eq!(feed_amount_unit(&json!({})), "auto");
     let err = feed_config_normalize(&json!({ "provider": "none", "amountUnit": "dollars" })).unwrap_err();
     assert!(err.contains("Amount unit"), "{err}");
-    let cfg = feed_config_normalize(&json!({ "provider": "monnify", "apiKey": "mn-key-123456", "secret": "mn-secret-123456", "amountUnit": "naira" })).unwrap();
+    // The Settings panel sends secretKey at the top level; the wizard sends
+    // credentials.secret. Both doors must save a Monnify feed.
+    let cfg = feed_config_normalize(&json!({ "provider": "monnify", "apiKey": "mn-key-123456", "secretKey": "mn-secret-123456", "amountUnit": "naira" })).unwrap();
     assert_eq!(cfg["amountUnit"], "naira");
+    assert_eq!(cfg["credentials"]["secretKey"], "mn-secret-123456");
+    assert_eq!(cfg["credentials"]["secret"], "mn-secret-123456");
+    let cfg = feed_config_normalize(&json!({ "provider": "monnify", "credentials": { "apiKey": "mn-key-123456", "secret": "mn-secret-123456" } })).unwrap();
+    assert_eq!(cfg["credentials"]["secret"], "mn-secret-123456");
 }
 
 #[test]
