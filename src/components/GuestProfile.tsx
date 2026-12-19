@@ -209,12 +209,12 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                   <span className="tnum text-xs text-muted">Balance {naira(balance)}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Guest bill</Button>
-                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Guest invoice</Button>
-                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayHold(true); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close payment" : "Make payment"}</Button>
-                  <Button size="sm" variant={stayExtendOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setStayDoc(null); setStayPayOpen(false); setStayPayMsg(""); setStayNewCheckOut(stayDetail ? stayDetail.checkOut : ""); setStayExtendMsg(""); setStayHold(true); setStayExtendOpen(o => !o); }}>Extend stay</Button>
+                  <Button size="sm" variant={stayDoc === "bill" ? "primary" : "ghost"} onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "bill" ? null : "bill"); }}>Bill</Button>
+                  <Button size="sm" variant={stayDoc === "invoice" ? "primary" : "ghost"} onClick={() => { setStayPayOpen(false); setStayHold(true); setStayDoc(stayDoc === "invoice" ? null : "invoice"); }}>Invoice</Button>
+                  <Button size="sm" variant={stayPayOpen ? "primary" : "ghost"} onClick={() => { setStayDoc(null); setStayPayMsg(""); setStayHold(true); setStayPayOpen(o => !o); }}>{stayPayOpen ? "Close" : "Payments"}</Button>
+                  <Button size="sm" variant={stayExtendOpen ? "primary" : "ghost"} onClick={() => { setStayDoc(null); setStayPayOpen(false); setStayPayMsg(""); setStayNewCheckOut(stayDetail ? stayDetail.checkOut : ""); setStayExtendMsg(""); setStayHold(true); setStayExtendOpen(o => !o); }}>Extend</Button>
                   {onOpenStay && (
-                    <Button size="sm" variant="ghost" className="min-w-32" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open in Bookings</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { onClose(); onOpenStay(bookingId); }}>Open in Bookings</Button>
                   )}
                 </div>
 
@@ -428,7 +428,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                       {onOpenStay && (
                         <button className="text-xs text-brand hover:underline" onClick={() => onOpenStay(v.id)}>Open stay</button>
                       )}
-                      <button className="ml-2 text-xs text-brand hover:underline" onClick={async () => { setMailMsg(""); try { setConfirmDetail((await bookingGet(v.id)) as BookingDetail); } catch (e) { setMailMsg(String(e)); } }}>Mail confirmation</button>
+                      <button className="ml-2 text-xs text-brand hover:underline" onClick={async () => { setMailMsg(""); try { setConfirmDetail((await bookingGet(v.id)) as BookingDetail); } catch (e) { setMailMsg(String(e)); } }}>Mail</button>
                     </Td>
                   </tr>
                 ))}

@@ -9,6 +9,7 @@ import { Badge } from "../components/ui/badge";
 import type { Profile } from "../lib/types";
 import type { NewBookingPrefill } from "./Bookings";
 import { SendMailDialog } from "../components/MailDocs";
+import { todayStr } from "../lib/utils";
 
 export default function Reservations({ profile, prefill, onPrefillDone }: {
   profile?: Profile | null; prefill?: NewBookingPrefill | null; onPrefillDone?: () => void;
@@ -21,7 +22,10 @@ export default function Reservations({ profile, prefill, onPrefillDone }: {
   const [error, setError] = useState("");
 
   const load = async () => {
-    const all = (await bookingsList("", "")) as BookingRow[];
+    // Stage A companion fix (Dec 19): an empty window returns only today's
+    // activity, so a reservation for tomorrow never listed. The wide window
+    // opens from today and the filter below keeps strictly reserved rows.
+    const all = (await bookingsList("", todayStr())) as BookingRow[];
     setRows(all.filter(r => r.status === "reserved").sort((a, b) => a.checkIn.localeCompare(b.checkIn)));
   };
   useEffect(() => { load(); }, []);

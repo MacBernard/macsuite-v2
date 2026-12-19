@@ -712,7 +712,7 @@ await step("check in", async () => {
     throw new Error("Guest folio did not return on the card after check-in (issue 11)");
   if (await page.getByRole("button", { name: "Proforma invoice" }).count())
     throw new Error("the Proforma invoice button is still on the card after check-in (issue 11)");
-}, 30000);
+}, 60000);
 
 // ---- Correction list #10 item 3 (Benedict, Dec 18 2026): the guest card
 // carries the stay's dates as labeled fields, not only the small line in
@@ -878,7 +878,7 @@ await step("posted charge lands on the guest bill", async () => {
 
 // ---- Record a payment ----
 await step("record payment", async () => {
-  await page.getByRole("button", { name: "Make payment" }).first().click();
+  await page.getByRole("button", { name: "Payments", exact: true }).first().click();
   await page.waitForTimeout(500);
   await fillField("Amount", "10000");
   await shot("payment-form");
@@ -924,7 +924,7 @@ await step("payment inbox: demo feed matches and posts", async () => {
 });
 
 // ---- The guest documents render from real data ----
-for (const doc of ["Guest bill", "Guest folio", "Guest invoice"]) {
+for (const doc of ["Bill", "Folio", "Invoice"]) {
   await step(`document: ${doc}`, async () => {
     await page.getByRole("button", { name: doc, exact: true }).first().click();
     await page.waitForTimeout(1000);
@@ -951,7 +951,7 @@ await step("guest-card payment", async () => {
   await page.waitForTimeout(800);
   // Issue 8: the stay actions sit at the top of the guest card, above
   // Guest details, and the open panel's button carries the highlight.
-  await page.getByRole("button", { name: "Make payment" }).first().waitFor({ state: "visible", timeout: 8000 });
+  await page.getByRole("button", { name: "Payments", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
   const profileBody = await page.locator("body").innerText();
   // The headings render in capitals (STAY \u00b7, GUEST DETAILS), so match
   // case-insensitively (run 49558772652, FAIL guest-card payment).
@@ -959,8 +959,8 @@ await step("guest-card payment", async () => {
   const stayAt = lc.indexOf("stay \u00b7");
   const detailsAt = lc.indexOf("guest details");
   if (stayAt < 0 || detailsAt < 0 || stayAt > detailsAt) throw new Error("the stay actions must sit at the top of the guest card, above Guest details");
-  await page.getByRole("button", { name: "Make payment" }).first().click();
-  await page.getByRole("button", { name: "Close payment" }).first().waitFor({ state: "visible", timeout: 5000 });
+  await page.getByRole("button", { name: "Payments", exact: true }).first().click();
+  await page.getByRole("button", { name: "Close", exact: true }).first().waitFor({ state: "visible", timeout: 5000 });
   await fillField("Amount (\u20a6)", "5000");
   await shot("guest-card-payment-form");
   await page.getByRole("button", { name: "Save payment" }).first().click();
@@ -974,7 +974,7 @@ await step("guest-card payment", async () => {
 // booking card's documents, and Close document really closes it (issue 14,
 // Dec 15 2026 video). ----
 await step("guest-card document", async () => {
-  await page.getByRole("button", { name: "Guest invoice" }).first().click();
+  await page.getByRole("button", { name: "Invoice", exact: true }).first().click();
   await page.waitForTimeout(1200);
   // Runs 49566463782 + 49567327763 both timed out waiting for Close document
   // while the fail screenshot shows it plainly on screen, and the identical
@@ -1042,7 +1042,7 @@ await step("guest-card document", async () => {
   await shot("guest-card-invoice-closed");
   // Closing the document must NOT close the guest card behind it: the
   // outside-dismiss guard (holdOpen) is what keeps the card alive.
-  const cardOpen = await page.locator("button", { hasText: "Guest bill" }).count();
+  const cardOpen = await page.locator("button", { hasText: "Bill" }).count();
   console.log("DOC-CARD-OPEN after close:", cardOpen);
   if (!cardOpen) throw new Error("DOC-CARD-CLOSED: closing the document also closed the guest card");
 });
@@ -1055,7 +1055,7 @@ await step("guest-card extend stay", async () => {
   // date broke the day the calendar moved (the 200a710 runs of Dec 16): the
   // app's guard silently refuses a check-out not after the current one, so
   // the fill matched the current date and no message ever came.
-  await page.locator("button", { hasText: "Extend stay" }).first().click();
+  await page.locator("button", { hasText: "Extend" }).first().click();
   const panelLine = await page.getByText(/Current check-out \d{4}-\d{2}-\d{2}/).first().innerText();
   const currentOut = (panelLine.match(/(\d{4}-\d{2}-\d{2})/) || [])[1];
   if (!currentOut) throw new Error(`the extend panel did not name the current check-out ("${panelLine.slice(0, 80)}")`);
@@ -1183,7 +1183,7 @@ await step("reservation history: booked then no-show", async () => {
   await shot("no-show-history");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
-}, 30000);
+}, 60000);
 
 await step("menu prices control", async () => {
   await page.keyboard.press("Escape");

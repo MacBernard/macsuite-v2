@@ -314,11 +314,12 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const [receiptPaymentId, setReceiptPaymentId] = useState<string | null>(null);
   // The full-screen side panel: a document, the charges form or the payment
   // form takes the space beside the card, one at a time.
-  const panel: "doc" | "charges" | "payment" | null = docView ? "doc" : chargeOpen ? "charges" : payOpen ? "payment" : null;
+  const [discOpen, setDiscOpen] = useState(false); // stage A (list #8 item 5): the discount panel opens beside the card
+  const panel: "doc" | "charges" | "payment" | "extend" | "discount" | null = docView ? "doc" : chargeOpen ? "charges" : payOpen ? "payment" : extendOpen ? "extend" : discOpen ? "discount" : null; // stage A (list #8): extend and the per-room discount open beside the card like payment
 
   const prevIdRef = useRef("");
   useEffect(() => {
-    setNewCheckOut(b.checkOut); setExtendOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false); setPartyOpen(false); setNewPartyOpen(false); setMailOpen(false); setConfirmOpen(false);
+    setNewCheckOut(b.checkOut); setExtendOpen(false); setDiscOpen(false); setPayOpen(false); setLocalError(""); setGuestEdit(false); setRoomChange(null); setRoomConfirm(false); setMoveOpen(false); setCancelConfirm(false); setReceiptPaymentId(null); setDocView(null); setChargeOpen(false); setPayOpen(false); setPartyOpen(false); setNewPartyOpen(false); setMailOpen(false); setConfirmOpen(false);
     if (prevIdRef.current !== b.id) setDocView(initialDoc);
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
@@ -333,7 +334,6 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
   const deposits = payments.filter(x => x.category === "deposit").reduce((s, x) => s + x.amountKobo, 0);
   const payouts = payments.filter(x => x.category === "payout").reduce((s, x) => s + x.amountKobo, 0);
   const trc = b.bill?.trc ?? 0;
-  const otherTotal = b.bill?.otherTotal ?? 0;
   const totalBills = b.bill?.totalBills ?? trc;
   const balance = totalBills - deposits + payouts;
   const charges: BookingCharge[] = b.charges ?? [];
@@ -495,6 +495,46 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             </div>
           </div>
         )}
+        {extendOpen && (
+          <div className="flex min-w-0 flex-col overflow-hidden bg-surface">
+            <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+              <span className="text-sm font-semibold text-text">Extend stay · {b.code}</span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" disabled={busy || newCheckOut <= b.checkOut} onClick={() => act(() => bookingExtend(b.id, newCheckOut))}>{busy ? "Saving…" : "Save new check-out"}</Button>
+                <Button size="sm" variant="ghost" onClick={() => { setExtendOpen(false); setNewCheckOut(b.checkOut); }}>Close</Button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              <div className="mx-auto max-w-2xl space-y-3">
+                <Field label="New check-out date" required>
+                  <Input type="date" value={newCheckOut} min={b.checkOut} onChange={e => setNewCheckOut(e.target.value)} />
+                </Field>
+                <p className="text-xs text-muted">This pushes the check-out later and adds nights; the check-in date stays where it is. To move the whole stay instead, use Move dates.</p>
+                <p className="text-xs text-muted">The extra nights take the same room and rate; the availability guard names the exact date if another booking holds one.</p>
+              </div>
+            </div>
+          </div>
+        )}
+        {discOpen && (
+          <div className="flex min-w-0 flex-col overflow-hidden bg-surface">
+            <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+              <span className="text-sm font-semibold text-text">Discount per room · {b.code}</span>
+              <Button size="sm" variant="ghost" onClick={() => setDiscOpen(false)}>Close</Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6">
+              <div className="mx-auto max-w-2xl space-y-3">
+                <p className="text-sm text-muted">Each room carries its own discount per night; the bill and every report follow it. A discount must stay below the room's own rate.</p>
+                {(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <span className="min-w-40 text-sm">{l.room} ({l.type}){l.discountPerNight > 0 ? ` · now ${naira(l.discountPerNight)}/night` : ""}</span>
+                    <Input type="number" className="w-36" value={discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")} onChange={e => setDiscEdits(d => ({ ...d, [l.id]: e.target.value }))} placeholder="0" />
+                    <Button size="sm" disabled={busy} onClick={() => act(() => bookingLineDiscount(b.id, l.id, toKobo((discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")) || "0")))}>Save</Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
         {payOpen && (
           <div className="flex min-w-0 flex-col overflow-hidden bg-surface">
             <div className="no-print flex items-center justify-between gap-2 border-b border-border px-4 py-2">
@@ -583,53 +623,42 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           card: every stay action is one click from the header (issue 15). */}
       <div className="mb-4 flex flex-wrap gap-2">
         {b.status === "reserved" ? (
-          <Button size="sm" variant={docView === "proforma" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "proforma" ? null : "proforma")); }}>Proforma invoice</Button>
+          <Button size="sm" variant={docView === "proforma" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setDocView(v => (v === "proforma" ? null : "proforma")); }}>Proforma invoice</Button>
         ) : (
           <>
-            <Button size="sm" variant={docView === "folio" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "folio" ? null : "folio")); }}>Guest folio</Button>
-            <Button size="sm" variant={docView === "invoice" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Guest invoice</Button>
-            <Button size="sm" variant={docView === "bill" ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "bill" ? null : "bill")); }}>Guest bill</Button>
+            <Button size="sm" variant={docView === "folio" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setDocView(v => (v === "folio" ? null : "folio")); }}>Folio</Button>
+            <Button size="sm" variant={docView === "invoice" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setDocView(v => (v === "invoice" ? null : "invoice")); }}>Invoice</Button>
+            <Button size="sm" variant={docView === "bill" ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setDocView(v => (v === "bill" ? null : "bill")); }}>Bill</Button>
           </>
         )}
-        <Button size="sm" variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} className="min-w-32" onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Guest receipt</Button>
-        <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setConfirmOpen(true)}>Mail confirmation</Button>
-        <Button size="sm" variant={chargeOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setPayOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close charge" : "Add charge"}</Button>
-        <Button size="sm" variant={payOpen ? "primary" : "ghost"} className="min-w-32" onClick={() => { setDocView(null); setChargeOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close payment" : "Make payment"}</Button>
+        <Button size="sm" variant={docView === "receipt" && !receiptPaymentId ? "primary" : "ghost"} onClick={() => { setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setDocView(v => (v === "receipt" ? null : "receipt")); }}>Receipt</Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirmOpen(true)}>Mail</Button>
+        <Button size="sm" variant={chargeOpen ? "primary" : "ghost"} onClick={() => { setDocView(null); setReceiptPaymentId(null); setPayOpen(false); setExtendOpen(false); setDiscOpen(false); setChargeOpen(o => !o); }}>{chargeOpen ? "Close" : "Charges"}</Button>
+        <Button size="sm" variant={payOpen ? "primary" : "ghost"} onClick={() => { setDocView(null); setReceiptPaymentId(null); setChargeOpen(false); setExtendOpen(false); setDiscOpen(false); setPayOpen(o => !o); }}>{payOpen ? "Close" : "Payments"}</Button>
+        {(b.status === "reserved" || b.status === "checked_in") && (b.bill?.lines ?? []).length > 0 && (
+          <Button size="sm" variant={discOpen ? "primary" : "ghost"} title="Give a room its own discount per night" onClick={() => { setDocView(null); setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setExtendOpen(false); setDiscOpen(o => !o); }}>{discOpen ? "Close" : "Discount"}</Button>
+        )}
         {b.status === "reserved" && (
           <>
-            <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
-            <Button size="sm" variant="ghost" className="min-w-32" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel reservation</Button>
+            <Button size="sm" onClick={() => act(() => bookingCheckIn(b.id))} disabled={busy}>Check in</Button>
+            <Button size="sm" variant="ghost" onClick={() => setCancelConfirm(true)} disabled={busy}>Cancel reservation</Button>
             {b.checkIn <= todayStr() ? (
-              <Button size="sm" variant="ghost" className="min-w-32" title="The reserved guest did not turn up: frees the rooms and records the history" onClick={() => setNoShowConfirm(true)} disabled={busy}>Mark no-show</Button>
+              <Button size="sm" variant="ghost" title="The reserved guest did not turn up: frees the rooms and records the history" onClick={() => setNoShowConfirm(true)} disabled={busy}>Mark no-show</Button>
             ) : null}
           </>
         )}
         {b.status === "checked_in" && (
-          <Button size="sm" className="min-w-32" onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
+          <Button size="sm" onClick={() => act(() => bookingCheckOut(b.id))} disabled={busy}>Check out</Button>
         )}
         {(b.status === "reserved" || b.status === "checked_in") && (
           <>
-            <Button size="sm" variant="ghost" className="min-w-32" title="Push the check-out later: adds nights, the check-in date stays" onClick={() => setExtendOpen(o => !o)}>Extend stay</Button>
+            <Button size="sm" variant="ghost" title="Push the check-out later: adds nights, the check-in date stays" onClick={() => { setDocView(null); setReceiptPaymentId(null); setChargeOpen(false); setPayOpen(false); setDiscOpen(false); setExtendOpen(o => !o); }}>Extend</Button>
             {b.status === "reserved" && (
-              <Button size="sm" variant="ghost" className="min-w-32" title="Shift the whole stay to new dates: same nights and rate" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
+              <Button size="sm" variant="ghost" title="Shift the whole stay to new dates: same nights and rate" onClick={() => setMoveOpen(o => !o)}>Move dates</Button>
             )}
           </>
         )}
       </div>
-
-      {b.history && b.history.length > 0 ? (
-        <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Reservation history</h3>
-          <ul className="mt-2 space-y-1.5">
-            {b.history.map((h, i) => (
-              <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
-                <span className="font-medium text-text">{STATUS_HISTORY_LABEL[h.status] ?? h.status}</span>
-                <span className="text-muted">{h.recordedBy || "—"} · {fmtDateTime(h.createdAt)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
 
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Guest</h3>
@@ -767,59 +796,10 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         </tbody>
       </DataTable>
 
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Bill (VAT-inclusive rates, discount per night, VAT by division)</h3>
-      <DataTable className="mb-2">
-        <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
-        <tbody>{(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
-          <tr key={i}>
-            <Td>{l.room} ({l.type}){l.discountPerNight > 0 ? ` · discount ${naira(l.discountPerNight)}/night` : ""}{b.bill.vatExempt ? " · VAT exempt" : ""}</Td>
-            <Td className="tnum">{l.nights}</Td>
-            <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
-            <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
-          </tr>
-        ))}
-        </tbody>
-      </DataTable>
-
-      {(b.status === "reserved" || b.status === "checked_in") && (b.bill?.lines ?? []).length > 0 && (
-        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted">Discount per room</h3>
-          <p className="mb-3 text-xs text-muted">Each room carries its own discount per night; the bill below and every report follow it. A discount must stay below the room's own rate.</p>
-          <div className="space-y-2">
-            {(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
-              <div key={i} className="flex items-center gap-3">
-                <span className="min-w-40 text-sm">{l.room} ({l.type})</span>
-                <Input type="number" className="w-36" value={discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")} onChange={e => setDiscEdits(d => ({ ...d, [l.id]: e.target.value }))} placeholder="0" />
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(() => bookingLineDiscount(b.id, l.id, toKobo((discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")) || "0")))}>Save</Button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="mb-5 flex flex-col items-end gap-1 text-sm">
-        <div className="flex items-center gap-4">
-          <span className="text-muted">Total room charges (VAT-inclusive)</span>
-          <span className="tnum font-semibold text-brand-text">{naira(trc)}</span>
-        </div>
-        {otherTotal > 0 && (
-          <div className="flex items-center gap-4 text-xs">
-            <span className="text-muted">Other charges (restaurant · bar · laundry)</span>
-            <span className="tnum">{naira(otherTotal)}</span>
-          </div>
-        )}
-        <div className="flex items-center gap-4">
-          <span className="text-muted font-medium">Total bills</span>
-          <span className="tnum text-base font-semibold text-brand-text">{naira(totalBills)}</span>
-        </div>
-        <div className="flex items-center gap-4 text-xs">
-          <span className="text-muted">VAT 7.5% (extracted once, by division)</span>
-          <span className="tnum">{naira(b.bill?.vat ?? 0)}</span>
-        </div>
-        <div className="flex items-center gap-4 text-xs">
-          <span className="text-muted">Net</span>
-          <span className="tnum">{naira(b.bill?.net ?? 0)}</span>
-        </div>
-      </div>
+      {/* Correction list #8 item 6 (Benedict, Dec 19): the bill table and its
+          totals live on the guest bill document, not on the card. The
+          payments section's balance line carries the money picture here, and
+          per-room discounts open beside the card from the Discount button. */}
 
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Other charges · bar, restaurant, laundry</h3>
       <DataTable className="mb-2">
@@ -874,6 +854,22 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         </div>
       </div>
 
+      {/* Correction list #8 item 2 (Benedict, Dec 19): the reservation history
+          sits down here with the charges and payments, not at the top. */}
+      {b.history && b.history.length > 0 ? (
+        <div className="mb-5 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Reservation history</h3>
+          <ul className="mt-2 space-y-1.5">
+            {b.history.map((h, i) => (
+              <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+                <span className="font-medium text-text">{STATUS_HISTORY_LABEL[h.status] ?? h.status}</span>
+                <span className="text-muted">{h.recordedBy || "—"} · {fmtDateTime(h.createdAt)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {/* A Yes/No confirmation stands between the desk and the ledger: the
           payment posts only on Yes, and the record carries the signed-in
           user's name. */}
@@ -912,25 +908,12 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         </>
       )}
 
-      {extendOpen && (
-        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
-          <p className="mb-3 text-xs text-muted">This pushes the check-out later and adds nights; the check-in date stays where it is. To move the whole stay instead, use Move dates.</p>
-          <div className="flex flex-wrap items-end gap-3">
-            <Field label="New check-out date" required>
-              <Input type="date" value={newCheckOut} min={b.checkOut} onChange={e => setNewCheckOut(e.target.value)} />
-            </Field>
-            <Button onClick={() => act(() => bookingExtend(b.id, newCheckOut))} disabled={busy || newCheckOut <= b.checkOut}>Save new check-out</Button>
-            <Button variant="ghost" onClick={() => { setExtendOpen(false); setNewCheckOut(b.checkOut); }}>Close</Button>
-          </div>
-          <p className="mt-2 text-xs text-muted">The extra nights take the same room and rate; the availability guard names the exact date if another booking holds one.</p>
-        </div>
-      )}
+      {/* Extend opens beside the card (stage A, list #8 item 3). */}
 
       {moveOpen && (
         <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Move reservation dates</h3>
-          <p className="mb-3 text-xs text-muted">This shifts the whole stay to new dates; the number of nights and the rate stay the same. To add nights at the end instead, use Extend stay.</p>
+          <p className="mb-3 text-xs text-muted">This shifts the whole stay to new dates; the number of nights and the rate stay the same. To add nights at the end instead, use Extend.</p>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="New check-in date" required>
               <Input type="date" value={newCheckIn} min={tomorrowStr()} onChange={e => setNewCheckIn(e.target.value)} />
