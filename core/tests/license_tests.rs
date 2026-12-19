@@ -295,3 +295,33 @@ fn pos_dockets_need_the_outlets_license() {
     let ok = pos_payment_add_impl(&mut conn, json!({ "docketId": docket_id, "method": "cash", "amountKobo": total }), tok).expect("the payment lands");
     assert_eq!(ok["status"].as_str().unwrap(), "paid");
 }
+
+// The Developer passes every license gate on purpose (Benedict, Dec 19
+// 2026): he has to walk a fresh install before any license is accepted.
+// The Administrator stays gated.
+#[test]
+fn the_developer_passes_the_license_gates() {
+    let mut conn = db();
+    seed(&conn);
+    // No license accepted yet: the booking and the docket still open for
+    // the Developer, while the Administrator stays refused.
+    let today = lagos_today_date();
+    conn.execute("INSERT INTO room_types (id, name, rate_kobo) VALUES ('rt','Standard',20000)", []).unwrap();
+    conn.execute("INSERT INTO rooms (id, number, type_id, state) VALUES ('r1','101','rt','ready')", []).unwrap();
+    let booking = json!({
+        "checkIn": today.to_string(),
+        "checkOut": today.succ_opt().unwrap().to_string(),
+        "rooms": [{ "roomId": "r1" }],
+        "guest": { "fullName": "Developer Walkthrough" }
+    });
+    let admin_tok = session(&conn, "admin");
+    let err = booking_create_impl(&mut conn, booking.clone(), admin_tok).unwrap_err();
+    assert!(err.contains("accommodation license is not active"), "the Administrator stays gated: {err}");
+    let dev_tok = session(&conn, "developer");
+    let ok = booking_create_impl(&mut conn, booking, dev_tok.clone()).expect("the Developer books without a license");
+    assert!(ok.is_object());
+    let ok = pos_docket_create_impl(&mut conn, json!({ "division": "restaurant", "customerType": "walk_in", "orderType": "dine_in" }), dev_tok.clone()).expect("the Developer opens a docket without a license");
+    let docket_id = ok["id"].as_str().expect("the docket id").to_string();
+    let ok = pos_docket_item_add_impl(&mut conn, json!({ "docketId": docket_id, "name": "Jollof rice", "unitKobo": 250000, "qty": 1 }), dev_tok).expect("the Developer adds to the order without a license");
+    assert_eq!(ok["totalKobo"].as_i64().unwrap(), 250000);
+}

@@ -593,7 +593,11 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     // accommodation module specifically — one accommodation license
     // covers both bookings and reservations; an unrelated module's
     // license no longer opens the front desk.
-    if !crate::db::license_covers_module(&conn, "accommodation") {
+    // The Developer passes every license gate on purpose (Benedict, Dec 19
+    // 2026): he has to be able to walk a fresh install before any license
+    // is accepted. The Administrator stays gated.
+    let developer = staff_role(&conn, &actor).unwrap_or_default() == "Developer";
+    if !developer && !crate::db::license_covers_module(&conn, "accommodation") {
         return Err("The accommodation license is not active. Renew it to add bookings.".into());
     }
     let today = crate::db::lagos_today();

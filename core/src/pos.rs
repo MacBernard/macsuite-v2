@@ -65,8 +65,14 @@ fn require_outlet(role: &str, division: &str) -> Result<(), String> {
 /// POS now sits behind the outlet's own module license — a restaurant
 /// docket needs the restaurant license, a bar docket the bar license, a
 /// laundry docket the laundry license — for opening the docket, adding to
-/// the order and taking payment alike, matching the booking gate.
-fn require_outlet_license(conn: &Connection, division: &str, action: &str) -> Result<(), String> {
+/// the order and taking payment alike, matching the booking gate. The
+/// Developer passes every license gate on purpose (Benedict, Dec 19 2026):
+/// he walks fresh installs before any license is accepted. The
+/// Administrator stays gated.
+fn require_outlet_license(conn: &Connection, division: &str, action: &str, role: &str) -> Result<(), String> {
+    if role == "Developer" {
+        return Ok(());
+    }
     let module = division.to_lowercase();
     if !crate::db::license_covers_module(conn, &module) {
         return Err(format!("The {} license is not active. Renew it to {}.", module, action));
@@ -457,7 +463,7 @@ pub fn pos_docket_create_impl(conn: &mut Connection, payload: Value, token: Stri
         return Err("Division must be Restaurant, Bar or Laundry".into());
     }
     require_outlet(&role, &division)?;
-    require_outlet_license(conn, &division, "open dockets")?;
+    require_outlet_license(conn, &division, "open dockets", &role)?;
     let customer = payload["customerType"].as_str().unwrap_or("").to_string();
     if customer != "walk_in" && customer != "in_house" {
         return Err("Customer type must be Walk-in or In-house".into());
@@ -585,7 +591,7 @@ pub fn pos_docket_item_add_impl(conn: &mut Connection, payload: Value, token: St
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
     let division = docket_division(conn, &docket_id)?;
     require_outlet(&role, &division)?;
-    require_outlet_license(conn, &division, "add to the order")?;
+    require_outlet_license(conn, &division, "add to the order", &role)?;
     let name = payload["name"].as_str().unwrap_or("").trim().to_string();
     if name.is_empty() {
         return Err("The item needs a name".into());
@@ -811,7 +817,7 @@ pub fn pos_payment_add_impl(conn: &mut Connection, payload: Value, token: String
     let docket_id = payload["docketId"].as_str().ok_or("Docket is required")?.to_string();
     let division = docket_division(conn, &docket_id)?;
     require_outlet(&role, &division)?;
-    require_outlet_license(conn, &division, "take payments")?;
+    require_outlet_license(conn, &division, "take payments", &role)?;
     let method = payload["method"].as_str().unwrap_or("").to_string();
     if method != "cash" && method != "pos" && method != "transfer" {
         return Err("Method must be Cash, Point of Sale or Transfer".into());
