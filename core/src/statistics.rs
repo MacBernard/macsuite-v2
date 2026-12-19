@@ -25,7 +25,7 @@ pub const STATISTICS_VIEW_ROLES: [&str; 2] = ["Manager", "Accountant"];
 fn lagos_month_of(instant: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(instant)
         .map(|dt| {
-            dt.with_timezone(&chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1"))
+            dt.with_timezone(&chrono_tz::Africa::Lagos)
                 .format("%Y-%m")
                 .to_string()
         })

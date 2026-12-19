@@ -12,6 +12,7 @@ import { Field, Input, Select } from "../components/ui/input";
 import { canManageMenus, canStockEntry } from "../lib/roles";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 import { qtyToneClass } from "../lib/stock";
+import { parseNairaToKobo } from "../lib/money";
 
 // The Restaurant, Bar and Laundry dashboards (Benedict's correction item 6,
 // Dec 16 2026). One screen, three kinds: today's and this month's charges
@@ -136,18 +137,18 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
 
   const saveItem = async () => {
     setPanelErr(""); setPanelMsg("");
-    const amt = Number(itemPrice.replace(/[^0-9.]/g, ""));
+    const amt = parseNairaToKobo(itemPrice);
     if (!itemName.trim()) { setPanelErr("Give the item a name"); return; }
-    if (!(amt > 0)) { setPanelErr("Give the item's price in naira"); return; }
+    if (amt === null || amt <= 0) { setPanelErr("Give the item's price in naira"); return; }
     const tiers = itemTiers
       .filter((t) => t.tier.trim())
-      .map((t) => ({ tier: t.tier.trim(), priceKobo: Math.round(Number(t.price.replace(/[^0-9.]/g, "")) * 100) }));
+      .map((t) => ({ tier: t.tier.trim(), priceKobo: parseNairaToKobo(t.price) ?? 0 }));
     if (tiers.some((t) => !(t.priceKobo > 0))) { setPanelErr("Every tier needs a price in naira"); return; }
     const reorderLevel = Math.max(0, Math.round(Number(itemReorder.replace(/[^0-9]/g, "")) || 0));
     const qtyIn = itemQty.trim() === "" ? null : Number.parseInt(itemQty, 10);
     if (qtyIn !== null && (!Number.isInteger(qtyIn) || qtyIn < 0)) { setPanelErr("The quantity must be a whole number of units."); return; }
     try {
-      const base = { name: itemName.trim(), category: kind, menuCategory: itemGroup.trim(), priceKobo: Math.round(amt * 100), reorderLevel, tiers };
+      const base = { name: itemName.trim(), category: kind, menuCategory: itemGroup.trim(), priceKobo: amt, reorderLevel, tiers };
       if (editingItemId) {
         await menuItemUpdate({ id: editingItemId, ...base, ...(qtyIn !== null ? { quantity: qtyIn } : {}) });
         setPanelMsg(`${itemName.trim()} updated`);
@@ -183,15 +184,15 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
 
   const saveService = async () => {
     setPanelErr(""); setPanelMsg("");
-    const amt = Number(servicePrice.replace(/[^0-9.]/g, ""));
+    const amt = parseNairaToKobo(servicePrice);
     if (!serviceName.trim()) { setPanelErr("Give the laundry item a name"); return; }
-    if (!(amt > 0)) { setPanelErr("Give the service price in naira"); return; }
+    if (amt === null || amt <= 0) { setPanelErr("Give the service price in naira"); return; }
     try {
       if (editingServiceId) {
-        await laundryServiceUpdate({ id: editingServiceId, name: serviceName.trim(), service: serviceKind, priceKobo: Math.round(amt * 100) });
+        await laundryServiceUpdate({ id: editingServiceId, name: serviceName.trim(), service: serviceKind, priceKobo: amt });
         setPanelMsg(`${serviceName.trim()} updated`);
       } else {
-        await laundryServiceAdd({ name: serviceName.trim(), service: serviceKind, priceKobo: Math.round(amt * 100) });
+        await laundryServiceAdd({ name: serviceName.trim(), service: serviceKind, priceKobo: amt });
         setPanelMsg(`${serviceName.trim()} added to the laundry price list`);
       }
       clearForm();

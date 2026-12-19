@@ -2240,8 +2240,13 @@ pub fn guest_update_impl(conn: &mut Connection, payload: Value, token: String) -
                 }
                 _ => {
                     if let Some(s) = v.as_str() {
-                        sets.push(format!("{} = ?", column));
-                        values.push(Box::new(s.to_string()));
+                        // Audit (Benedict, Dec 19 2026): a blank field in an
+                        // update form must not wipe the saved detail; only a
+                        // value with content is written.
+                        if !s.trim().is_empty() {
+                            sets.push(format!("{} = ?", column));
+                            values.push(Box::new(s.to_string()));
+                        }
                     }
                 }
             }
@@ -2596,7 +2601,7 @@ pub fn payments_list_impl(conn: &Connection, payload: Value, token: String) -> C
     let outlets: Vec<String> = [cat_a.clone(), cat_b.clone()].iter().filter(|c| !c.is_empty()).cloned().collect();
     let search = payload["search"].as_str().unwrap_or("").trim().to_string();
     let date = payload["date"].as_str().unwrap_or("").trim().to_string();
-    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos = chrono_tz::Africa::Lagos;
     let lagos_day = |paid_at: &str| -> String {
         chrono::DateTime::parse_from_rfc3339(paid_at)
             .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())

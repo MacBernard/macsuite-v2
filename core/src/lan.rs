@@ -1155,7 +1155,7 @@ fn dispatch_locked(db: &Mutex<Connection>, cmd: &str, args: &Value) -> CmdResult
     // the wizard's reads, the sync handshake, which carries the join code
     // instead). Everything else needs a real session token, so a stranger
     // on the network cannot list the hotel's rooms or read its books.
-    let open = matches!(cmd, "login" | "get_state" | "prefs_get" | "profile_get" | "lan_sync")
+    let open = matches!(cmd, "login" | "prefs_get" | "profile_get" | "lan_sync") // audit Dec 19 2026: the dead "get_state" entry is gone, no dispatch arm serves it
         || cmd.starts_with("setup");
     let token = os(args, "token").unwrap_or_default();
     let authed = !token.is_empty() && session_viewer_role(&conn, &token).is_ok();

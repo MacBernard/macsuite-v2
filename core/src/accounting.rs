@@ -49,7 +49,7 @@ pub const UNITS: [&str; 11] = [
 /// stored as UTC ISO instants; a 00:30 Lagos payment is 23:30 UTC the day
 /// before, so the day (and therefore the month) must shift to Lagos.
 fn lagos_month_of(instant: &str) -> String {
-    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos = chrono_tz::Africa::Lagos;
     chrono::DateTime::parse_from_rfc3339(instant)
         .map(|dt| dt.with_timezone(&lagos).format("%Y-%m").to_string())
         .unwrap_or_else(|_| instant.chars().take(7).collect())
@@ -60,7 +60,7 @@ fn lagos_month_of(instant: &str) -> String {
 /// stored as UTC ISO instants; a 00:30 Lagos event is 23:30 UTC the day
 /// before, so the daily reports must shift to Lagos.
 fn lagos_day_of(instant: &str) -> String {
-    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos = chrono_tz::Africa::Lagos;
     chrono::DateTime::parse_from_rfc3339(instant)
         .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| instant.chars().take(10).collect())
@@ -1167,7 +1167,7 @@ pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::
     }
     let anchor = month_param(&payload);
 
-    let lagos = chrono::FixedOffset::east_opt(3600).expect("Lagos is UTC+1");
+    let lagos = chrono_tz::Africa::Lagos;
     let lagos_day = |paid_at: &str| -> String {
         chrono::DateTime::parse_from_rfc3339(paid_at)
             .map(|dt| dt.with_timezone(&lagos).format("%Y-%m-%d").to_string())

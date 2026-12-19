@@ -10,6 +10,7 @@ import { ROLE_RANK, canManageRooms } from "../lib/roles";
 import { DisciplinePanel } from "./Discipline";
 import ConfirmDeleteDialog from "../components/ConfirmDeleteDialog";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
+import { parseNairaToKobo } from "../lib/money";
 
 // Administrator (v1's Administration screen): the staff accounts, the rooms
 // and rates, and the hotel's information. The Administrator and the Manager
@@ -205,16 +206,16 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
   };
 
   const saveNewType = async () => {
-    const naira = Number(typeRate.replace(/[^0-9.]/g, ""));
+    const naira = parseNairaToKobo(typeRate);
     if (!typeName.trim()) { setError("Give the room type a name"); return; }
-    if (!(naira > 0)) { setError("Give the room type a rate in naira"); return; }
+    if (naira === null || naira <= 0) { setError("Give the room type a rate in naira"); return; }
     try {
       if (editingTypeId) {
-        await roomTypeUpdate({ id: editingTypeId, name: typeName.trim(), rateKobo: Math.round(naira * 100) });
+        await roomTypeUpdate({ id: editingTypeId, name: typeName.trim(), rateKobo: naira });
         setNotice(`Room type ${typeName.trim()} updated`);
         setEditingTypeId(null);
       } else {
-        await roomTypeAdd(typeName.trim(), Math.round(naira * 100));
+        await roomTypeAdd(typeName.trim(), naira);
         setNotice(`Room type ${typeName.trim()} added`);
       }
       setTypeName("");
@@ -323,12 +324,12 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
   const removeTierRow = (i: number) => setMenuTiers((rows) => rows.filter((_, j) => j !== i));
 
   const saveMenuItem = async () => {
-    const amt = Number(menuPrice.replace(/[^0-9.]/g, ""));
+    const amt = parseNairaToKobo(menuPrice);
     if (!menuName.trim()) { setError("Give the item a name"); return; }
-    if (!(amt > 0)) { setError("Give the item's price in naira"); return; }
+    if (amt === null || amt <= 0) { setError("Give the item's price in naira"); return; }
     const tiers = menuTiers
       .filter((t) => t.tier.trim())
-      .map((t) => ({ tier: t.tier.trim(), priceKobo: Math.round(Number(t.price.replace(/[^0-9.]/g, "")) * 100) }));
+      .map((t) => ({ tier: t.tier.trim(), priceKobo: parseNairaToKobo(t.price) ?? 0 }));
     if (tiers.some((t) => !(t.priceKobo > 0))) { setError("Every tier needs a price in naira"); return; }
     const reorderLevel = Math.max(0, Math.round(Number(menuReorder.replace(/[^0-9]/g, "")) || 0));
     const qtyIn = menuQty.trim() === "" ? null : Number.parseInt(menuQty, 10);
@@ -336,10 +337,10 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
     try {
       const group = menuGroup.trim();
       if (editingMenuId) {
-        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers, ...(qtyIn !== null ? { quantity: qtyIn } : {}) });
+        await menuItemUpdate({ id: editingMenuId, name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: amt, reorderLevel, tiers, ...(qtyIn !== null ? { quantity: qtyIn } : {}) });
         setNotice("Menu item updated");
       } else {
-        await menuItemAdd({ name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: Math.round(amt * 100), reorderLevel, tiers, ...(qtyIn !== null && qtyIn > 0 ? { openingQty: qtyIn } : {}) });
+        await menuItemAdd({ name: menuName.trim(), category: menuCat, menuCategory: group, priceKobo: amt, reorderLevel, tiers, ...(qtyIn !== null && qtyIn > 0 ? { openingQty: qtyIn } : {}) });
         setNotice(`${menuName.trim()} added to the menu`);
       }
       setEditingMenuId(null); setMenuName(""); setMenuCat("restaurant"); setMenuGroup(""); setMenuPrice(""); setMenuReorder(""); setMenuQty(""); setMenuTiers([]);
@@ -369,15 +370,15 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
   };
 
   const saveLaundry = async () => {
-    const amt = Number(laundryPrice.replace(/[^0-9.]/g, ""));
+    const amt = parseNairaToKobo(laundryPrice);
     if (!laundryName.trim()) { setError("Give the laundry item a name"); return; }
-    if (!(amt > 0)) { setError("Give the service price in naira"); return; }
+    if (amt === null || amt <= 0) { setError("Give the service price in naira"); return; }
     try {
       if (editingLaundryId) {
-        await laundryServiceUpdate({ id: editingLaundryId, name: laundryName.trim(), service: laundryService, priceKobo: Math.round(amt * 100) });
+        await laundryServiceUpdate({ id: editingLaundryId, name: laundryName.trim(), service: laundryService, priceKobo: amt });
         setNotice("Laundry service updated");
       } else {
-        await laundryServiceAdd({ name: laundryName.trim(), service: laundryService, priceKobo: Math.round(amt * 100) });
+        await laundryServiceAdd({ name: laundryName.trim(), service: laundryService, priceKobo: amt });
         setNotice(`${laundryName.trim()} added to the laundry price list`);
       }
       setEditingLaundryId(null); setLaundryName(""); setLaundryService("Wash"); setLaundryPrice("");
