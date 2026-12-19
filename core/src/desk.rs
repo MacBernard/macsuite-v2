@@ -588,9 +588,13 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     let actor = require_session(&conn, &token, &DESK_ROLES)?;
     // Correction Dec 17 (item 7): the license gates bookings too. No
     // active subscription, no new booking or reservation, however it is
-    // raised: the rack's quick book and every New booking button land here.
-    if !crate::db::hotel_subscription_active(&conn) {
-        return Err("The subscription is not active. Renew it to add bookings.".into());
+    // raised: the rack's quick book and every New booking button land
+    // here. Benedict, Dec 19 2026 (~4 AM WAT): the gate is the
+    // accommodation module specifically — one accommodation license
+    // covers both bookings and reservations; an unrelated module's
+    // license no longer opens the front desk.
+    if !crate::db::license_covers_module(&conn, "accommodation") {
+        return Err("The accommodation license is not active. Renew it to add bookings.".into());
     }
     let today = crate::db::lagos_today();
     let check_in = payload["checkIn"].as_str().unwrap_or("").to_string();

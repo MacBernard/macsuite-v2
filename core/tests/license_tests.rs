@@ -239,8 +239,10 @@ fn an_expired_license_keeps_its_months_viewable_but_blocks_new_records() {
 }
 
 // Benedict, Dec 17 (item 7): the license gates bookings. No active
-// subscription, no new booking or reservation; an active license reopens
-// the desk.
+// subscription, no new booking or reservation. Benedict, Dec 19 2026
+// (~4 AM WAT): the gate is the accommodation module specifically — one
+// accommodation license covers bookings and reservations; another
+// module's license does not reopen the desk.
 #[test]
 fn no_active_subscription_no_new_booking() {
     let mut conn = db();
@@ -256,9 +258,13 @@ fn no_active_subscription_no_new_booking() {
     });
     let tok = session(&conn, "manager");
     let err = booking_create_impl(&mut conn, payload.clone(), tok.clone()).unwrap_err();
-    assert!(err.contains("subscription is not active"), "the booking is refused without an active subscription, got: {err}");
-    // An active license reopens the desk.
-    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-live', 'MS2:accounting:', 'accounting', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
-    let ok = booking_create_impl(&mut conn, payload, tok).expect("the booking saves with an active subscription");
+    assert!(err.contains("accommodation license is not active"), "the booking is refused without an accommodation license, got: {err}");
+    // Another module's license does not reopen the desk.
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-rest', 'MS2:restaurant:', 'restaurant', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
+    let err = booking_create_impl(&mut conn, payload.clone(), tok.clone()).unwrap_err();
+    assert!(err.contains("accommodation license is not active"), "a restaurant license must not open the front desk, got: {err}");
+    // The accommodation license reopens the desk (empty expiry is perpetual).
+    conn.execute("INSERT INTO licenses (id, code, modules, expires_at, issued_at, accepted_by, accepted_at, active) VALUES ('lic-live', 'MS2:accommodation:', 'accommodation', '', '2026-01-01T00:00:00Z', 'manager', '2026-01-01T00:00:00Z', 1)", []).unwrap();
+    let ok = booking_create_impl(&mut conn, payload, tok).expect("the booking saves with an active accommodation license");
     assert!(ok.is_object());
 }

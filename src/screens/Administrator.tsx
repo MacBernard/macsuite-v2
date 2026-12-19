@@ -25,9 +25,9 @@ type LicenseRow = { id: string; code: string; modules: string; expiresAt: string
 // module. Only the Developer generates a license code (the backend refuses
 // everyone else); the Administrator or the Manager accepts a code by typing
 // it in, and each licensed module activates from the accepted code.
-const KNOWN_MODULES = ["restaurant", "bar", "laundry", "accounting", "smartDoors", "online"];
+const KNOWN_MODULES = ["accommodation", "restaurant", "bar", "laundry", "accounting", "smartDoors", "online"];
 const MODULE_LABELS: Record<string, string> = {
-  restaurant: "Restaurant", bar: "Bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors", online: "Online replication"
+  accommodation: "Accommodation", restaurant: "Restaurant", bar: "Bar", laundry: "Laundry", accounting: "Accounting", smartDoors: "Smart doors", online: "Online replication"
 };
 type LaundryRow = { id: string; name: string; service: string; priceKobo: number };
 

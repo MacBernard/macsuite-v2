@@ -137,14 +137,16 @@ await waitCdp();
 const lagosToday = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 // A real license code, generated with the same HMAC scheme the backend
 // verifies (key macsuite-v2-license-key-2026, payload
-// MS2:restaurant,bar,laundry,accounting:2027-12-31; the signature is the
-// HMAC-SHA256 of that payload, first 16 bytes hexed). Accounting rides
-// along so the books are open for the current month (correction item 2),
-// and because the license is accepted during this run, the month before
+// MS2:accommodation,restaurant,bar,laundry,accounting:2027-12-31; the
+// signature is the HMAC-SHA256 of that payload, first 16 bytes hexed).
+// Accommodation leads because it is the license new bookings and
+// reservations need (Benedict, Dec 19 2026). Accounting rides along so
+// the books are open for the current month (correction item 2), and
+// because the license is accepted during this run, the month before
 // this one is always uncovered for the gating step.
 // payload
 // MS2:restaurant,bar,laundry:2027-12-31). Valid until end of 2027.
-const LICENSE_CODE = "MS2:restaurant,bar,laundry,accounting:2027-12-31:afa369641d4a0745c44a68d8c36893e8";
+const LICENSE_CODE = "MS2:accommodation,restaurant,bar,laundry,accounting:2027-12-31:2611f2d11361a498e492d09ae9962b21";
 const lagosYesterday = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
 
 const browser = await chromium.connectOverCDP(CDP);
@@ -317,8 +319,9 @@ await step("letterhead: the chosen template leads every document", async () => {
 });
 
 // ---- Benedict, Dec 17: the license gates bookings. No active
-// subscription, no new booking or reservation, however it is raised: the
-// drawer refuses with the renewal warning and nothing is created. ----
+// accommodation license, no new booking or reservation, however it is
+// raised (Benedict, Dec 19 2026): the drawer refuses with the renewal
+// warning and nothing is created. ----
 
 await step("booking gate: no subscription, no booking", async () => {
   await page.getByRole("button", { name: "Bookings", exact: true }).first().click();
@@ -334,8 +337,8 @@ await step("booking gate: no subscription, no booking", async () => {
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.waitForTimeout(1500);
   const body = await page.locator("body").innerText();
-  if (!/subscription is not active/i.test(body))
-    throw new Error("saving a booking without an active subscription did not show the renewal warning");
+  if (!/accommodation license is not active/i.test(body))
+    throw new Error("saving a booking without an accommodation license did not show the renewal warning");
   await shot("booking-gate-refusal");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);

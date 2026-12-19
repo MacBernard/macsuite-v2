@@ -2009,7 +2009,10 @@ const LICENSE_SIGNING_KEY: &[u8] = b"macsuite-v2-license-key-2026";
 // Stage 3a (Benedict, Dec 16 2026): online replication joins the licensed
 // modules, so the online side of an install stays dormant until the hotel
 // subscribes for the online service.
-const LICENSE_MODULES: [&str; 6] = ["restaurant", "bar", "laundry", "smartDoors", "accounting", "online"];
+// Benedict, Dec 19 2026 (~4 AM WAT): accommodation joins as the
+// front-desk module: one accommodation license covers both new bookings
+// and reservations, and no other module's license opens the desk.
+const LICENSE_MODULES: [&str; 7] = ["accommodation", "restaurant", "bar", "laundry", "smartDoors", "accounting", "online"];
 
 /// HMAC-SHA256 over the code's readable payload, first 16 bytes hexed. The
 /// key lives in the binary; this stops typos and casual forgeries, which is
@@ -2061,7 +2064,7 @@ pub fn license_generate_impl(conn: &Connection, payload: Value, token: String) -
         return Err("Pick at least one module to license.".into());
     }
     if modules.iter().any(|m| !LICENSE_MODULES.contains(&m.as_str())) {
-        return Err("That module is not one this build licenses (restaurant, bar, laundry, smartDoors, accounting, online).".into());
+        return Err("That module is not one this build licenses (accommodation, restaurant, bar, laundry, smartDoors, accounting, online).".into());
     }
     // Deduplicate while keeping the picked order.
     let mut seen = std::collections::HashSet::new();
@@ -2142,23 +2145,6 @@ pub fn license_accept_impl(conn: &mut Connection, payload: Value, token: String)
     Ok(json!({ "ok": true, "id": id, "modules": modules, "expiresAt": expires_at }))
 }
 
-
-/// Is any license active today, whatever its module (correction Dec 17,
-/// item 7): no active subscription, no new booking or reservation. An
-/// empty expiry is perpetual.
-pub fn hotel_subscription_active(conn: &Connection) -> bool {
-    let Ok(mut stmt) = conn.prepare("SELECT expires_at FROM licenses WHERE active = 1") else { return false; };
-    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else { return false; };
-    let Ok(today) = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d") else { return false; };
-    for row in rows {
-        let Ok(expiry) = row else { continue };
-        if expiry.is_empty() { return true; }
-        if let Ok(e) = chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d") {
-            if e >= today { return true; }
-        }
-    }
-    false
-}
 
 // ---- Stage 3a: the Developer master login and the deployment mode -----------
 //
