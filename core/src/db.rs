@@ -2085,6 +2085,17 @@ pub fn charges_summary_impl(conn: &Connection, payload: Value, token: String) ->
 // code is refused offline, with no server round-trip. ----
 
 const LICENSE_SIGNING_KEY: &[u8] = b"macsuite-v2-license-key-2026";
+// License signing, stage A (audit F3, Benedict approved the Ed25519 plan
+// Dec 19 2026 "go on f3"): the shared HMAC key above mints and verifies in
+// one breath and ships in every exe, so once a license is money anyone
+// holding a copy of the app can mint more. The fix is asymmetric: the
+// private key that signs lives on the Developer's signing machine alone,
+// and every installed copy carries only the public keys below, which
+// verify and can never sign. The key ceremony (tools/license-keygen, then
+// pasting the public key here) fills this list; until it does, every code
+// verifies through the HMAC fallback, so existing behaviour is unchanged.
+// The HMAC path is removed once every deployed hotel has upgraded.
+const LICENSE_ED25519_PUBLIC_KEYS: &[&str] = &[];
 // Stage 3a (Benedict, Dec 16 2026): online replication joins the licensed
 // modules, so the online side of an install stays dormant until the hotel
 // subscribes for the online service.
@@ -2113,6 +2124,46 @@ fn license_signature(payload: &str) -> String {
     outer.update(opad);
     outer.update(inner.finalize());
     hex::encode(&outer.finalize()[..16])
+}
+
+/// Verify a license signature: an Ed25519 signature (128 hex characters)
+/// against every public key the build carries, falling back to the shared
+/// HMAC (32 hex characters) during the migration. A 128-character
+/// signature is never checked against HMAC and a 32-character one never
+/// against Ed25519, so the two formats cannot be confused.
+fn license_verify_with(payload: &str, signature: &str, keys: &[ed25519_dalek::VerifyingKey]) -> bool {
+    use ed25519_dalek::{Signature, Verifier};
+    let sig = signature.to_ascii_lowercase();
+    if sig.len() == 128 {
+        let mut sig_bytes = [0u8; 64];
+        if hex::decode_to_slice(&sig, &mut sig_bytes).is_err() {
+            return false;
+        }
+        let parsed = Signature::from_bytes(&sig_bytes);
+        return keys.iter().any(|key| key.verify(payload.as_bytes(), &parsed).is_ok());
+    }
+    if sig.len() == 32 {
+        return license_signature(payload) == sig;
+    }
+    false
+}
+
+/// The public keys this build verifies against, decoded once per call. An
+/// empty list (the key ceremony has not run) means HMAC-only, exactly as
+/// before.
+fn license_ed25519_keys() -> Vec<ed25519_dalek::VerifyingKey> {
+    LICENSE_ED25519_PUBLIC_KEYS
+        .iter()
+        .filter_map(|h| {
+            let mut b = [0u8; 32];
+            hex::decode_to_slice(h.to_ascii_lowercase(), &mut b).ok()?;
+            ed25519_dalek::VerifyingKey::from_bytes(&b).ok()
+        })
+        .collect()
+}
+
+fn license_verify(payload: &str, signature: &str) -> bool {
+    license_verify_with(payload, signature, &license_ed25519_keys())
 }
 
 /// The signed code itself: MS2:<modules>:<expiry or empty>:<signature>. The
@@ -2172,7 +2223,7 @@ pub fn license_accept_impl(conn: &mut Connection, payload: Value, token: String)
         return Err("That is not a MacSuite license code; check it against the one the Developer sent.".into());
     }
     let payload_str = format!("{}:{}:{}", parts[0], parts[1], parts[2]);
-    if license_signature(&payload_str) != parts[3].to_lowercase() {
+    if !license_verify(&payload_str, parts[3]) {
         return Err("That license code is not genuine; ask the Developer to reissue it.".into());
     }
     let modules: Vec<String> = parts[1]
@@ -3053,4 +3104,55 @@ pub fn audit(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// License signing tests (stage A): the verifier's own logic, since the
+// real public key arrives only at the key ceremony and the shipped
+// constant must stay empty until then.
+#[cfg(test)]
+mod license_signing_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    const PAYLOAD: &str = "MS2:accommodation:2027-06-30";
+
+    #[test]
+    fn an_ed25519_signature_verifies_against_its_own_public_key() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let keys = vec![sk.verifying_key()];
+        let hex_sig = hex::encode(sk.sign(PAYLOAD.as_bytes()).to_bytes());
+        assert!(license_verify_with(PAYLOAD, &hex_sig, &keys));
+    }
+
+    #[test]
+    fn a_signature_over_a_different_payload_is_refused() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let keys = vec![sk.verifying_key()];
+        let sig = hex::encode(sk.sign(b"MS2:bar:2027-06-30").to_bytes());
+        assert!(!license_verify_with(PAYLOAD, &sig, &keys));
+    }
+
+    #[test]
+    fn a_garbled_ed25519_signature_is_refused() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let keys = vec![sk.verifying_key()];
+        let mut hex_sig = hex::encode(sk.sign(PAYLOAD.as_bytes()).to_bytes());
+        hex_sig.replace_range(..4, "zzzz");
+        assert!(!license_verify_with(PAYLOAD, &hex_sig, &keys));
+    }
+
+    #[test]
+    fn an_hmac_signature_is_never_taken_for_ed25519() {
+        // A 128-character signature whose key is not embedded is refused,
+        // and a 32-character signature never touches the Ed25519 path.
+        let sk = SigningKey::from_bytes(&[9u8; 32]);
+        let keys = vec![sk.verifying_key()];
+        assert!(!license_verify_with(PAYLOAD, &hex::encode(sk.sign(PAYLOAD.as_bytes()).to_bytes()), &keys));
+        assert!(!license_verify_with(PAYLOAD, &license_signature(PAYLOAD), &keys));
+    }
+
+    #[test]
+    fn the_hmac_fallback_still_verifies_through_the_public_path() {
+        assert!(license_verify(PAYLOAD, &license_signature(PAYLOAD)));
+    }
 }
