@@ -33,7 +33,7 @@ type State = {
 const state: State = {
   profile: {
     hotelName: "Cactus Hotel · Gombe", tagline: "", address: "", phone: "+234 903 283 2467", email: "",
-    logoDataUrl: "/cactus-arch.png", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
+    logoDataUrl: "/macsuite-logo-s.png", paletteBrand: "#1E5B3F", paletteAccent: "#B8892B",
     bankName: "", bankAccountName: "", bankAccountNumber: "", rcNumber: "RC 1824470",
     features: { accommodation: true, bar: false, restaurant: false, laundry: false, smartDoors: true },
     lockVendor: "rfid_generic", version: "MacSuite v2.0.0 (Foundation)", checkoutTime: "12:00",

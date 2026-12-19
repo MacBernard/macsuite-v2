@@ -55,7 +55,10 @@ export default function Login({ onSignedIn }: { onSignedIn: (hotelName: string, 
           </p>
         </div>
         <div className="text-[11px] text-brand-ink/40">MacBernard Soft Solutions</div>
-        <img src="/cactus-arch.png" alt="" aria-hidden className="pointer-events-none absolute -bottom-10 -right-16 w-[26rem] opacity-[0.22]" />
+        {/* The watermark carries the hotel's own brand once set; a fresh
+            install falls back to the neutral MacSuite mark, never another
+            client's logo (Benedict, Dec 19 2026). */}
+        <img src={hotelLogo} alt="" aria-hidden className="pointer-events-none absolute -bottom-10 -right-16 w-[26rem] opacity-[0.22]" />
       </div>
 
       <div className="flex items-center justify-center bg-surface-2 p-8">

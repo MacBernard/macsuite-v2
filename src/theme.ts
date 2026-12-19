@@ -5,6 +5,11 @@ export type Mode = "light" | "dark" | "system";
 export type Palette = { brand: string; accent: string };
 
 export const PRESETS: Record<string, Palette> = {
+  // The neutral MacSuite identity, sampled from the app's own mark. Every
+  // fresh install starts here until the hotel picks their colours at
+  // onboarding (Benedict, Dec 19 2026: a wiped install must not carry any
+  // client's brand, Cactus included).
+  macsuite: { brand: "#009898", accent: "#00D0C8" },
   cactus: { brand: "#1E5B3F", accent: "#B8892B" },
   harbor: { brand: "#0F766E", accent: "#C2410C" },
   gold:   { brand: "#C79A2E", accent: "#1F2937" },

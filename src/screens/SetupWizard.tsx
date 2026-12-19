@@ -64,7 +64,11 @@ export default function SetupWizard({ onDone }: { onDone: () => void }) {
 
   const [staff, setStaff] = useState<StaffRow[]>([{ fullName: "", username: "", password: "", role: "Administrator" }]);
 
-  const [palette, setPaletteState] = useState<Palette>(PRESETS.cactus);
+  // Fresh installs start on the neutral MacSuite palette, never a client's
+// colours (Benedict, Dec 19 2026): the palette saves on finish even when
+// the Colours step is never visited, so a Cactus default would brand
+// every other hotel green.
+const [palette, setPaletteState] = useState<Palette>(PRESETS.macsuite);
   const setPalette = (p: Palette) => { setPaletteState(p); applyTheme(p, "system"); };
   useEffect(() => { if (step === 1) applyTheme(palette, "system"); }, [step]); // live preview on the Colours step
   // The host's join code, shown on the Ready step: issued from the hotel's
