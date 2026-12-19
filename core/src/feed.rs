@@ -20,7 +20,26 @@ pub fn feed_config_read(conn: &Connection) -> Value {
         .query_row("SELECT value FROM meta WHERE key = 'feed_config'", [], |r| r.get(0))
         .ok();
     raw.and_then(|v| serde_json::from_str::<Value>(&v).ok())
-        .unwrap_or_else(|| json!({ "provider": "none", "mode": "manual", "intervalMinutes": 5 }))
+        .map(|mut cfg| {
+            // A config saved before the unit existed keeps the auto rule.
+            if cfg.get("amountUnit").and_then(|u| u.as_str()).is_none() {
+                cfg["amountUnit"] = json!("auto");
+            }
+            cfg
+        })
+        .unwrap_or_else(|| json!({ "provider": "none", "mode": "manual", "intervalMinutes": 5, "amountUnit": "auto" }))
+}
+
+/// The feed's amount unit: how a provider's amount value becomes kobo.
+/// "auto" keeps the documented shapes; a pin settles every shape the same
+/// way, so the live API decides nothing by accident (audit fix 2, Benedict,
+/// Dec 19 2026).
+pub fn feed_amount_unit(cfg: &Value) -> String {
+    match cfg["amountUnit"].as_str() {
+        Some("kobo") => "kobo".to_string(),
+        Some("naira") => "naira".to_string(),
+        _ => "auto".to_string(),
+    }
 }
 
 /// Validate and fill the configuration the wizard or Administration sends.
@@ -42,9 +61,20 @@ pub fn feed_config_normalize(payload: &Value) -> Result<Value, String> {
     if !matches!(mode.as_str(), "manual" | "polling" | "webhook") {
         return Err("Feed mode must be manual, polling or webhook".into());
     }
+    // The wizard sends a credentials object; the Settings panel sends the
+    // keys at the top level. Fold the top-level keys in so both doors save
+    // the same shape (audit fix 2, Benedict, Dec 19 2026).
     let mut creds = payload["credentials"].clone();
     if !creds.is_object() {
         creds = json!({});
+    }
+    for key in ["apiKey", "secretKey", "merchantReference"] {
+        if let Some(v) = payload[key].as_str() {
+            let v = v.trim();
+            if !v.is_empty() && creds[key].as_str().unwrap_or("").trim().is_empty() {
+                creds[key] = json!(v);
+            }
+        }
     }
     if provider == "moniepoint" {
         let key = creds["apiKey"].as_str().unwrap_or("").trim().to_string();
@@ -66,12 +96,17 @@ pub fn feed_config_normalize(payload: &Value) -> Result<Value, String> {
         creds["secret"] = json!(secret);
     }
     let interval = payload["intervalMinutes"].as_i64().unwrap_or(5).clamp(1, 60);
+    let unit = payload["amountUnit"].as_str().unwrap_or("auto").trim().to_string();
+    if !matches!(unit.as_str(), "auto" | "kobo" | "naira") {
+        return Err("Amount unit must be Auto, Kobo or Naira".into());
+    }
     Ok(json!({
         "provider": provider,
         "mode": mode,
         "credentials": if provider == "none" { json!({}) } else { creds },
         "intervalMinutes": interval,
         "webhookUrl": payload["webhookUrl"].as_str().unwrap_or("").trim(),
+        "amountUnit": unit,
     }))
 }
 
@@ -89,14 +124,32 @@ pub fn wizard_actor(conn: &Connection, master_password: &str) -> Result<String, 
 /// transaction id, the money in integer kobo, when it happened, and what
 /// the narration says. Ok(None) marks a row the inbox has no business
 /// storing (a failed transaction, an outgoing payout, an unreadable
-/// amount): skipped and counted, never silently stored.
-pub fn normalize_row(provider: &str, row: &Value) -> Result<Option<Value>, String> {
+/// amount): skipped and counted, never silently stored. The unit is the
+/// feed's saved amount unit ("auto", "kobo" or "naira"), not a guess.
+pub fn normalize_row(provider: &str, row: &Value, unit: &str) -> Result<Option<Value>, String> {
     match provider {
         "mock" => normalize_mock(row),
-        "moniepoint" => normalize_moniepoint(row),
-        "monnify" => normalize_monnify(row),
+        "moniepoint" => normalize_moniepoint(row, unit),
+        "monnify" => normalize_monnify(row, unit),
         other => Err(format!("Unknown feed provider: {other}")),
     }
+}
+
+/// An amount pinned to minor units: only a whole number can be kobo. A
+/// decimal cannot be, so it is refused loudly instead of guessed into the
+/// ledger.
+fn whole_kobo_value(v: &Value, provider: &str) -> Result<i64, String> {
+    let text = match v {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().to_string(),
+        _ => return Err(format!("A {provider} amount is unreadable")),
+    };
+    if text.contains('.') {
+        return Err(format!(
+            "A {provider} amount of {text} cannot be kobo: kobo amounts are whole numbers. Pick Naira for the feed in Settings if the provider sends naira."
+        ));
+    }
+    text.parse::<i64>().map_err(|_| format!("A {provider} amount is unreadable"))
 }
 
 fn pick_str(row: &Value, keys: &[&str]) -> Option<String> {
@@ -163,7 +216,7 @@ fn normalize_mock(row: &Value) -> Result<Option<Value>, String> {
 /// amount is read as kobo and a decimal amount as naira. The first live run
 /// with real credentials confirms the field names against the merchant's
 /// own records, and the adapter's base URL and paths stay configurable.
-fn normalize_moniepoint(row: &Value) -> Result<Option<Value>, String> {
+fn normalize_moniepoint(row: &Value, unit: &str) -> Result<Option<Value>, String> {
     let status = pick_str(row, &["status", "transactionStatus"]).unwrap_or_default();
     let ok_status = ["successful", "success", "completed"];
     if !status.is_empty() && !ok_status.iter().any(|s| status.eq_ignore_ascii_case(s)) {
@@ -172,18 +225,27 @@ fn normalize_moniepoint(row: &Value) -> Result<Option<Value>, String> {
     let txn = pick_str(row, &["id", "reference", "transactionReference", "paymentReference"])
         .filter(|t| !t.is_empty())
         .ok_or_else(|| "A Moniepoint row has no transaction reference".to_string())?;
+    // A field the API itself names for minor units is kobo under every
+    // pin; the saved unit governs only the ambiguous "amount" shapes.
     let kobo = if let Some(k) = row["amount"]["subunit_amount"].as_i64() {
         k
     } else if let Some(k) = row["amountInMinorUnits"].as_i64() {
         k
-    } else if let Some(k) = row["amount"].as_i64() {
-        k
-    } else if let Some(s) = row["amount"].as_str() {
-        to_kobo(&json!(s)).ok_or_else(|| "A Moniepoint amount is unreadable".to_string())?
-    } else if let Some(n) = row["amount"].as_f64() {
-        to_kobo(&json!(n.to_string())).ok_or_else(|| "A Moniepoint amount is unreadable".to_string())?
     } else {
-        return Err("A Moniepoint row has no readable amount".into());
+        let amount = &row["amount"];
+        match unit {
+            "kobo" => whole_kobo_value(amount, "Moniepoint")?,
+            "naira" => to_kobo(amount).ok_or_else(|| "A Moniepoint amount is unreadable".to_string())?,
+            // Auto keeps the documented shapes: a JSON integer is minor
+            // units, a string or a decimal number is naira.
+            _ => {
+                if let Some(k) = amount.as_i64() {
+                    k
+                } else {
+                    to_kobo(amount).ok_or_else(|| "A Moniepoint amount is unreadable".to_string())?
+                }
+            }
+        }
     };
     if kobo <= 0 {
         return Ok(None);
@@ -206,7 +268,7 @@ fn normalize_moniepoint(row: &Value) -> Result<Option<Value>, String> {
 
 /// Monnify transaction rows: transfers into the hotel's reserved virtual
 /// accounts settle as PAID transactions. Amounts arrive as naira decimals.
-fn normalize_monnify(row: &Value) -> Result<Option<Value>, String> {
+fn normalize_monnify(row: &Value, unit: &str) -> Result<Option<Value>, String> {
     let status = row["transactionStatus"].as_str().unwrap_or("");
     if !status.eq_ignore_ascii_case("PAID") {
         return Ok(None);
@@ -222,7 +284,10 @@ fn normalize_monnify(row: &Value) -> Result<Option<Value>, String> {
             _ => None,
         })
         .ok_or_else(|| "A Monnify row has no readable amount".to_string())?;
-    let kobo = to_kobo(&json!(amount)).ok_or_else(|| "A Monnify amount is unreadable".to_string())?;
+    let kobo = match unit {
+        "kobo" => whole_kobo_value(&json!(amount), "Monnify")?,
+        _ => to_kobo(&json!(amount)).ok_or_else(|| "A Monnify amount is unreadable".to_string())?,
+    };
     if kobo <= 0 {
         return Ok(None);
     }

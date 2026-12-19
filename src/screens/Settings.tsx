@@ -25,7 +25,7 @@ const MODULES: { key: keyof Profile["features"]; label: string; hint: string }[]
 
 const isAdmin = (role: string) => role === "Administrator" || role === "Developer";
 
-type FeedForm = { provider: string; apiKey: string; secretKey: string; merchantReference: string };
+type FeedForm = { provider: string; apiKey: string; secretKey: string; merchantReference: string; amountUnit: string };
 
 const hexOk = (v: string) => /^#[0-9a-fA-F]{3,8}$/.test(v.trim());
 
@@ -48,7 +48,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const [feat, setFeat] = useState<Profile["features"]>({
     accommodation: false, bar: false, restaurant: false, laundry: false, smartDoors: false,
   });
-  const [feed, setFeed] = useState<FeedForm>({ provider: "none", apiKey: "", secretKey: "", merchantReference: "" });
+  const [feed, setFeed] = useState<FeedForm>({ provider: "none", apiKey: "", secretKey: "", merchantReference: "", amountUnit: "auto" });
   // The hotel's mail server (correction list #6 item 2): every emailed
   // document and confirmation leaves through it.
   const [smtp, setSmtp] = useState({ host: "", port: "587", username: "", password: "", fromName: "", secure: "starttls" });
@@ -96,6 +96,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
         apiKey: (cfg.apiKey as string) ?? "",
         secretKey: (cfg.secretKey as string) ?? "",
         merchantReference: (cfg.merchantReference as string) ?? "",
+        amountUnit: (cfg.amountUnit as string) ?? "auto",
       });
     }).catch((e) => setError(String(e)));
   }, [admin]);
@@ -216,7 +217,7 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
   const saveFeed = async () => {
     setBusy("feed"); setError(""); setNote("");
     try {
-      await feedConfigSave({ provider: feed.provider, mode: "manual", apiKey: feed.apiKey, secretKey: feed.secretKey, merchantReference: feed.merchantReference });
+      await feedConfigSave({ provider: feed.provider, mode: "manual", apiKey: feed.apiKey, secretKey: feed.secretKey, merchantReference: feed.merchantReference, amountUnit: feed.amountUnit });
       setNote("Payment feed saved.");
     } catch (e) { setError(String(e)); } finally { setBusy(""); }
   };
@@ -369,6 +370,18 @@ export default function SettingsScreen({ role, user, profile, onOpenHotelDetails
             {feed.provider === "moniepoint" && <Field label="API key"><Input value={feed.apiKey} onChange={(e) => setFeed({ ...feed, apiKey: e.target.value })} className="w-56" /></Field>}
             {(feed.provider === "moniepoint" || feed.provider === "monnify") && <Field label="Secret key"><Input value={feed.secretKey} onChange={(e) => setFeed({ ...feed, secretKey: e.target.value })} className="w-56" /></Field>}
             {feed.provider === "monnify" && <Field label="Merchant reference"><Input value={feed.merchantReference} onChange={(e) => setFeed({ ...feed, merchantReference: e.target.value })} className="w-56" /></Field>}
+            {(feed.provider === "moniepoint" || feed.provider === "monnify") && (
+              <Field label="Amount unit">
+                <Select value={feed.amountUnit} onChange={(e) => setFeed({ ...feed, amountUnit: e.target.value })}>
+                  <option value="auto">Auto (read the shape)</option>
+                  <option value="kobo">Kobo (minor units)</option>
+                  <option value="naira">Naira</option>
+                </Select>
+              </Field>
+            )}
+            {(feed.provider === "moniepoint" || feed.provider === "monnify") && feed.amountUnit === "auto" && (
+              <p className="w-full text-xs text-muted">Auto reads a whole number as kobo and anything with a decimal as naira. Once the live API is connected, pin Kobo or Naira here so no amount is ever guessed.</p>
+            )}
             <Button onClick={saveFeed} disabled={busy === "feed" || feed.provider === "none"}>{busy === "feed" ? "Saving..." : "Save feed"}</Button>
           </div>
         </section>

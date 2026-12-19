@@ -2835,13 +2835,14 @@ pub fn feed_poll_impl(conn: &mut Connection, token: String, payload: Value) -> C
     let rows = payload["rows"]
         .as_array()
         .ok_or("Feed rows are required")?;
+    let unit = crate::feed::feed_amount_unit(&crate::feed::feed_config_read(conn));
     let mut tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut fresh = 0usize;
     let mut duplicates = 0usize;
     let mut auto_matched = 0usize;
     let mut skipped = 0usize;
     for row in rows {
-        let norm = match crate::feed::normalize_row(&provider, row) {
+        let norm = match crate::feed::normalize_row(&provider, row, &unit) {
             Ok(Some(n)) => n,
             Ok(None) => {
                 skipped += 1;
