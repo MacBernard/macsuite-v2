@@ -65,9 +65,12 @@ export default function Payments({ role = "" }: { role?: string }) {
   const [page, setPage] = useState(1);
   // Correction list #5 item 4: one payments surface with a switch. The
   // manually tracked records and the payment inbox live side by side; the
-  // inbox tab shows only for the roles the inbox gate allows.
+  // inbox tab shows for the roles the inbox gate allows. Correction list
+  // #9 item 1 (Benedict, Dec 19 2026): the Receptionist belongs in that
+  // gate -- reception is who receives the payments and watches the
+  // payment alerts, so the desk signs in to both tabs.
   const [tab, setTab] = useState<"records" | "inbox">("records");
-  const canInbox = ["Administrator", "Manager", "Developer"].includes(role);
+  const canInbox = ["Administrator", "Manager", "Developer", "Receptionist"].includes(role);
 
   const load = useCallback(async (opts: { search?: string; date?: string } = {}) => {
     setLoading(true);

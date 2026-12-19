@@ -31,7 +31,7 @@ import ErrorBanner from "./components/ErrorBanner";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import HotelDetails from "./components/HotelDetails";
 import SettingsScreen from "./screens/Settings";
-import { Settings as SettingsIcon } from "lucide-react";
+import { Settings as SettingsIcon, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 
 const TITLES: Record<NavKey, [string, string]> = {
@@ -70,7 +70,18 @@ export default function App() {
   // Fix 3 (Benedict, Dec 19 2026): the license expiry reminder, fetched
   // once per sign-in. Every seat sees it from 30 days out; it turns red
   // in the last week. The expiry day itself still counts as licensed.
+  // Correction list #9 item 2 (Benedict, Dec 19 2026 ~3 PM WAT): from 30
+  // days out down to two days left the notice is a pop-up that dismisses
+  // itself after eight seconds (one-click close stays); on the last day
+  // before expiration and on the expiry day it stays pinned in place.
   const [expiry, setExpiry] = useState<{ daysLeft: number | null; expiresAt: string; modules: string } | null>(null);
+  const [expiryToastOpen, setExpiryToastOpen] = useState(true);
+  useEffect(() => {
+    if (!expiry || typeof expiry.daysLeft !== "number" || expiry.daysLeft < 2 || expiry.daysLeft > 30) return;
+    setExpiryToastOpen(true);
+    const t = setTimeout(() => setExpiryToastOpen(false), 8000);
+    return () => clearTimeout(t);
+  }, [expiry]);
 
   const moduleList = (mods: string) => mods.split(",").map((m) => m.trim()).filter(Boolean).join(", ");
 
@@ -273,22 +284,54 @@ export default function App() {
           </div>
         </header>
 
-        {/* Fix 3 (Benedict, Dec 19 2026): the license expiry reminder. Every
-            signed-in seat sees it from 30 days out on every sign-in; it turns
-            red in the last week, and past the day the gates themselves take
+        {/* Fix 3 (Benedict, Dec 19 2026) as reworked by correction list #9
+            item 2: the countdown notice is a pop-up from 30 days down to two
+            days left, dismissing itself after eight seconds with a one-click
+            close; from one day to the expiration through the expiry day it
+            stays pinned in place, and past the day the gates themselves take
             over. The expiry day still counts as licensed. */}
-        {expiry && typeof expiry.daysLeft === "number" && expiry.daysLeft <= 30 && (
+        {expiry && typeof expiry.daysLeft === "number" && expiry.daysLeft <= 1 && (
           <div
             className={
               "px-6 py-1.5 text-center text-xs font-medium " +
-              (expiry.daysLeft <= 7
+              (expiry.daysLeft <= 0
                 ? "border-b border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
-                : "border-b border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100")
+                : "border-b border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100")
             }
           >
             {expiry.daysLeft <= 0
               ? `License expired${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — renew to keep the modules working.`
-              : `License expires in ${expiry.daysLeft} day${expiry.daysLeft === 1 ? "" : "s"}${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — plan the renewal with the Developer.`}
+              : `License expires in 1 day${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — renew today with the Developer.`}
+          </div>
+        )}
+        {expiry && typeof expiry.daysLeft === "number" && expiry.daysLeft >= 2 && expiry.daysLeft <= 30 && expiryToastOpen && (
+          <div
+            className={
+              "fixed bottom-16 right-4 z-[90] w-[26rem] max-w-[calc(100vw-2rem)] rounded-[var(--radius-card)] border p-3 shadow-lg " +
+              (expiry.daysLeft <= 7
+                ? "border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+                : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100")
+            }
+            role="status"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 break-words text-xs font-medium leading-relaxed">
+                {`License expires in ${expiry.daysLeft} day${expiry.daysLeft === 1 ? "" : "s"}${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — plan the renewal with the Developer.`}
+              </p>
+              <button
+                aria-label="Dismiss"
+                title="Dismiss"
+                className={
+                  "shrink-0 rounded-[var(--radius-control)] border p-1.5 " +
+                  (expiry.daysLeft <= 7
+                    ? "border-red-300 bg-red-50 text-red-900 hover:bg-red-200 dark:border-red-700 dark:bg-red-900 dark:text-red-100 dark:hover:bg-red-800"
+                    : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-200 dark:border-amber-700 dark:bg-amber-900 dark:text-amber-100 dark:hover:bg-amber-800")
+                }
+                onClick={() => setExpiryToastOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
           </div>
         )}
 
