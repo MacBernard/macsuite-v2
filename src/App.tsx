@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getState, lanSyncRun, lanSyncTargetGet, lanTargetInit, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, VERSION_LABEL, BUILD_INFO } from "./api";
+import { getState, lanSyncRun, lanSyncTargetGet, lanTargetInit, login, profileGet, prefsGet, prefsSet, setSessionUser, deskAutoclose, bookingsList, licenseExpiryCheck, VERSION_LABEL, BUILD_INFO } from "./api";
 import { applyTheme, type Mode } from "./theme";
 import { canOpen, isServiceRole, landingNav } from "./lib/roles";
 import type { BookingRow, Profile } from "./lib/types";
@@ -67,6 +67,12 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [mode, setModeState] = useState<Mode>("system");
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // Fix 3 (Benedict, Dec 19 2026): the license expiry reminder, fetched
+  // once per sign-in. Every seat sees it from 30 days out; it turns red
+  // in the last week. The expiry day itself still counts as licensed.
+  const [expiry, setExpiry] = useState<{ daysLeft: number | null; expiresAt: string; modules: string } | null>(null);
+
+  const moduleList = (mods: string) => mods.split(",").map((m) => m.trim()).filter(Boolean).join(", ");
 
   const paletteOf = (p: Profile | null) => ({ brand: p?.paletteBrand ?? "#1E5B3F", accent: p?.paletteAccent ?? "#B8892B" });
 
@@ -132,6 +138,15 @@ export default function App() {
     if (phase !== "app") return;
     applyTheme(paletteOf(profile), mode);
   }, [phase, profile, mode]);
+
+  // Fix 3 (Benedict, Dec 19 2026): one expiry read per sign-in; a failed
+  // read just means no banner, the gates still hold the line themselves.
+  useEffect(() => {
+    if (phase !== "app") return;
+    licenseExpiryCheck()
+      .then((r) => setExpiry(r as { daysLeft: number | null; expiresAt: string; modules: string }))
+      .catch(() => {});
+  }, [phase]);
 
   // The 12:00 auto-close is the server's rule; the desk only triggers the
   // sweep while it is open, so rooms and the rack stay current without a
@@ -257,6 +272,25 @@ export default function App() {
             <span className="hidden text-[11px] uppercase tracking-wider text-muted md:inline">{VERSION_LABEL}</span>
           </div>
         </header>
+
+        {/* Fix 3 (Benedict, Dec 19 2026): the license expiry reminder. Every
+            signed-in seat sees it from 30 days out on every sign-in; it turns
+            red in the last week, and past the day the gates themselves take
+            over. The expiry day still counts as licensed. */}
+        {expiry && typeof expiry.daysLeft === "number" && expiry.daysLeft <= 30 && (
+          <div
+            className={
+              "px-6 py-1.5 text-center text-xs font-medium " +
+              (expiry.daysLeft <= 7
+                ? "border-b border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100"
+                : "border-b border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100")
+            }
+          >
+            {expiry.daysLeft <= 0
+              ? `License expired${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — renew to keep the modules working.`
+              : `License expires in ${expiry.daysLeft} day${expiry.daysLeft === 1 ? "" : "s"}${expiry.modules ? ` (${moduleList(expiry.modules)})` : ""} — plan the renewal with the Developer.`}
+          </div>
+        )}
 
         {/* The Housekeeping role works only the housekeeping tab and the room
             status marks; everywhere else the screen renders view-only

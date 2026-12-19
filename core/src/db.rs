@@ -2602,6 +2602,44 @@ pub fn licenses_list_impl(conn: &Connection, token: String) -> CmdResult<Value> 
 }
 
 
+/// Benedict, Dec 19 2026 (review item 3): the expiry reminder. The earliest
+/// dated expiry on an active license, in days from today (Lagos), with its
+/// modules; an install running on perpetual licenses alone answers
+/// daysLeft: null, nothing to remind about. Any signed-in role may read it,
+/// so every seat sees the banner, and the expiry day itself still counts as
+/// licensed, matching license_covers_module (expires >= today).
+pub fn license_expiry_check_impl(conn: &Connection, token: String) -> CmdResult<Value> {
+    // Not require_session with an empty list: that would hand the read only
+    // to the Developer and the Administrator. Every signed-in role may know
+    // when the license runs out, so this resolves the session and passes
+    // whatever role holds it.
+    session_viewer_role(conn, &token)?;
+    let today = chrono::NaiveDate::parse_from_str(&lagos_today(), "%Y-%m-%d")
+        .map_err(|_| "The calendar could not be read.".to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT modules, expires_at FROM licenses WHERE active = 1 AND expires_at != ''")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut best: Option<(i64, String, String)> = None;
+    for (modules, expiry) in rows.flatten() {
+        let Ok(e) = chrono::NaiveDate::parse_from_str(&expiry, "%Y-%m-%d") else { continue };
+        let days = (e - today).num_days();
+        let take = best.as_ref().map_or(true, |(d, _, _)| days < *d);
+        if take {
+            best = Some((days, expiry, modules));
+        }
+    }
+    Ok(match best {
+        None => json!({ "daysLeft": Value::Null, "expiresAt": "", "modules": "" }),
+        Some((days, expires_at, modules)) => {
+            json!({ "daysLeft": days, "expiresAt": expires_at, "modules": modules })
+        }
+    })
+}
+
+
 pub fn laundry_service_delete_impl(conn: &mut Connection, id: String, token: String) -> CmdResult<Value> {
     let actor = require_session(&conn, &token, &MENU_SERVICE_ROLES)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;

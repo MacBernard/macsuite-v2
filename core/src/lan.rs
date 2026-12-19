@@ -169,6 +169,7 @@ pub fn dispatch(conn: &mut Connection, cmd: &str, args: &Value) -> CmdResult<Val
         "license_generate" => license_generate_impl(conn, v(args, "payload")?, s(args, "token")?),
         "license_accept" => license_accept_impl(conn, v(args, "payload")?, s(args, "token")?),
         "licenses_list" => licenses_list_impl(conn, s(args, "token")?),
+        "license_expiry_check" => license_expiry_check_impl(conn, s(args, "token")?),
         "deployment_get" => deployment_get_impl(conn, os(args, "token").unwrap_or_default()),
         "deployment_unlock" => deployment_unlock_impl(conn, s(args, "password")?),
         "deployment_set" => deployment_set_impl(conn, v(args, "payload")?, os(args, "token").unwrap_or_default()),
