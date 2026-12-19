@@ -955,28 +955,22 @@ pub fn profile_get_impl(conn: &Connection) -> CmdResult<Value> {
 /// email left out. A stranger on the premises network who asks the host
 /// directly gets this shape, never the hotel's bank account.
 pub fn profile_public_get_impl(conn: &Connection) -> CmdResult<Value> {
+    // The unauthenticated answer (the LAN login portal, a stranger probing
+    // the host): only what the login screen shows. The manager's signature,
+    // the hotel stamp, the RC number, the bank block and the letterhead
+    // template stay behind the session; audit fix 1, Benedict, Dec 19 2026:
+    // they are exactly what makes a document look official, so no request
+    // without a session may read them.
     let row = conn.query_row(
-        "SELECT hotel_name, tagline, address, phone, email, logo_data_url, palette_brand, palette_accent, features, checkout_time, rc_number, manager_signature, hotel_stamp, lh_template, lh_accent, lh_accent_manual, lh_watermark FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT hotel_name, tagline, logo_data_url, palette_brand, palette_accent FROM hotel_profile WHERE setup_complete = 1 ORDER BY created_at DESC LIMIT 1",
         [],
         |r| {
             Ok(json!({
                 "hotelName": r.get::<_, String>(0)?,
                 "tagline": r.get::<_, String>(1)?,
-                "address": r.get::<_, String>(2)?,
-                "phone": r.get::<_, String>(3)?,
-                "email": r.get::<_, String>(4)?,
-                "logoDataUrl": r.get::<_, String>(5)?,
-                "paletteBrand": r.get::<_, String>(6)?,
-                "paletteAccent": r.get::<_, String>(7)?,
-                "features": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or(json!({})),
-                "checkoutTime": r.get::<_, String>(9)?,
-                "rcNumber": r.get::<_, String>(10)?,
-                "managerSignature": r.get::<_, String>(11)?,
-                "hotelStamp": r.get::<_, String>(12)?,
-                "lhTemplate": r.get::<_, String>(13)?,
-                "lhAccent": r.get::<_, String>(14)?,
-                "lhAccentManual": r.get::<_, i64>(15)?,
-                "lhWatermark": r.get::<_, i64>(16)?
+                "logoDataUrl": r.get::<_, String>(2)?,
+                "paletteBrand": r.get::<_, String>(3)?,
+                "paletteAccent": r.get::<_, String>(4)?
             }))
         },
     );

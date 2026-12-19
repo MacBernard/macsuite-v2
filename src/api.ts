@@ -42,7 +42,13 @@ export async function lanTargetInit(): Promise<boolean> {
 
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const merged = args ?? {};
-  if (SESSION_TOKEN && !(cmd === "login" || cmd === "prefs_get" || cmd.startsWith("setup") || cmd.startsWith("rooms_list") || cmd.startsWith("room_types_list") ||  cmd === "laundry_services_list" || cmd === "db_info" || cmd === "memo_list" || cmd.startsWith("guests_list") || cmd.startsWith("guest_get") || cmd.startsWith("guest_match") || cmd.startsWith("bookings_list") || cmd.startsWith("booking_get") || cmd.startsWith("dashboard") || cmd.startsWith("rack_") || cmd.startsWith("rooms_board") || cmd.startsWith("keycards_list") || cmd.startsWith("housekeeping_list") || cmd.startsWith("chart_"))) {
+  // The session travels with every call once there is one, login excepted
+  // (it issues the session). The host's network guard admits a command only
+  // with a live token outside its pre-login set, so a client machine must
+  // present the session on the reads too: the rack, bookings, guests and
+  // housekeeping lists all ride on it over the network (audit fix 1b,
+  // Benedict, Dec 19 2026).
+  if (SESSION_TOKEN && cmd !== "login") {
     merged.token = SESSION_TOKEN;
   }
   // A client machine carries no hotel data: its commands go to the host.
