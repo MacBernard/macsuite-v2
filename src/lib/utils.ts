@@ -49,6 +49,14 @@ export const fmtDateTime = (iso: string) =>
     timeZone: HOTEL_TZ, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false
   }).format(new Date(iso));
 
+/** The stay's checked-in/out moment: "13 Dec, 18:51" when timed, "13 Dec 26" for a date-only arrival. */
+export const fmtStayWhen = (s: string) =>
+  s.includes("T")
+    ? fmtDateTime(s)
+    : new Intl.DateTimeFormat("en-GB", { timeZone: HOTEL_TZ, day: "2-digit", month: "short", year: "2-digit" }).format(
+        new Date(`${s}T12:00:00Z`)
+      );
+
 /** "Monday 14 December 2026" in Lagos time. */
 export const fmtLongDate = (d: Date = new Date()) =>
   new Intl.DateTimeFormat("en-GB", {

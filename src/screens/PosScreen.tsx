@@ -958,10 +958,9 @@ export default function PosScreen({ role }: { role: string }) {
           <div className="print-sheet mx-auto mb-10 max-w-[1000px] bg-white p-10 text-[#111111]">
             <Letterhead
               profile={lh}
-              shape={print.kind === "receipt" ? "receipt" : "full"}
               documentTitle={print.kind === "receipt" ? "Sales Receipt" : "Invoice"}
+              docNo={print.d.receiptNo}
               meta={[
-                { label: print.kind === "receipt" ? "Receipt No" : "Invoice No", value: print.d.receiptNo },
                 { label: "Docket", value: print.d.docketNo },
                 { label: "Date", value: fmtDateTime(print.d.createdAt) },
               ]}

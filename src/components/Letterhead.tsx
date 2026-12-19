@@ -12,12 +12,11 @@
 // invoices, folios, guest bills, statements, reports and analyses. The
 // accent line under the name and contacts takes its colour from the logo's
 // primary colour (or a hand-picked one), and the full sheets carry the
-// client's logo as a watermark. Receipts on the 80mm thermal width print a
-// compact variant of the same design.
+// client's logo as a watermark. Every document wears the same design, the
+// receipt included (Benedict, Dec 19 2026: the selected template applies to
+// ALL documents identically; the receipt no longer folds to its own look).
 import type { Profile } from "../lib/types";
 import { LETTERHEAD_TEMPLATES, DEFAULT_LETTERHEAD_TEMPLATE, letterheadTemplateKnown } from "../lib/letterheadTemplates";
-
-export type LetterheadShape = "full" | "receipt";
 
 export type LetterheadProfile = Pick<
   Profile,
@@ -49,37 +48,6 @@ function NameBlock({ p, align, size }: { p: LetterheadProfile; align: "left" | "
       {p.rcNumber && <div className="mt-0.5 text-[11px] font-medium tracking-wide text-[#444444]">RC No: {p.rcNumber}</div>}
       <div className="mt-1 text-xs leading-5 text-[#444444]">{contactsOf(p).join("  \u00b7  ")}</div>
     </div>
-  );
-}
-
-// The document's own title and reference row, the same on every design, so
-// the sheets stay comparable across clients.
-function TitleBlock({ documentTitle, meta, compact }: { documentTitle: string; meta?: { label: string; value: string }[]; compact: boolean }) {
-  return (
-    <div className={`${compact ? "mt-3" : "mt-5"} flex flex-wrap items-end justify-between gap-3`}>
-      <div className={`font-serif font-medium text-[#111111] ${compact ? "text-sm" : "text-xl"}`}>{documentTitle}</div>
-      {meta && meta.length > 0 && (
-        <div className={`text-right leading-5 text-[#444444] ${compact ? "text-[9px]" : "text-xs"}`}>
-          {meta.map((m) => (
-            <div key={m.label}><span className="font-medium">{m.label}:</span> {m.value}</div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// The compact header the 80mm thermal width prints: every design folds to
-// the same readable stack, with the design's own strips still drawn.
-function ReceiptHeader({ p, accent }: { p: LetterheadProfile; accent: string }) {
-  return (
-    <header className="pb-2 text-center" style={{ borderBottom: `2px solid ${accent}` }}>
-      {p.logoDataUrl && <img src={p.logoDataUrl} alt={`${p.hotelName} logo`} className="mx-auto h-10 w-10 object-contain" />}
-      <div className="mt-1 text-sm font-bold text-[#111111]">{p.hotelName}</div>
-      {p.rcNumber && <div className="text-[8px] text-[#444444]">RC No: {p.rcNumber}</div>}
-      {p.address && <div className="text-[9px] leading-4 text-[#444444]">{p.address}</div>}
-      {(p.phone || p.email) && <div className="text-[9px] text-[#444444]">{[p.phone, p.email].filter(Boolean).join(" \u00b7 ")}</div>}
-    </header>
   );
 }
 
@@ -245,33 +213,41 @@ function pageFurniture(id: string, p: LetterheadProfile, accent: string, withWat
   return strips;
 }
 
-export default function Letterhead({ profile, documentTitle, meta, shape = "full" }: {
+// The heading, arranged the way Benedict's own document PDFs read (Dec 14
+// 2026 references): the document's title sits above the client's letterhead
+// block, and the reference number sits under it on the right, bare, as the
+// source PDFs print it (FLO-2609-12373, INV-2609-12373, RCP-2609-12373).
+// Guest receipts carry no title line: their reference number opens the
+// sheet. Extra meta lines (generated-on, scope, period) join the reference
+// row, so reports keep their annotation.
+export default function Letterhead({ profile, documentTitle, meta, docNo }: {
   profile: LetterheadProfile;
-  documentTitle: string;
+  documentTitle?: string | null;
   meta?: { label: string; value: string }[];
-  shape?: LetterheadShape;
+  docNo?: string;
 }) {
   const accent = accentOf(profile);
   const id = templateOf(profile);
-  const watermark = shape === "full" && (profile.lhWatermark ?? 1) === 1;
-  if (shape === "receipt") {
-    return (
-      <>
-        {id === "band-top" && <div className="mb-1 h-1.5" style={{ background: accent }} />}
-        <header data-lh={id}>
-          <ReceiptHeader p={profile} accent={accent} />
-        </header>
-        <TitleBlock documentTitle={documentTitle} meta={meta} compact />
-      </>
-    );
-  }
+  const watermark = (profile.lhWatermark ?? 1) === 1;
   return (
     <>
       {pageFurniture(id, profile, accent, watermark)}
+      {documentTitle && (
+        <div className="mb-2 text-center font-serif text-lg font-semibold uppercase tracking-[0.18em] text-[#111111]">
+          {documentTitle}
+        </div>
+      )}
       <header data-lh={id} className="letterhead">
         <FullHeader id={id} p={profile} accent={accent} />
       </header>
-      <TitleBlock documentTitle={documentTitle} meta={meta} compact={false} />
+      {(docNo || (meta && meta.length > 0)) && (
+        <div className="mt-2 text-right text-xs leading-5 text-[#444444]">
+          {docNo && <div className="font-medium tracking-wide text-[#111111]">{docNo}</div>}
+          {meta?.map((m) => (
+            <div key={m.label}><span className="font-medium">{m.label}:</span> {m.value}</div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

@@ -321,7 +321,7 @@ const [backups, setBackups] = useState<{ enabled: boolean; interval: string; kee
                 <div className="relative h-28 overflow-hidden rounded-[var(--radius-sm)] border border-border bg-white">
                   <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={{ transform: "scale(0.3)", width: "333.4%" }}>
                     <div className="p-6">
-                      <Letterhead profile={{ ...profile, lhTemplate: t.id, lhWatermark: 0 }} documentTitle="Invoice" meta={[{ label: "Document no", value: "INV-0001" }]} />
+                      <Letterhead profile={{ ...profile, lhTemplate: t.id, lhWatermark: 0 }} documentTitle="Invoice" docNo="INV-0001" />
                     </div>
                   </div>
                 </div>
