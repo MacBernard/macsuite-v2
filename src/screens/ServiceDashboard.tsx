@@ -347,8 +347,8 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
             {manage ? (
               isLaundry ? (
                 <div className="flex flex-wrap items-end gap-2">
-                  <Field label="Laundry item"><Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder="e.g. Shirt" className="w-44" /></Field>
-                  <Field label="Service">
+                  <Field label="Laundry item" required><Input value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder="e.g. Shirt" className="w-44" /></Field>
+                  <Field label="Service" required>
                     <Select value={serviceKind} onChange={(e) => setServiceKind(e.target.value)}>
                       <option>Wash</option>
                       <option>Iron</option>
@@ -356,7 +356,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                       <option>Dry clean</option>
                     </Select>
                   </Field>
-                  <Field label="Price per service"><Input value={servicePrice} onChange={(e) => setServicePrice(e.target.value)} placeholder="e.g. 500" className="w-28" /></Field>
+                  <Field label="Price per service" required><Input value={servicePrice} onChange={(e) => setServicePrice(e.target.value)} placeholder="e.g. 500" className="w-28" /></Field>
                   {editingServiceId ? (
                     <>
                       <Button variant="primary" onClick={saveService}>Save changes</Button>
@@ -369,7 +369,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
               ) : (
                 <>
                   <div className="flex flex-wrap items-end gap-2">
-                    <Field label="Item"><Input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
+                    <Field label="Item" required><Input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
                     <Field label="Menu category">
                       <Select value={itemGroup} onChange={(e) => setItemGroup(e.target.value)}>
                         <option value="">No category</option>
@@ -385,7 +385,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                         ) : null}
                       </Select>
                     </Field>
-                    <Field label="Price (naira)"><Input value={itemPrice} onChange={(e) => setItemPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+                    <Field label="Price (naira)" required><Input value={itemPrice} onChange={(e) => setItemPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
                     <Field label="Quantity in store"><Input value={itemQty} onChange={(e) => setItemQty(e.target.value)} placeholder="e.g. 20" className="w-24" /></Field>
                     <Field label="Reorder level"><Input value={itemReorder} onChange={(e) => setItemReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
                     {editingItemId ? (
@@ -407,8 +407,8 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                     </div>
                     {itemTiers.map((t, i) => (
                       <div key={i} className="flex flex-wrap items-end gap-2">
-                        <Field label="Tier name"><Input value={t.tier} onChange={(e) => setTierRow(i, "tier", e.target.value)} placeholder="e.g. Club Price" className="w-40" /></Field>
-                        <Field label="Price (naira)"><Input value={t.price} onChange={(e) => setTierRow(i, "price", e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+                        <Field label="Tier name" required><Input value={t.tier} onChange={(e) => setTierRow(i, "tier", e.target.value)} placeholder="e.g. Club Price" className="w-40" /></Field>
+                        <Field label="Price (naira)" required><Input value={t.price} onChange={(e) => setTierRow(i, "price", e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
                         <Button variant="ghost" size="sm" onClick={() => removeTierRow(i)}>Remove</Button>
                       </div>
                     ))}
@@ -456,7 +456,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
         width="max-w-md"
       >
         <div className="space-y-3">
-          <Field label="Quantity"><Input value={stockQtyField} onChange={(e) => setStockQtyField(e.target.value)} placeholder="e.g. 12" /></Field>
+          <Field label="Quantity" required><Input value={stockQtyField} onChange={(e) => setStockQtyField(e.target.value)} placeholder="e.g. 12" /></Field>
           <Field label="Note"><Input value={stockNote} onChange={(e) => setStockNote(e.target.value)} placeholder="Optional: who, where, why" /></Field>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setStockDialog(null)}>Cancel</Button>

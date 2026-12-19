@@ -49,6 +49,7 @@ export default function Guests() {
 
   const save = async () => {
     setError("");
+    if (!form.fullName.trim() || !form.phone.trim() || !form.address.trim()) { setError("The guest's full name, phone number and address are required."); return; }
     try {
       await guestAdd(form);
       setForm({ ...EMPTY });
@@ -109,7 +110,7 @@ export default function Guests() {
       >
         <div className="space-y-4">
           {(["fullName", "phone", "email", "address", "idType", "idNumber", "gender", "state", "country", "notes"] as const).map(k => (
-            <Field key={k} label={k === "fullName" ? "Full name" : k === "idType" ? "ID type" : k === "idNumber" ? "ID number" : k === "gender" ? "Gender" : k === "state" ? "State" : k === "country" ? "Country" : k.charAt(0).toUpperCase() + k.slice(1)}>
+            <Field key={k} required={k === "fullName" || k === "phone" || k === "address"} label={k === "fullName" ? "Full name" : k === "idType" ? "ID type" : k === "idNumber" ? "ID number" : k === "gender" ? "Gender" : k === "state" ? "State" : k === "country" ? "Country" : k.charAt(0).toUpperCase() + k.slice(1)}>
               {k === "gender" ? (
                 <Select value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })}>
                   <option value="">Select…</option>

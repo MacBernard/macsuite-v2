@@ -137,7 +137,7 @@ export default function Organisation({ role }: { role?: string }) {
 
       <Drawer open={openNew} onOpenChange={setOpenNew} title="Add organisation" subtitle="A corporate account for bookings">
         <div className="space-y-3">
-          <Field label="Name"><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Zenith Travels" /></Field>
+          <Field label="Name" required><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Zenith Travels" /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Phone"><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
             <Field label="Email"><Input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></Field>
@@ -157,7 +157,7 @@ export default function Organisation({ role }: { role?: string }) {
 
       <Drawer open={!!editing} onOpenChange={o => { if (!o) setEditing(null); }} title={`Edit ${editing?.name ?? ""}`} subtitle="Corporate account">
         <div className="space-y-3">
-          <Field label="Name"><Input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} /></Field>
+          <Field label="Name" required><Input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Phone"><Input value={editForm.phone} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))} /></Field>
             <Field label="Email"><Input value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} /></Field>

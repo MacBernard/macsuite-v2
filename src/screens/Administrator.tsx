@@ -510,8 +510,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
             </tbody>
           </DataTable>
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="New room type"><Input value={typeName} onChange={(e) => setTypeName(e.target.value)} placeholder="e.g. Executive Suite" className="w-44" /></Field>
-            <Field label="Rate (naira, per night)"><Input value={typeRate} onChange={(e) => setTypeRate(e.target.value)} placeholder="e.g. 25000" className="w-36" /></Field>
+            <Field label="New room type" required><Input value={typeName} onChange={(e) => setTypeName(e.target.value)} placeholder="e.g. Executive Suite" className="w-44" /></Field>
+            <Field label="Rate (naira, per night)" required><Input value={typeRate} onChange={(e) => setTypeRate(e.target.value)} placeholder="e.g. 25000" className="w-36" /></Field>
             {editingTypeId ? (
               <>
                 <Button variant="primary" onClick={saveNewType}>Save changes</Button>
@@ -540,8 +540,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
             </tbody>
           </DataTable>
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="New room"><Input value={newRoomNumber} onChange={(e) => setNewRoomNumber(e.target.value)} placeholder="e.g. 101" className="w-28" /></Field>
-            <Field label="Type">
+            <Field label="New room" required><Input value={newRoomNumber} onChange={(e) => setNewRoomNumber(e.target.value)} placeholder="e.g. 101" className="w-28" /></Field>
+            <Field label="Type" required>
               <Select value={newRoomType} onChange={(e) => setNewRoomType(e.target.value)}>
                 {types.map((t) => <option key={t.id}>{t.name}</option>)}
               </Select>
@@ -599,8 +599,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
           </tbody>
         </DataTable>
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="Item"><Input value={menuName} onChange={(e) => setMenuName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
-          <Field label="Category">
+          <Field label="Item" required><Input value={menuName} onChange={(e) => setMenuName(e.target.value)} placeholder="e.g. Jollof rice" className="w-44" /></Field>
+          <Field label="Category" required>
             <Select value={activeMenuCat} onChange={(e) => setMenuCat(e.target.value)}>
               {menuCats.map((c) => (
                 <option key={c} value={c}>{c === "bar" ? "Bar" : "Restaurant"}</option>
@@ -622,7 +622,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
               ) : null}
             </Select>
           </Field>
-          <Field label="Price (naira)"><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+          <Field label="Price (naira)" required><Input value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
           <Field label="Quantity in store"><Input value={menuQty} onChange={(e) => setMenuQty(e.target.value)} placeholder="e.g. 20" className="w-24" /></Field>
           <Field label="Reorder level"><Input value={menuReorder} onChange={(e) => setMenuReorder(e.target.value)} placeholder="e.g. 10" className="w-24" /></Field>
           {editingMenuId ? (
@@ -644,8 +644,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
           </div>
           {menuTiers.map((t, i) => (
             <div key={i} className="flex flex-wrap items-end gap-2">
-              <Field label="Tier name"><Input value={t.tier} onChange={(e) => setTierRow(i, "tier", e.target.value)} placeholder="e.g. Club Price" className="w-40" /></Field>
-              <Field label="Price (naira)"><Input value={t.price} onChange={(e) => setTierRow(i, "price", e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
+              <Field label="Tier name" required><Input value={t.tier} onChange={(e) => setTierRow(i, "tier", e.target.value)} placeholder="e.g. Club Price" className="w-40" /></Field>
+              <Field label="Price (naira)" required><Input value={t.price} onChange={(e) => setTierRow(i, "price", e.target.value)} placeholder="e.g. 3500" className="w-28" /></Field>
               <Button variant="ghost" size="sm" onClick={() => removeTierRow(i)}>Remove</Button>
             </div>
           ))}
@@ -683,8 +683,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
           </tbody>
         </DataTable>
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="Laundry item"><Input value={laundryName} onChange={(e) => setLaundryName(e.target.value)} placeholder="e.g. Shirt" className="w-44" /></Field>
-          <Field label="Service">
+          <Field label="Laundry item" required><Input value={laundryName} onChange={(e) => setLaundryName(e.target.value)} placeholder="e.g. Shirt" className="w-44" /></Field>
+          <Field label="Service" required>
             <Select value={laundryService} onChange={(e) => setLaundryService(e.target.value)}>
               <option>Wash</option>
               <option>Iron</option>
@@ -692,7 +692,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
               <option>Dry clean</option>
             </Select>
           </Field>
-          <Field label="Price per service"><Input value={laundryPrice} onChange={(e) => setLaundryPrice(e.target.value)} placeholder="e.g. 500" className="w-28" /></Field>
+          <Field label="Price per service" required><Input value={laundryPrice} onChange={(e) => setLaundryPrice(e.target.value)} placeholder="e.g. 500" className="w-28" /></Field>
           {editingLaundryId ? (
             <>
               <Button variant="primary" onClick={saveLaundry}>Save changes</Button>
@@ -742,7 +742,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
         ) : null}
 
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="License code"><Input value={acceptCode} onChange={(e) => setAcceptCode(e.target.value)} placeholder="MS2:..." className="w-full max-w-md font-mono text-xs" /></Field>
+          <Field label="License code" required><Input value={acceptCode} onChange={(e) => setAcceptCode(e.target.value)} placeholder="MS2:..." className="w-full max-w-md font-mono text-xs" /></Field>
           <Button variant="primary" onClick={acceptLicense}>Activate license</Button>
         </div>
 
@@ -814,7 +814,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
 
       <Drawer open={!!stockItem} onOpenChange={(o) => { if (!o) setStockItem(null); }} title="Stock in" subtitle={stockItem?.name ?? ""} width="max-w-md">
         <div className="space-y-3">
-          <Field label="Quantity">
+          <Field label="Quantity" required>
             <Input value={stockQty} onChange={(e) => setStockQty(e.target.value)} placeholder="e.g. 12" />
           </Field>
           <Field label="Note">
@@ -828,16 +828,16 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
       </Drawer>
       <Drawer open={openNew} onOpenChange={setOpenNew} title="Add staff" subtitle="A new account for the hotel's system">
         <div className="space-y-3">
-          <Field label="Full name"><Input value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="e.g. Hauwa Bala" /></Field>
+          <Field label="Full name" required><Input value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="e.g. Hauwa Bala" /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Username"><Input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} placeholder="one word, no spaces" /></Field>
-            <Field label="Role">
+            <Field label="Username" required><Input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} placeholder="one word, no spaces" /></Field>
+            <Field label="Role" required>
               <Select value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>
                 {assignableRoles.map(r => <option key={r}>{r}</option>)}
               </Select>
             </Field>
           </div>
-          <Field label="Password" hint="At least 6 characters; it is hashed on the server and never shown again">
+          <Field label="Password" required hint="At least 6 characters; it is hashed on the server and never shown again">
             <Input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} />
           </Field>
           <div className="flex justify-end gap-2">
@@ -849,8 +849,8 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
 
       <Drawer open={!!editing} onOpenChange={o => { if (!o) setEditing(null); }} title={`Edit ${editing?.fullName ?? ""}`} subtitle={editing ? `@${editing.username}` : ""}>
         <div className="space-y-3">
-          <Field label="Full name"><Input value={editName} onChange={e => setEditName(e.target.value)} /></Field>
-          <Field label="Role">
+          <Field label="Full name" required><Input value={editName} onChange={e => setEditName(e.target.value)} /></Field>
+          <Field label="Role" required>
             <Select value={editRole} onChange={e => setEditRole(e.target.value)}>
               {assignableRoles.map(r => <option key={r}>{r}</option>)}
             </Select>

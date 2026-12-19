@@ -449,9 +449,9 @@ const [backups, setBackups] = useState<{ enabled: boolean; interval: string; kee
             {smtpMeta.configured ? " A server is configured." : " No server is configured yet."}
           </p>
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="Host"><Input value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} className="w-56" placeholder="smtp.gmail.com" /></Field>
-            <Field label="Port"><Input value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} className="w-20" /></Field>
-            <Field label="Username (sending address)"><Input value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} className="w-64" placeholder="front.desk@hotel.com" /></Field>
+            <Field label="Host" required><Input value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} className="w-56" placeholder="smtp.gmail.com" /></Field>
+            <Field label="Port" required><Input value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} className="w-20" /></Field>
+            <Field label="Username (sending address)" required><Input value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} className="w-64" placeholder="front.desk@hotel.com" /></Field>
             <Field label="Password"><Input type="password" value={smtp.password} onChange={(e) => setSmtp({ ...smtp, password: e.target.value })} className="w-48" placeholder={smtpMeta.hasPassword ? "Saved — type to replace" : ""} /></Field>
             <Field label="From name"><Input value={smtp.fromName} onChange={(e) => setSmtp({ ...smtp, fromName: e.target.value })} className="w-48" placeholder={profile?.hotelName ?? ""} /></Field>
             <Field label="Security">

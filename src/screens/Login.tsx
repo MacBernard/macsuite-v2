@@ -68,10 +68,10 @@ export default function Login({ onSignedIn }: { onSignedIn: (hotelName: string, 
           <p className="mt-1 mb-6 text-sm text-muted">Use your MacSuite staff account.</p>
 
           <div className="space-y-4">
-            <Field label="Username">
+            <Field label="Username" required>
               <Input value={username} onChange={e => setUsername(e.target.value)} autoFocus autoComplete="username" />
             </Field>
-            <Field label="Password">
+            <Field label="Password" required>
               <Input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
             </Field>
           </div>

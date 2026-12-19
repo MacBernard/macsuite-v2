@@ -308,7 +308,7 @@ const [palette, setPaletteState] = useState<Palette>(PRESETS.macsuite);
               <h2 className="text-2xl font-semibold text-text">Hotel identity</h2>
               <p className="mt-1 mb-6 text-sm text-muted">This branding carries into the login portal, every document and report.</p>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Hotel name"><Input value={hotelName} onChange={e => setHotelName(e.target.value)} placeholder="e.g. Cactus Hotel Gombe" /></Field>
+                <Field label="Hotel name" required><Input value={hotelName} onChange={e => setHotelName(e.target.value)} placeholder="e.g. Cactus Hotel Gombe" /></Field>
                 <Field label="Tagline"><Input value={tagline} onChange={e => setTagline(e.target.value)} placeholder="Comfort, redefined" /></Field>
                 <Field label="Address"><Input value={address} onChange={e => setAddress(e.target.value)} /></Field>
                 <Field label="Phone"><Input value={phone} onChange={e => setPhone(e.target.value)} /></Field>
@@ -574,7 +574,7 @@ const [palette, setPaletteState] = useState<Palette>(PRESETS.macsuite);
                 <p className="text-xs text-muted">How this install behaves online. Locked to the Developer; changeable later in Administration.</p>
                 {!devUnlocked ? (
                   <div className="mt-3 flex items-end gap-2">
-                    <Field label="Developer master password">
+                    <Field label="Developer master password" required>
                       <Input type="password" value={devPassword} onChange={(e) => setDevPassword(e.target.value)} />
                     </Field>
                     <Button variant="ghost" onClick={unlockDeveloper}>Unlock</Button>

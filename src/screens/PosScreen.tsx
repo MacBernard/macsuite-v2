@@ -900,14 +900,14 @@ export default function PosScreen({ role }: { role: string }) {
 
       <Drawer open={payOpen} onOpenChange={setPayOpen} title="Take payment" subtitle={current ? `${current.docketNo} · due ${naira(current.dueKobo)}` : ""}>
         <div className="space-y-3">
-          <Field label="Method">
+          <Field label="Method" required>
             <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
               <option value="cash">Cash</option>
               <option value="pos">Point of Sale</option>
               <option value="transfer">Transfer</option>
             </Select>
           </Field>
-          <Field label="Amount received (₦)">
+          <Field label="Amount received (₦)" required>
             <Input type="number" step="0.01" min={0} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
           </Field>
           <Field label="Details (optional)">

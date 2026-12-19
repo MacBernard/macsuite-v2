@@ -1477,9 +1477,9 @@ export default function Accounting() {
       <Drawer open={openCredit} onOpenChange={setOpenCredit} title="New credit sale" subtitle={`Posted by ${sessionUser() || "the desk"}`}>
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Organisation"><Input value={csOrg} onChange={e => setCsOrg(e.target.value)} placeholder="Who the sale is on credit to" /></Field>
-            <Field label="Date posted"><Input type="date" value={csDay} onChange={e => setCsDay(e.target.value)} /></Field>
-            <Field label="Amount"><Input value={csAmount} onChange={e => setCsAmount(e.target.value)} placeholder="e.g. 5000" /></Field>
+            <Field label="Organisation" required><Input value={csOrg} onChange={e => setCsOrg(e.target.value)} placeholder="Who the sale is on credit to" /></Field>
+            <Field label="Date posted" required><Input type="date" value={csDay} onChange={e => setCsDay(e.target.value)} /></Field>
+            <Field label="Amount" required><Input value={csAmount} onChange={e => setCsAmount(e.target.value)} placeholder="e.g. 5000" /></Field>
           </div>
           <Field label="Description"><Input value={csDesc} onChange={e => setCsDesc(e.target.value)} placeholder="What was sold on credit" /></Field>
           <div className="flex justify-end gap-2 pt-2">
@@ -1491,10 +1491,10 @@ export default function Accounting() {
       <Drawer open={!!collectSale} onOpenChange={(o) => { if (!o) setCollectSale(null); }} title={`Record collection: ${collectSale?.organisation ?? ""}`} subtitle="Money the desk received against this credit sale">
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Amount"><Input value={colAmount} onChange={e => setColAmount(e.target.value)} placeholder={collectSale ? `Outstanding ${naira(collectSale.outstandingKobo)}` : ""} /></Field>
-            <Field label="Date"><Input type="date" value={colDay} onChange={e => setColDay(e.target.value)} /></Field>
+            <Field label="Amount" required><Input value={colAmount} onChange={e => setColAmount(e.target.value)} placeholder={collectSale ? `Outstanding ${naira(collectSale.outstandingKobo)}` : ""} /></Field>
+            <Field label="Date" required><Input type="date" value={colDay} onChange={e => setColDay(e.target.value)} /></Field>
           </div>
-          <Field label="Method">
+          <Field label="Method" required>
             <Select value={colMethod} onChange={e => setColMethod(e.target.value)}>
               <option value="cash">Cash</option>
               <option value="pos">Point of Sale</option>
@@ -1513,14 +1513,14 @@ export default function Accounting() {
             <Button variant="ghost" size="sm" onClick={printDraftExp}>Print</Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Date posted"><Input type="date" value={formDay} onChange={e => setFormDay(e.target.value)} /></Field>
+            <Field label="Date posted" required><Input type="date" value={formDay} onChange={e => setFormDay(e.target.value)} /></Field>
             <Field label="Incurred date (optional)"><Input type="date" value={formIncurred} onChange={e => setFormIncurred(e.target.value)} /></Field>
-            <Field label="Department">
+            <Field label="Department" required>
               <Select value={formDepartment} onChange={e => setFormDepartment(e.target.value)}>
                 {DEPARTMENTS.map(d => <option key={d}>{d}</option>)}
               </Select>
             </Field>
-            <Field label="Category">
+            <Field label="Category" required>
               <Select value={formCategory} onChange={e => setFormCategory(e.target.value)}>
                 {CATEGORIES.map(c => <option key={c}>{c}</option>)}
               </Select>
@@ -1539,7 +1539,7 @@ export default function Accounting() {
               return (
                 <div key={i} className="mb-2 grid grid-cols-12 items-end gap-2">
                   <div className="col-span-5">
-                    <Field label={i === 0 ? "Item" : `Item ${i + 1}`}>
+                    <Field label={i === 0 ? "Item" : `Item ${i + 1}`} required>
                       <Input value={it.description} placeholder="Diesel" onChange={e => setItems(xs => xs.map((x, j) => j === i ? { ...x, description: e.target.value } : x))} />
                     </Field>
                   </div>
@@ -1551,12 +1551,12 @@ export default function Accounting() {
                     </Field>
                   </div>
                   <div className="col-span-1">
-                    <Field label={i === 0 ? "Qty" : `Qty ${i + 1}`}>
+                    <Field label={i === 0 ? "Qty" : `Qty ${i + 1}`} required>
                       <Input inputMode="numeric" value={it.qty} onChange={e => setItems(xs => xs.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} />
                     </Field>
                   </div>
                   <div className="col-span-2">
-                    <Field label={i === 0 ? "Unit cost" : `Unit cost ${i + 1}`}>
+                    <Field label={i === 0 ? "Unit cost" : `Unit cost ${i + 1}`} required>
                       <Input inputMode="decimal" value={it.unitCost} onChange={e => setItems(xs => xs.map((x, j) => j === i ? { ...x, unitCost: e.target.value } : x))} />
                     </Field>
                   </div>

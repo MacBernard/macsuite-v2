@@ -426,6 +426,8 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
 
   const saveGuest = async () => {
     if (!guestForm.fullName.trim()) { setLocalError("The guest's name is required."); return; }
+    if (!guestForm.phone.trim()) { setLocalError("The guest's phone number is required."); return; }
+    if (!guestForm.address.trim()) { setLocalError("The guest's address is required."); return; }
     await act(() => guestUpdate({ id: b.guestId, ...guestForm }));
     setGuestEdit(false);
   };
@@ -449,7 +451,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-6">
               <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
-                <Field label="Category">
+                <Field label="Category" required>
                   <Select value={chgCategory} onChange={(e) => { setChgCategory(e.target.value); setChgItemId(""); }}>
                     <option value="restaurant">Restaurant</option>
                     <option value="bar">Bar</option>
@@ -477,7 +479,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
                     )}
                   </div>
                 )}
-                <Field label="Amount (₦)">
+                <Field label="Amount (₦)" required>
                   <Input type="number" value={chgAmount} onChange={e => setChgAmount(e.target.value)} placeholder="0.00" />
                 </Field>
                 <div className="col-span-2">
@@ -504,16 +506,16 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-6">
               <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
-                <Field label="Amount (₦)">
+                <Field label="Amount (₦)" required>
                   <Input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0.00" />
                 </Field>
-                <Field label="Category">
+                <Field label="Category" required>
                   <Select value={payCategory} onChange={e => setPayCategory(e.target.value)}>
                     <option value="deposit">Deposit</option>
                     <option value="payout">Payout (refund to guest)</option>
                   </Select>
                 </Field>
-                <Field label="Method">
+                <Field label="Method" required>
                   <Select value={payMethod} onChange={e => setPayMethod(e.target.value)}>
                     <option value="cash">Cash</option>
                     <option value="pos">Point of Sale</option>
@@ -635,7 +637,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
       {guestEdit ? (
         <div className="mb-5 grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
           {([["fullName", "Full name"], ["phone", "Phone"], ["email", "Email"], ["address", "Address"], ["idType", "ID type"], ["idNumber", "ID number"], ["gender", "Gender"], ["state", "State"], ["country", "Country"]] as const).map(([k, label]) => (
-            <Field key={k} label={label}>
+            <Field key={k} label={label} required={k === "fullName" || k === "phone" || k === "address"}>
               {k === "gender" ? (
                 <Select value={guestForm[k]} onChange={e => setGuestForm({ ...guestForm, [k]: e.target.value })}>
                   <option value="">Select…</option>
@@ -724,7 +726,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
             )}
             {newPartyOpen ? (
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <Field label="Companion name"><Input value={partyForm.fullName} onChange={(e) => setPartyForm({ ...partyForm, fullName: e.target.value })} /></Field>
+                <Field label="Companion name" required><Input value={partyForm.fullName} onChange={(e) => setPartyForm({ ...partyForm, fullName: e.target.value })} /></Field>
                 <Field label="Companion phone"><Input value={partyForm.phone} onChange={(e) => setPartyForm({ ...partyForm, phone: e.target.value })} /></Field>
                 <Field label="ID type"><Input value={partyForm.idType} onChange={(e) => setPartyForm({ ...partyForm, idType: e.target.value })} /></Field>
                 <Field label="ID number"><Input value={partyForm.idNumber} onChange={(e) => setPartyForm({ ...partyForm, idNumber: e.target.value })} /></Field>
@@ -896,7 +898,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
           <p className="mb-3 text-xs text-muted">This pushes the check-out later and adds nights; the check-in date stays where it is. To move the whole stay instead, use Move dates.</p>
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="New check-out date">
+            <Field label="New check-out date" required>
               <Input type="date" value={newCheckOut} min={b.checkOut} onChange={e => setNewCheckOut(e.target.value)} />
             </Field>
             <Button onClick={() => act(() => bookingExtend(b.id, newCheckOut))} disabled={busy || newCheckOut <= b.checkOut}>Save new check-out</Button>
@@ -911,7 +913,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Move reservation dates</h3>
           <p className="mb-3 text-xs text-muted">This shifts the whole stay to new dates; the number of nights and the rate stay the same. To add nights at the end instead, use Extend stay.</p>
           <div className="flex flex-wrap items-end gap-3">
-            <Field label="New check-in date">
+            <Field label="New check-in date" required>
               <Input type="date" value={newCheckIn} min={todayStr()} onChange={e => setNewCheckIn(e.target.value)} />
             </Field>
             <Button onClick={() => act(() => bookingMove(b.id, newCheckIn))} disabled={busy || newCheckIn < todayStr() || newCheckIn === b.checkIn}>Save new dates</Button>
@@ -926,7 +928,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Change room</h3>
           <div className="flex flex-wrap items-end gap-3">
-            <Field label={`Moving room ${changingRow?.room ?? ""} to`}>
+            <Field label={`Moving room ${changingRow?.room ?? ""} to`} required>
               <Select value={newRoomId} onChange={e => setNewRoomId(e.target.value)}>
                 <option value="">Select an available room…</option>
                 {availableRooms.map(r => (
@@ -1089,6 +1091,8 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const submit = async () => {
     setError("");
     if (guestMode === "new" && !guest.fullName.trim()) { setError("Guest name is required."); return; }
+    if (guestMode === "new" && !guest.phone.trim()) { setError("Guest phone number is required."); return; }
+    if (guestMode === "new" && !guest.address.trim()) { setError("Guest address is required."); return; }
     if (guestMode === "existing" && !guestId) { setError("Pick an existing guest."); return; }
     const roomIds = Object.keys(picked);
     if (roomIds.length === 0) { setError("Pick at least one room."); return; }
@@ -1117,13 +1121,13 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Source">
+        <Field label="Source" required>
           <Select value={source} onChange={e => setSource(e.target.value)}>
             <option value="walk_in">Walk-in (check in now)</option>
             <option value="reservation">Reservation (holds the room)</option>
           </Select>
         </Field>
-        <Field label="Guest">
+        <Field label="Guest" required>
           <Select value={guestMode} onChange={e => setGuestMode(e.target.value as "new" | "existing")}>
             <option value="new">New guest</option>
             <option value="existing">Existing guest</option>
@@ -1148,8 +1152,8 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-4">
-          <Field label="Full name"><Input value={guest.fullName} onChange={e => setGuest({ ...guest, fullName: e.target.value })} /></Field>
-          <Field label="Phone">
+          <Field label="Full name" required><Input value={guest.fullName} onChange={e => setGuest({ ...guest, fullName: e.target.value })} /></Field>
+          <Field label="Phone" required>
             <Input value={guest.phone} onChange={e => setGuest({ ...guest, phone: e.target.value })}
               onBlur={async () => {
                 const phone = guest.phone.trim();
@@ -1162,7 +1166,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
               }} />
           </Field>
           <Field label="Email"><Input value={guest.email} onChange={e => setGuest({ ...guest, email: e.target.value })} /></Field>
-          <Field label="Address"><Input value={guest.address} onChange={e => setGuest({ ...guest, address: e.target.value })} /></Field>
+          <Field label="Address" required><Input value={guest.address} onChange={e => setGuest({ ...guest, address: e.target.value })} /></Field>
           <Field label="ID type"><Input value={guest.idType} onChange={e => setGuest({ ...guest, idType: e.target.value })} placeholder="NIN, Passport, Driver's licence" /></Field>
           <Field label="ID number"><Input value={guest.idNumber} onChange={e => setGuest({ ...guest, idNumber: e.target.value })} /></Field>
           <Field label="Gender">

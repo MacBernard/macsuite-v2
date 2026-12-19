@@ -124,7 +124,7 @@ export function DisciplinePanel({ target }: { target: { username: string; fullNa
       {recording ? (
         <div className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Kind">
+            <Field label="Kind" required>
               <select
                 value={form.kind}
                 onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
@@ -135,7 +135,7 @@ export function DisciplinePanel({ target }: { target: { username: string; fullNa
                 ))}
               </select>
             </Field>
-            <Field label="Date">
+            <Field label="Date" required>
               <Input type="date" value={form.issuedOn} onChange={(e) => setForm((f) => ({ ...f, issuedOn: e.target.value }))} />
             </Field>
           </div>

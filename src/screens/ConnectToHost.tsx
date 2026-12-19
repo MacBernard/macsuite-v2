@@ -123,7 +123,7 @@ export default function ConnectToHost({ onDone, onBack, variant = "lan" }: { onD
               </div>
               {manual && (
                 <div className="mt-4 space-y-3 rounded-[var(--radius-control)] border border-border bg-surface p-4">
-                  <Field label="Host address">
+                  <Field label="Host address" required>
                     <Input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="e.g. 192.168.1.20" />
                   </Field>
                   <Field label="Join code (optional; shown on the host under Settings)">

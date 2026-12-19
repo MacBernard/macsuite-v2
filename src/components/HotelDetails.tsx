@@ -77,7 +77,7 @@ export default function HotelDetails({ profile, onSaved, onClose }: {
       subtitle="Letterhead and bank details on every document">
       {error && <p className="mb-3 rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Hotel name"><Input value={form.hotelName} onChange={set("hotelName")} /></Field>
+        <Field label="Hotel name" required><Input value={form.hotelName} onChange={set("hotelName")} /></Field>
         <Field label="Tagline"><Input value={form.tagline} onChange={set("tagline")} /></Field>
         <Field label="Address"><Input value={form.address} onChange={set("address")} /></Field>
         <Field label="Phone"><Input value={form.phone} onChange={set("phone")} /></Field>

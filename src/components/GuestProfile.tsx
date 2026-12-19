@@ -224,16 +224,16 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
 
                 {stayPayOpen && (
                   <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
-                    <Field label="Amount (₦)">
+                    <Field label="Amount (₦)" required>
                       <Input type="number" value={stayPay.amount} onChange={e => setStayPay(p => ({ ...p, amount: e.target.value }))} placeholder="0.00" />
                     </Field>
-                    <Field label="Category">
+                    <Field label="Category" required>
                       <Select value={stayPay.category} onChange={e => setStayPay(p => ({ ...p, category: e.target.value }))}>
                         <option value="deposit">Deposit</option>
                         <option value="payout">Payout (refund to guest)</option>
                       </Select>
                     </Field>
-                    <Field label="Method">
+                    <Field label="Method" required>
                       <Select value={stayPay.method} onChange={e => setStayPay(p => ({ ...p, method: e.target.value }))}>
                         <option value="cash">Cash</option>
                         <option value="pos">Point of Sale</option>
@@ -257,7 +257,7 @@ export default function GuestProfile({ guestId, bookingId, onClose, onOpenStay }
                   <div className="rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
                     <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Extend stay</h3>
                     <div className="flex flex-wrap items-end gap-3">
-                      <Field label="New check-out date">
+                      <Field label="New check-out date" required>
                         <Input type="date" value={stayNewCheckOut} min={stayDetail.checkOut} onChange={e => setStayNewCheckOut(e.target.value)} />
                       </Field>
                       <Button onClick={extendStay} disabled={stayBusy || !stayNewCheckOut || stayNewCheckOut <= stayDetail.checkOut}>{stayBusy ? "Saving…" : "Save new check-out"}</Button>

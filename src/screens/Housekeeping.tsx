@@ -208,7 +208,7 @@ export default function Housekeeping({ role }: { role: string }) {
         subtitle="Pick the room, the kind of work, and any note for the attendant."
       >
         <div className="space-y-4">
-          <Field label="Room">
+          <Field label="Room" required>
             <Select value={form.roomId} onChange={e => setForm({ ...form, roomId: e.target.value })}>
               <option value="">Choose a room…</option>
               {rooms.map(r => (
@@ -218,7 +218,7 @@ export default function Housekeeping({ role }: { role: string }) {
               ))}
             </Select>
           </Field>
-          <Field label="Task">
+          <Field label="Task" required>
             <Select value={form.task} onChange={e => setForm({ ...form, task: e.target.value })}>
               <option value="clean">Clean</option>
               <option value="maintenance">Maintenance</option>
