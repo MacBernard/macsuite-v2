@@ -142,10 +142,12 @@ function billFor(b: Booking) {
   const lines = state.bookingRooms.filter(br => br.bookingId === b.id).map(br => {
     const room = state.rooms.find(r => r.id === br.roomId)!;
     const type = state.roomTypes.find(t => t.id === room.typeId)!.name;
+    const disc = br.discountKobo ?? b.discountPerNightKobo;
     return {
-      room: room.number, type, nights: b.nights,
-      perNightGross: Math.max(br.rateKobo - b.discountPerNightKobo, 0),
-      lineTotal: roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights)
+      id: br.id, room: room.number, type, nights: b.nights,
+      discountPerNight: disc,
+      perNightGross: Math.max(br.rateKobo - disc, 0),
+      lineTotal: roomLineTotalKobo(br.rateKobo, disc, b.nights)
     };
   });
   const trc = lines.reduce((s, l) => s + l.lineTotal, 0);
@@ -330,6 +332,19 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       return ok() as T;
     }
 
+    case "booking_line_discount": {
+      const b = state.bookings.find(x => x.id === argStr(args, "id"));
+      if (!b) throw "Booking not found";
+      if (b.status !== "reserved" && b.status !== "checked_in") throw "Only a reservation or an in-house stay can take a discount change";
+      const br = state.bookingRooms.find(x => x.id === argStr(args, "bookingRoomId") && x.bookingId === b.id);
+      if (!br) throw "That room line was not found on this booking";
+      const dk = typeof args.discountKobo === "number" ? args.discountKobo : -1;
+      if (dk < 0) throw "A room discount cannot be negative";
+      if (dk >= br.rateKobo) throw "Room discount " + naira(dk) + " cannot be equal to or above its rate " + naira(br.rateKobo) + " per night";
+      br.discountKobo = dk;
+      return { ok: true, discountKobo: dk } as T;
+    }
+
     case "bookings_list": {
       const rows = state.bookings
         .filter(b => (!args.status || b.status === args.status) && (!args.fromDate || b.checkOut >= (args.fromDate as string)))
@@ -397,17 +412,27 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
       const today = todayStr();
       if ((p.checkIn ?? "") > today) throw "This reservation starts on " + p.checkIn + "; check-in opens on the arrival day";
       // The rate is the server's room-type rate; the client's number is ignored.
-      const picks = (p.roomIds ?? []).map(rid => {
-        const room = state.rooms.find(r => r.id === rid);
+      // Per-room discounts (Benedict, Dec 19 2026): each room carries its
+      // own discount per night; the legacy single field still prices every line.
+      const roomPicks: Array<{ roomId?: string; discountKobo?: number }> =
+        (p as { rooms?: Array<{ roomId?: string; discountKobo?: number }> }).rooms ??
+        (p.roomIds ?? []).map(rid => ({ roomId: rid }));
+      const picks = roomPicks.map(x => {
+        const room = state.rooms.find(r => r.id === (x.roomId ?? ""));
         if (!room) throw "A selected room no longer exists";
         const type = state.roomTypes.find(t => t.id === room.typeId)!;
-        return { rid, number: room.number, rateKobo: type.rateKobo };
+        return { rid: x.roomId ?? "", number: room.number, rateKobo: type.rateKobo, discKobo: x.discountKobo ?? 0 };
       });
       if (!picks.length) throw "Pick at least one room";
       const discount = p.discountPerNight ?? 0;
       const minRate = Math.min(...picks.map(x => x.rateKobo));
       if (discount < 0) throw "Discount per night cannot be negative";
       if (discount >= minRate) throw "Discount per night " + naira(discount) + " cannot be equal to or above the room rate " + naira(minRate) + " per night";
+      const lineDiscounts = discount > 0 ? picks.map(() => discount) : picks.map(x => x.discKobo);
+      for (let i = 0; i < picks.length; i++) {
+        if (lineDiscounts[i] < 0) throw "A room discount cannot be negative";
+        if (lineDiscounts[i] >= picks[i].rateKobo) throw "Room " + picks[i].number + "'s discount " + naira(lineDiscounts[i]) + " cannot be equal to or above its rate " + naira(picks[i].rateKobo) + " per night";
+      }
       // A walk-in that checks in on save passes the same three guards.
       if (p.checkInNow) {
         for (const x of picks) {
@@ -425,8 +450,8 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
         notes: p.notes ?? "", createdBy: p.createdBy ?? "", createdAt: new Date().toISOString()
       };
       state.bookings.push(b);
-      picks.forEach(x => {
-        state.bookingRooms.push({ id: uuid(), bookingId: b.id, roomId: x.rid, rateKobo: x.rateKobo });
+      picks.forEach((x, i) => {
+        state.bookingRooms.push({ id: uuid(), bookingId: b.id, roomId: x.rid, rateKobo: x.rateKobo, discountKobo: lineDiscounts[i] });
       });
       if (p.checkInNow) {
         issueCards({ bookingId: b.id, rooms: picks.map(x => x.rid) });
@@ -690,13 +715,14 @@ export async function mockInvoke<T>(cmd: string, args: Args): Promise<T> {
         const payouts = state.payments.filter((pm) => pm.bookingId === b.id && pm.category === "payout").reduce((t, pm) => t + pm.amountKobo, 0);
         const charges = state.charges.filter((c) => c.bookingId === b.id && !c.deletedAt);
         const byCat = (cat: string) => charges.filter((c) => c.category === cat).reduce((t, c) => t + c.amountKobo, 0);
-        const roomCharges = roomLineTotalKobo(br.rateKobo, b.discountPerNightKobo, b.nights);
+        const roomBrs = state.bookingRooms.filter((x) => x.bookingId === b.id);
+        const roomCharges = roomBrs.reduce((t, x) => t + roomLineTotalKobo(x.rateKobo, x.discountKobo ?? b.discountPerNightKobo, b.nights), 0);
         const restaurant = byCat("restaurant"), bar = byCat("bar"), laundry = byCat("laundry"), other = byCat("other");
         const totalBills = roomCharges + restaurant + bar + laundry + other;
         return {
           sn: 0, code: b.code, guest: guest.fullName, room: `${room.number} ${type}`, roomId: br.roomId,
           rateKobo: br.rateKobo, checkIn: b.checkIn, checkOut: b.checkOut, nights: b.nights,
-          discountKobo: b.discountPerNightKobo * b.nights, roomChargesKobo: roomCharges,
+          discountKobo: roomBrs.reduce((t, x) => t + (x.discountKobo ?? b.discountPerNightKobo), 0) * b.nights, roomChargesKobo: roomCharges,
           restaurantKobo: restaurant, barKobo: bar, laundryKobo: laundry, otherKobo: other,
           totalBillsKobo: totalBills, depositKobo: deposits, payoutKobo: payouts,
           balanceKobo: totalBills - deposits + payouts, receivedBy: ""

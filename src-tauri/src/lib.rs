@@ -96,6 +96,7 @@ pub fn run() {
             db::license_accept,
             db::licenses_list,
             db::license_expiry_check,
+            db::booking_line_discount,
             db::backups_config_get,
             db::backups_config_save,
             db::backups_run_now,

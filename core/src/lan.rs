@@ -224,6 +224,7 @@ pub fn dispatch(conn: &mut Connection, cmd: &str, args: &Value) -> CmdResult<Val
             os(args, "new_room_id"),
             s(args, "token")?,
         ),
+        "booking_line_discount" => booking_line_discount_impl(conn, v(args, "payload")?, s(args, "token")?),
         "booking_change_room" => booking_change_room_impl(
             conn,
             s(args, "id")?,

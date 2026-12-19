@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE TABLE IF NOT EXISTS booking_rooms (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   room_id TEXT NOT NULL REFERENCES rooms(id), rate_kobo INTEGER NOT NULL DEFAULT 0,
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0,
+  __SYNC
   updated_at TEXT, deleted_at TEXT, rev INTEGER NOT NULL DEFAULT 1, origin_node TEXT
 );
 CREATE TABLE IF NOT EXISTS booking_nights (
@@ -375,35 +377,46 @@ pub fn booking_row(conn: &rusqlite::Connection, id: &str) -> Result<Value, Strin
     })
 }
 
-fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i64) -> Result<Value, String> {
-    let vat_exempt: i64 = conn
-        .query_row("SELECT vat_exempt FROM bookings WHERE id = ?1", params![id], |r| r.get(0))
-        .unwrap_or(0);
+fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64) -> Result<Value, String> {
+    let (vat_exempt, booking_discount): (i64, i64) = conn
+        .query_row(
+            "SELECT vat_exempt, discount_per_night_kobo FROM bookings WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, 0));
     let mut stmt = conn
         .prepare(
-            "SELECT r.number, t.name, br.rate_kobo FROM booking_rooms br
+            "SELECT br.id, r.number, t.name, br.rate_kobo, br.discount_per_night_kobo FROM booking_rooms br
              JOIN rooms r ON r.id = br.room_id JOIN room_types t ON t.id = r.type_id
              WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY br.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
         })
         .map_err(|e| e.to_string())?;
     let mut lines = Vec::new();
     let mut trc: i64 = 0;
     let mut exempt_part: i64 = 0;
     for row in rows {
-        let (number, tname, rate) = row.map_err(|e| e.to_string())?;
-        let line_total = nights.max(0) * billing::room_night_charge_kobo(rate, discount_kobo, vat_exempt != 0);
+        let (line_id, number, tname, rate, line_discount) = row.map_err(|e| e.to_string())?;
+        let line_total = nights.max(0) * billing::room_night_charge_kobo(rate, line_discount, vat_exempt != 0);
         trc += line_total;
         if vat_exempt != 0 {
             exempt_part += line_total;
         }
         let per_night_gross = line_total / nights.max(1);
         lines.push(json!({
-            "room": number, "type": tname, "nights": nights,
+            "id": line_id, "room": number, "type": tname, "nights": nights,
+            "discountPerNight": line_discount,
             "perNightGross": per_night_gross, "lineTotal": line_total
         }));
     }
@@ -412,7 +425,7 @@ fn bill_for(conn: &rusqlite::Connection, id: &str, nights: i64, discount_kobo: i
     // the total feeds the extraction; the exempt part is already net.
     let taxable = billing::taxable_total_kobo(trc - exempt_part, 0, 0, 0);
     let (vat, _) = billing::vat_extract_kobo(taxable.max(0));
-    Ok(json!({ "trc": trc, "vat": vat, "net": trc - vat, "lines": lines, "discountPerNight": discount_kobo, "vatExempt": vat_exempt != 0 }))
+    Ok(json!({ "trc": trc, "vat": vat, "net": trc - vat, "lines": lines, "discountPerNight": booking_discount, "vatExempt": vat_exempt != 0 }))
 }
 
 // The stay's payment history, oldest first. Deposits and payouts as recorded,
@@ -679,6 +692,15 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
             .ok_or("A selected room no longer exists")?;
         room_rows.push((room_id, number, rate_kobo));
     }
+    // Per-room discounts (Benedict, Dec 19 2026): each room line carries its
+    // own discount per night. A corporate rate still prices the whole booking
+    // the way the folio always did; manual per-room discounts are honoured
+    // only when no corporate rate covers the stay.
+    let mut line_discounts: Vec<i64> = rooms
+        .iter()
+        .map(|r| r["discountKobo"].as_i64().unwrap_or(0))
+        .collect();
+
     // A corporate account on the booking applies its discount rate to the
     // average nightly rate across the booking's rooms, floored to the kobo;
     // the existing per-night discount then prices every room line the way
@@ -709,6 +731,26 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
             naira_str(min_rate)
         ));
     }
+    if discount_kobo > 0 {
+        // A booking-level discount (corporate or the legacy single field)
+        // prices every line, exactly as the folio always did.
+        line_discounts = room_rows.iter().map(|_| discount_kobo).collect();
+    } else {
+        // Manual per-room discounts: each must sit below its own room's rate.
+        for ((_room_id, room_number, rate_kobo), line_discount) in room_rows.iter().zip(line_discounts.iter()) {
+            if *line_discount < 0 {
+                return Err("A room discount cannot be negative".into());
+            }
+            if *line_discount >= *rate_kobo {
+                return Err(format!(
+                    "Room {}'s discount {} cannot be equal to or above its rate {} per night",
+                    room_number,
+                    naira_str(*line_discount),
+                    naira_str(*rate_kobo)
+                ));
+            }
+        }
+    }
     let bid = uuid_v7();
     let now = now_utc();
     let adults = payload["adults"].as_i64().unwrap_or(1).max(1);
@@ -728,7 +770,7 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
     if check_in_now {
         checkin_guards(&tx, &bid, &today)?;
     }
-    for (room_id, room_number, rate_kobo) in &room_rows {
+    for (idx, (room_id, room_number, rate_kobo)) in room_rows.iter().enumerate() {
         // Availability is enforced by booking_nights: one live row per room per
         // night. Any existing live row for the same room and date is a clash.
         let clash: Option<String> = tx
@@ -746,8 +788,8 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
         }
         let brid = uuid_v7();
         tx.execute(
-            "INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![brid, bid, room_id, rate_kobo, now, node],
+            "INSERT INTO booking_rooms (id, booking_id, room_id, rate_kobo, discount_per_night_kobo, updated_at, origin_node) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![brid, bid, room_id, rate_kobo, line_discounts[idx], now, node],
         )
         .map_err(|e| e.to_string())?;
         for i in 0..nights {
@@ -793,7 +835,7 @@ pub fn booking_create_impl(conn: &mut Connection, payload: Value, token: String)
         "",
         None,
         Some(&json!({ "code": code, "source": source, "checkIn": check_in, "checkOut": check_out,
-                      "rooms": room_numbers, "discountPerNight": discount_kobo,
+                      "rooms": room_numbers, "discountPerNight": discount_kobo, "lineDiscountsKobo": line_discounts,
                       "status": if check_in_now { "checked_in" } else { "reserved" } })),
     )?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -838,7 +880,7 @@ pub fn bookings_list_impl(conn: &Connection, status: String, from_date: String) 
 pub fn booking_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
     let mut b = booking_row(&conn, &id)?;
     let rooms = rooms_of(&conn, &id)?;
-    let bill = bill_for(&conn, &id, b["nights"].as_i64().unwrap_or(1), b["discountPerNight"].as_i64().unwrap_or(0))?;
+    let bill = bill_for(&conn, &id, b["nights"].as_i64().unwrap_or(1))?;
     let cards = cards_for(&conn, &id)?;
     let pays = payments_for(&conn, &id)?;
     let charges = charges_for(&conn, &id)?;
@@ -1313,14 +1355,23 @@ pub fn booking_change_room_impl(conn: &mut Connection, id: String, booking_room_
     if new_state == "out_of_order" {
         return Err(format!("Room {} is out of order and cannot take a guest", new_number));
     }
-    let (old_room_id, old_number): (String, String) = conn
+    let (old_room_id, old_number, line_discount): (String, String, i64) = conn
         .query_row(
-            "SELECT br.room_id, r.number FROM booking_rooms br JOIN rooms r ON r.id = br.room_id
+            "SELECT br.room_id, r.number, br.discount_per_night_kobo FROM booking_rooms br JOIN rooms r ON r.id = br.room_id
              WHERE br.id = ?1 AND br.booking_id = ?2 AND br.deleted_at IS NULL",
             params![booking_room_id, id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
         )
         .map_err(|_| "That room assignment was not found on this booking".to_string())?;
+    if line_discount >= new_rate {
+        return Err(format!(
+            "Room {}'s discount {} cannot follow it to room {}: the discount would have to equal or exceed the new room's rate {} per night",
+            old_number,
+            naira_str(line_discount),
+            new_number,
+            naira_str(new_rate)
+        ));
+    }
     if old_room_id == new_room_id {
         return Ok(json!({ "ok": true, "changed": false, "room": new_number }));
     }
@@ -1367,8 +1418,8 @@ pub fn booking_change_room_impl(conn: &mut Connection, id: String, booking_room_
     // The rate is snapshotted from the new room's type, the same rule a new
     // booking follows; the old snapshot leaves with the old room.
     tx.execute(
-        "UPDATE booking_rooms SET room_id = ?2, rate_kobo = ?3, updated_at = ?4, rev = rev + 1 WHERE id = ?1",
-        params![booking_room_id, new_room_id, new_rate, now],
+        "UPDATE booking_rooms SET room_id = ?2, rate_kobo = ?3, discount_per_night_kobo = ?4, updated_at = ?5, rev = rev + 1 WHERE id = ?1",
+        params![booking_room_id, new_room_id, new_rate, line_discount, now],
     )
     .map_err(|e| e.to_string())?;
     // An in-house move hands the key over: the old room's cards end, and a
@@ -1387,10 +1438,67 @@ pub fn booking_change_room_impl(conn: &mut Connection, id: String, booking_room_
         &tx, &actor, "booking.room_change", "booking", &id,
         &format!("{}: room {} changed to {}", code, old_number, new_number),
         Some(&json!({ "room": old_number })),
-        Some(&json!({ "room": new_number, "rateKobo": new_rate })),
+        Some(&json!({ "room": new_number, "rateKobo": new_rate, "discountKobo": line_discount })),
     )?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({ "ok": true, "room": new_number, "rateKobo": new_rate }))
+}
+
+/// Per-room discount edit (Benedict, Dec 19 2026): the desk sets or clears
+/// one line's discount per night on a live booking. The discount must stay
+/// below that room's own snapshotted rate, and the change is audited with
+/// the before and after so the folio's history stays readable.
+pub fn booking_line_discount_impl(conn: &mut Connection, payload: Value, token: String) -> CmdResult<Value> {
+    let actor = require_session(conn, &token, &DESK_ROLES)?;
+    let id = payload["id"].as_str().ok_or("The booking is missing")?.to_string();
+    let booking_room_id = payload["bookingRoomId"].as_str().ok_or("The room line is missing")?.to_string();
+    let discount = payload["discountKobo"].as_i64().unwrap_or(-1);
+    if discount < 0 {
+        return Err("A room discount cannot be negative".into());
+    }
+    let (status, code): (String, String) = conn
+        .query_row(
+            "SELECT status, code FROM bookings WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "Booking not found".to_string())?;
+    if status != "reserved" && status != "checked_in" {
+        return Err("Only a reservation or an in-house stay can take a discount change".into());
+    }
+    let (room_number, rate_kobo, old_discount): (String, i64, i64) = conn
+        .query_row(
+            "SELECT r.number, br.rate_kobo, br.discount_per_night_kobo FROM booking_rooms br
+             JOIN rooms r ON r.id = br.room_id
+             WHERE br.id = ?1 AND br.booking_id = ?2 AND br.deleted_at IS NULL",
+            params![booking_room_id, id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        )
+        .map_err(|_| "That room line was not found on this booking".to_string())?;
+    if discount >= rate_kobo {
+        return Err(format!(
+            "Room {}'s discount {} cannot be equal to or above its rate {} per night",
+            room_number,
+            naira_str(discount),
+            naira_str(rate_kobo)
+        ));
+    }
+    conn.execute(
+        "UPDATE booking_rooms SET discount_per_night_kobo = ?2, updated_at = ?3, rev = rev + 1 WHERE id = ?1",
+        params![booking_room_id, discount, now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    audit(
+        conn,
+        &actor,
+        "booking.line_discount",
+        "booking",
+        &id,
+        &format!("{}: room {} discount set to {} per night", code, room_number, naira_str(discount)),
+        Some(&json!({ "room": room_number, "discountKobo": old_discount })),
+        Some(&json!({ "room": room_number, "discountKobo": discount })),
+    )?;
+    Ok(json!({ "ok": true, "discountKobo": discount }))
 }
 
 /// Issue a keycard for one room of a booking (a room move hands the key
@@ -1672,19 +1780,19 @@ pub fn chart_ledger_impl(conn: &Connection) -> CmdResult<Value> {
         let mut dues: i64 = 0;
         let mut br = conn
             .prepare(
-                "SELECT r.number, br.rate_kobo FROM booking_rooms br
+                "SELECT r.number, br.rate_kobo, br.discount_per_night_kobo FROM booking_rooms br
                  JOIN rooms r ON r.id = br.room_id
                  WHERE br.booking_id = ?1 AND br.deleted_at IS NULL ORDER BY r.number",
             )
             .map_err(|e| e.to_string())?;
         let rows = br
             .query_map(params![id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
             })
             .map_err(|e| e.to_string())?;
         for row in rows {
-            let (number, rate) = row.map_err(|e| e.to_string())?;
-            dues += nights.max(0) * billing::room_night_charge_kobo(rate, discount, vat_exempt != 0);
+            let (number, rate, line_discount) = row.map_err(|e| e.to_string())?;
+            dues += nights.max(0) * billing::room_night_charge_kobo(rate, line_discount, vat_exempt != 0);
             rooms.push(number);
         }
         let (deposits, payouts): (i64, i64) = conn
@@ -2176,7 +2284,7 @@ pub fn guest_get_impl(conn: &Connection, id: String) -> CmdResult<Value> {
         let bid = visit["id"].as_str().unwrap_or_default().to_string();
         let nights = visit["nights"].as_i64().unwrap_or(1);
         let discount = visit["discountPerNight"].as_i64().unwrap_or(0);
-        let bill = bill_for(&conn, &bid, nights, discount)?;
+        let bill = bill_for(&conn, &bid, nights)?;
         let trc = bill["trc"].as_i64().unwrap_or(0);
         let charges = charges_for(&conn, &bid)?;
         let other_total: i64 = charges

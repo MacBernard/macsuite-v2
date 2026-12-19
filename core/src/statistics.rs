@@ -93,12 +93,12 @@ pub fn statistics_overview_impl(conn: &Connection, payload: Value, token: String
     // portion split out the way the P&L reports it.
     let mut stmt = conn
         .prepare(
-            "SELECT br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
-             GROUP BY br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     let mapped = stmt
@@ -148,12 +148,12 @@ pub fn statistics_overview_impl(conn: &Connection, payload: Value, token: String
     // every room listed even when it sold nothing that month.
     let mut stmt = conn
         .prepare(
-            "SELECT bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT bn.room_id, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
-             GROUP BY bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY bn.room_id, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     let mapped = stmt

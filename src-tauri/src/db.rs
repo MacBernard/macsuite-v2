@@ -205,6 +205,11 @@ pub fn licenses_list(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     licenses_list_impl(&conn, token)
 }
 #[tauri::command]
+pub fn booking_line_discount(db: tauri::State<Db>, payload: Value, token: String) -> CmdResult<Value> {
+    let mut conn = db.0.lock().unwrap();
+    macsuite_core::desk::booking_line_discount_impl(&mut conn, payload, token)
+}
+#[tauri::command]
 pub fn license_expiry_check(db: tauri::State<Db>, token: String) -> CmdResult<Value> {
     let conn = db.0.lock().unwrap();
     license_expiry_check_impl(&conn, token)

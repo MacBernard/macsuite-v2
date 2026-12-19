@@ -195,6 +195,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE TABLE IF NOT EXISTS booking_rooms (
   id TEXT PRIMARY KEY, booking_id TEXT NOT NULL REFERENCES bookings(id),
   room_id TEXT NOT NULL REFERENCES rooms(id), rate_kobo INTEGER NOT NULL DEFAULT 0,
+  discount_per_night_kobo INTEGER NOT NULL DEFAULT 0,
   __SYNC
 );
 CREATE TABLE IF NOT EXISTS booking_nights (
@@ -522,6 +523,19 @@ impl Db {
         let _ = conn.execute("ALTER TABLE payments ADD COLUMN forfeited_day TEXT NOT NULL DEFAULT ''", []);
         // The RC number prints on the letterhead of every client document.
         let _ = conn.execute("ALTER TABLE hotel_profile ADD COLUMN rc_number TEXT NOT NULL DEFAULT ''", []);
+        // Per-room discounts (Benedict, Dec 19 2026): the discount lives on
+        // each booking_rooms line. The column joins in place, and only at the
+        // moment it is added do existing lines inherit the booking-level
+        // discount they were billed with, so no existing bill moves.
+        if conn
+            .execute("ALTER TABLE booking_rooms ADD COLUMN discount_per_night_kobo INTEGER NOT NULL DEFAULT 0", [])
+            .is_ok()
+        {
+            let _ = conn.execute(
+                "UPDATE booking_rooms SET discount_per_night_kobo = COALESCE((SELECT b.discount_per_night_kobo FROM bookings b WHERE b.id = booking_rooms.booking_id), 0)",
+                [],
+            );
+        }
         // Item 11: the stock ledger and the daily reports. Existing items
         // gain a reorder level; existing dockets gain the table or service
         // point text the sales analysis prints.

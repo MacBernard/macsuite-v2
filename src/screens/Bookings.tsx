@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingNoShow, bookingExtend, bookingMove, bookingChangeRoom,
+  bookingsList, bookingCreate, bookingGet, bookingCheckIn, bookingCheckOut, bookingCancel, bookingNoShow, bookingExtend, bookingMove, bookingLineDiscount,
+  bookingChangeRoom,
   paymentRecord, roomsBoard, guestsList, roomSetState, chargeAdd, chargeDelete, guestMatch, guestUpdate, sessionUser,
   bookingGuestLink, bookingGuestUnlink, guestAdd,
   menuItemsList, menuItemAdd, orgList
@@ -321,6 +322,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
     prevIdRef.current = b.id;
   }, [b.id, b.checkOut]);
 
+  const [discEdits, setDiscEdits] = useState<Record<string, string>>({}); // per bill line, naira
   const act = async (fn: () => Promise<unknown>) => {
     setLocalError(""); setBusy(true);
     try { await fn(); await refresh(); } catch (e) { setLocalError(String(e)); } finally { setBusy(false); }
@@ -769,7 +771,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         <thead><tr><Th>Line</Th><Th>Nights</Th><Th className="text-right">Per night gross</Th><Th className="text-right">Line total</Th></tr></thead>
         <tbody>{(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
           <tr key={i}>
-            <Td>{l.room} ({l.type}){b.bill.discountPerNight > 0 ? ` · discount ${naira(b.bill.discountPerNight)}/night` : ""}{b.bill.vatExempt ? " · VAT exempt" : ""}</Td>
+            <Td>{l.room} ({l.type}){l.discountPerNight > 0 ? ` · discount ${naira(l.discountPerNight)}/night` : ""}{b.bill.vatExempt ? " · VAT exempt" : ""}</Td>
             <Td className="tnum">{l.nights}</Td>
             <Td className="tnum text-right">{naira(l.perNightGross)}</Td>
             <Td className="tnum text-right font-medium">{naira(l.lineTotal)}</Td>
@@ -777,6 +779,22 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
         ))}
         </tbody>
       </DataTable>
+
+      {(b.status === "reserved" || b.status === "checked_in") && (b.bill?.lines ?? []).length > 0 && (
+        <div className="mb-4 rounded-[var(--radius-card)] border border-border bg-surface-2/60 p-4">
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted">Discount per room</h3>
+          <p className="mb-3 text-xs text-muted">Each room carries its own discount per night; the bill below and every report follow it. A discount must stay below the room's own rate.</p>
+          <div className="space-y-2">
+            {(b.bill?.lines ?? []).map((l: BillLine, i: number) => (
+              <div key={i} className="flex items-center gap-3">
+                <span className="min-w-40 text-sm">{l.room} ({l.type})</span>
+                <Input type="number" className="w-36" value={discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")} onChange={e => setDiscEdits(d => ({ ...d, [l.id]: e.target.value }))} placeholder="0" />
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(() => bookingLineDiscount(b.id, l.id, toKobo((discEdits[l.id] ?? (l.discountPerNight ? String(l.discountPerNight / 100) : "")) || "0")))}>Save</Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="mb-5 flex flex-col items-end gap-1 text-sm">
         <div className="flex items-center gap-4">
           <span className="text-muted">Total room charges (VAT-inclusive)</span>
@@ -1033,7 +1051,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const [checkOut, setCheckOut] = useState(addDays(todayStr(), 1));
   const [board, setBoard] = useState<RoomBoardRow[]>([]);
   const [picked, setPicked] = useState<Record<string, number>>({});
-  const [discount, setDiscount] = useState("");
+  const [pickedDisc, setPickedDisc] = useState<Record<string, string>>({}); // each picked room's discount, naira per night
   // A VAT-exempt booking prices its nights at the net, 40/43 of the
   // VAT-inclusive rate, the way v1's Exclude_VAT guests paid (audit rule 4).
   const [vatExempt, setVatExempt] = useState(false);
@@ -1061,6 +1079,7 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       const r = b.find(x => x.id === prefill.roomId);
       if (r) {
         setPicked({ [r.id]: r.rate });
+        setPickedDisc({});
         if (prefill.checkIn) { setCheckIn(prefill.checkIn); setCheckOut(prefill.checkOut ?? addDays(prefill.checkIn, 1)); }
         setSource(prefill.source ?? "walk_in");
       }
@@ -1078,15 +1097,21 @@ export function NewBooking({ prefill, onClose, onSaved }: {
   const selectable = board.filter(r =>
     r.state !== "out_of_order" && (futureStay || r.state === "ready"));
   const toggleRoom = (r: RoomBoardRow) => {
+    const wasPicked = picked[r.id] !== undefined;
     setPicked(p => {
       const n = { ...p };
-      if (n[r.id] !== undefined) delete n[r.id]; else n[r.id] = r.rate;
+      if (wasPicked) delete n[r.id]; else n[r.id] = r.rate;
       return n;
+    });
+    setPickedDisc(d => {
+      const m = { ...d };
+      if (wasPicked) delete m[r.id];
+      return m;
     });
   };
 
   const nights = Math.max(1, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / 86400000));
-  const pickedTotal = Object.values(picked).reduce((s, k) => s + Math.max(k - toKobo(discount || "0"), 0), 0) * nights;
+  const pickedTotal = Object.entries(picked).reduce((s, [id, k]) => s + Math.max(k - toKobo(pickedDisc[id] || "0"), 0), 0) * nights;
 
   const submit = async () => {
     setError("");
@@ -1103,8 +1128,8 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       const checkInNow = source === "walk_in" && checkIn <= todayStr();
       const payload: Record<string, unknown> = {
         source, checkIn, checkOut,
-        rooms: roomIds.map(id => ({ roomId: id, rate: picked[id] })),
-        discountPerNight: orgId ? 0 : toKobo(discount || "0"), vatExempt, notes,
+        rooms: roomIds.map(id => ({ roomId: id, rate: picked[id], discountKobo: toKobo(pickedDisc[id] || "0") })),
+        discountPerNight: 0, vatExempt, notes,
         createdBy: "Reception",
         checkInNow,
       };
@@ -1217,6 +1242,24 @@ export function NewBooking({ prefill, onClose, onSaved }: {
         {selectable.length === 0 && <span className="text-xs text-muted">No rooms can be picked for these dates. Free one up in Rooms first.</span>}
       </div>
 
+      {Object.keys(picked).length > 0 && (
+        <div className="mt-3 space-y-2">
+          {Object.entries(picked).map(([id, rate]) => {
+            const row = board.find(r => r.id === id);
+            return (
+              <div key={id} className="flex items-end gap-3">
+                <span className="pb-1 text-sm">{row?.number ?? id} · {naira(rate)}/night</span>
+                <div className="w-44">
+                  <Field label="Discount (₦/night, optional)">
+                    <Input type="number" value={pickedDisc[id] || ""} onChange={e => setPickedDisc(d => ({ ...d, [id]: e.target.value }))} placeholder="0" />
+                  </Field>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div className="mt-4 grid grid-cols-2 gap-4">
         <Field label="Organisation (optional)">
           <Select value={orgId} onChange={e => setOrgId(e.target.value)}>
@@ -1228,10 +1271,9 @@ export function NewBooking({ prefill, onClose, onSaved }: {
       </div>
       {orgError ? <p className="mt-1 text-xs text-danger">Corporate accounts unavailable: {orgError}</p> : null}
       {orgId ? (
-        <p className="mt-1 text-xs text-muted">Corporate rate: {orgs.find(o => o.id === orgId)?.name ?? "the organisation"}'s discount applies per night automatically; the manual discount is not used.</p>
+        <p className="mt-1 text-xs text-muted">Corporate rate: {orgs.find(o => o.id === orgId)?.name ?? "the organisation"}'s discount applies per night automatically; the per-room discounts are not used.</p>
       ) : (
         <div className="mt-4">
-          <Field label="Discount per night (optional)"><Input type="number" value={discount} onChange={e => setDiscount(e.target.value)} /></Field>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={vatExempt} onChange={(e) => setVatExempt(e.target.checked)} />
             VAT exempt (guest pays the net rate)

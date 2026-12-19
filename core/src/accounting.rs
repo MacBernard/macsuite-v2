@@ -625,12 +625,12 @@ fn pnl_statement_impl(conn: &Connection, month: &str) -> crate::db::CmdResult<Va
     let mut nights_sold: i64 = 0;
     let mut rstmt = conn
         .prepare(
-            "SELECT br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
-             GROUP BY br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     for row in rstmt
@@ -1385,12 +1385,12 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut night_rates: std::collections::BTreeMap<(String, String), i64> = std::collections::BTreeMap::new();
     let mut nstmt = conn
         .prepare(
-            "SELECT bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT bn.booking_id, bn.room_id, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL
-             GROUP BY bn.booking_id, bn.room_id, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY bn.booking_id, bn.room_id, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     for row in nstmt.query_map([], |r| {
@@ -1465,12 +1465,12 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut room_exempt_revenue: i64 = 0;
     let mut rrstmt = conn
         .prepare(
-            "SELECT br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date = ?1
-             GROUP BY br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     for row in rrstmt
@@ -1584,12 +1584,12 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut list: Vec<Value> = Vec::new();
     let mut nstmt = conn
         .prepare(
-            "SELECT bn.date, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt, COUNT(*)
+            "SELECT bn.date, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt, COUNT(*)
              FROM booking_nights bn
              JOIN bookings b ON b.id = bn.booking_id AND b.deleted_at IS NULL AND b.status != 'cancelled'
              JOIN booking_rooms br ON br.booking_id = bn.booking_id AND br.room_id = bn.room_id AND br.deleted_at IS NULL
              WHERE bn.deleted_at IS NULL AND bn.date LIKE ?1
-             GROUP BY bn.date, br.rate_kobo, b.discount_per_night_kobo, b.vat_exempt",
+             GROUP BY bn.date, br.rate_kobo, br.discount_per_night_kobo, b.vat_exempt",
         )
         .map_err(|e| e.to_string())?;
     let mut by_day: std::collections::BTreeMap<String, (i64, i64)> = std::collections::BTreeMap::new();
