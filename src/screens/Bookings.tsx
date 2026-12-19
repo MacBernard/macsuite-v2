@@ -7,6 +7,7 @@ import {
 } from "../api";
 import { BillSheet, FolioSheet, InvoiceSheet, ProformaSheet, ReceiptSheet, emptyProfile, type PrintDoc } from "../components/PrintDocs";
 import { SendMailDialog } from "../components/MailDocs";
+import ConfirmDeleteDialog from "../components/ConfirmDeleteDialog";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -420,6 +421,9 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
     await act(async () => { await bookingGuestUnlink(b.id, guestId); });
   };
 
+  // Benedict, Dec 19 2026: a Remove on a posted charge or a linked guest confirms first.
+  const [confirmDel, setConfirmDel] = useState<null | { kind: "charge"; id: string; label: string } | { kind: "guest"; id: string; label: string }>(null);
+
   const saveGuest = async () => {
     if (!guestForm.fullName.trim()) { setLocalError("The guest's name is required."); return; }
     await act(() => guestUpdate({ id: b.guestId, ...guestForm }));
@@ -689,7 +693,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
                     {[c.phone, [c.idType, c.idNumber].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "no contact or ID on file"}
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => unlinkGuest(c.guestId)}>Remove</Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDel({ kind: "guest", id: c.guestId, label: c.fullName })}>Remove</Button>
               </div>
             ))}
           </div>
@@ -812,7 +816,7 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
               <Td>{x.description || "-"}</Td>
               <Td className="tnum text-right font-medium">{naira(x.amountKobo)}</Td>
               <Td className="text-right">
-                <button className="text-xs text-danger hover:underline disabled:opacity-50" disabled={busy} onClick={() => act(() => chargeDelete(x.id))}>Remove</button>
+                <button className="text-xs text-danger hover:underline disabled:opacity-50" disabled={busy} onClick={() => setConfirmDel({ kind: "charge", id: x.id, label: x.description || x.category })}>Remove</button>
               </Td>
             </tr>
           ))}
@@ -952,6 +956,27 @@ export function BookingDetail({ detail, profile, error, onClose, refresh, initia
           </div>
         </div>
       )}
+
+      <ConfirmDeleteDialog
+        open={!!confirmDel}
+        onCancel={() => setConfirmDel(null)}
+        title={confirmDel?.kind === "charge" ? "Remove this charge" : "Remove this guest"}
+        message={
+          confirmDel?.kind === "charge"
+            ? `${confirmDel.label} will be removed from this booking. This cannot be undone.`
+            : confirmDel
+              ? `${confirmDel.label} will be removed from the booking's party. This cannot be undone.`
+              : ""
+        }
+        busy={busy}
+        onConfirm={async () => {
+          if (!confirmDel) return;
+          const target = confirmDel;
+          if (target.kind === "charge") await act(() => chargeDelete(target.id));
+          else await unlinkGuest(target.id);
+          setConfirmDel(null);
+        }}
+      />
 
       <SendMailDialog open={mailOpen} onClose={() => setMailOpen(false)} detail={b} profile={profile} kind={docView ?? "receipt"} paymentId={receiptPaymentId} />
       <SendMailDialog open={confirmOpen} onClose={() => setConfirmOpen(false)} detail={b} profile={profile} kind="confirmation" />

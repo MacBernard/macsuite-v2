@@ -7,6 +7,7 @@ import {
 import { DataTable, Td, Th } from "../components/ui/table";
 import { Button } from "../components/ui/button";
 import { Drawer } from "../components/ui/dialog";
+import ConfirmDeleteDialog from "../components/ConfirmDeleteDialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { canManageMenus, canStockEntry } from "../lib/roles";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
@@ -166,6 +167,9 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
     setItemTiers((r.tiers ?? []).map((t) => ({ tier: t.tier, price: String(t.priceKobo / 100) })));
     setPanelMsg(""); setPanelErr("");
   };
+
+  // Benedict, Dec 19 2026: a Remove on a saved price-list row confirms first.
+  const [confirmDel, setConfirmDel] = useState<null | { laundry: boolean; r: ItemRow }>(null);
 
   const removeItem = async (r: ItemRow) => {
     setPanelErr(""); setPanelMsg("");
@@ -327,7 +331,7 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
                       <Td>
                         <div className="flex justify-end gap-3">
                           <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => (isLaundry ? openServiceEdit(i) : openItemEdit(i))}>Edit</button>
-                          <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => (isLaundry ? removeService(i) : removeItem(i))}>Remove</button>
+                          <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => setConfirmDel({ laundry: isLaundry, r: i })}>Remove</button>
                         </div>
                       </Td>
                     ) : null}
@@ -459,6 +463,20 @@ export default function ServiceDashboard({ kind, role = "" }: { kind: "restauran
           </div>
         </div>
       </Drawer>
+
+      <ConfirmDeleteDialog
+        open={!!confirmDel}
+        onCancel={() => setConfirmDel(null)}
+        title={confirmDel?.laundry ? "Remove this laundry service" : "Remove this menu item"}
+        message={confirmDel ? `${confirmDel.r.name} will be removed from the price list. This cannot be undone.` : ""}
+        onConfirm={async () => {
+          if (!confirmDel) return;
+          const target = confirmDel;
+          setConfirmDel(null);
+          if (target.laundry) await removeService(target.r);
+          else await removeItem(target.r);
+        }}
+      />
     </div>
   );
 }

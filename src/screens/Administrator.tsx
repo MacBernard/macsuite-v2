@@ -8,6 +8,7 @@ import { Drawer } from "../components/ui/dialog";
 import { Field, Input, Select } from "../components/ui/input";
 import { ROLE_RANK, canManageRooms } from "../lib/roles";
 import { DisciplinePanel } from "./Discipline";
+import ConfirmDeleteDialog from "../components/ConfirmDeleteDialog";
 import { allCategories, categoryOptionsFor } from "../lib/menuCategories";
 
 // Administrator (v1's Administration screen): the staff accounts, the rooms
@@ -354,6 +355,9 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
     setNotice(""); setError("");
   };
 
+  // Benedict, Dec 19 2026: a Remove on a saved record confirms first.
+  const [confirmDel, setConfirmDel] = useState<null | { kind: "menu"; r: MenuItemRow } | { kind: "laundry"; r: LaundryRow }>(null);
+
   const removeMenuItem = async (r: MenuItemRow) => {
     setError(""); setNotice("");
     try {
@@ -575,7 +579,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
                 <Td>
                   <div className="flex justify-end gap-3">
                     <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openMenuEdit(r)}>Edit</button>
-                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => removeMenuItem(r)}>Remove</button>
+                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => setConfirmDel({ kind: "menu", r })}>Remove</button>
                   </div>
                 </Td>
               </tr>
@@ -659,7 +663,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
                 <Td>
                   <div className="flex justify-end gap-3">
                     <button className="text-xs text-brand-text underline-offset-2 hover:underline" onClick={() => openLaundryEdit(r)}>Edit</button>
-                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => removeLaundry(r)}>Remove</button>
+                    <button className="text-xs text-danger underline-offset-2 hover:underline" onClick={() => setConfirmDel({ kind: "laundry", r })}>Remove</button>
                   </div>
                 </Td>
               </tr>
@@ -878,6 +882,24 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
           <DisciplinePanel target={{ username: disciplineFor.username, fullName: disciplineFor.fullName }} />
         ) : null}
       </Drawer>
+
+      <ConfirmDeleteDialog
+        open={!!confirmDel}
+        onCancel={() => setConfirmDel(null)}
+        title={confirmDel?.kind === "laundry" ? "Remove this laundry service" : "Remove this menu item"}
+        message={
+          confirmDel
+            ? `${confirmDel.r.name} will be removed from ${confirmDel.kind === "laundry" ? "the laundry price list" : "the menu"}. This cannot be undone.`
+            : ""
+        }
+        onConfirm={async () => {
+          if (!confirmDel) return;
+          const target = confirmDel;
+          setConfirmDel(null);
+          if (target.kind === "menu") await removeMenuItem(target.r);
+          else await removeLaundry(target.r);
+        }}
+      />
     </div>
   );
 }
