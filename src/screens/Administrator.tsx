@@ -405,6 +405,11 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
   // a code here and sends it to the hotel; the Administrator or the Manager
   // types it in to activate the licensed modules. ----
   const isDeveloper = role === "Developer";
+  // Benedict, Dec 19 2026 (the receptionist warning): licensing is the
+  // Developer's, the Administrator's and the Manager's business. Other roles
+  // neither fetch the license list (the command would be refused and pop the
+  // error banner) nor see the panel at all.
+  const canSeeLicensing = role === "Developer" || role === "Administrator" || role === "Manager";
   const [licenses, setLicenses] = useState<LicenseRow[]>([]);
   const [acceptCode, setAcceptCode] = useState("");
   const [genModules, setGenModules] = useState<string[]>(["restaurant", "bar", "laundry"]);
@@ -414,7 +419,10 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
   const loadLicenses = useCallback(async () => {
     try { setLicenses((await licensesList()) as LicenseRow[]); } catch { /* the screen still opens */ }
   }, []);
-  useEffect(() => { loadLicenses(); }, [loadLicenses]);
+  useEffect(() => {
+    if (!canSeeLicensing) return;
+    loadLicenses();
+  }, [loadLicenses, role, canSeeLicensing]);
 
   const toggleGenModule = (m: string) =>
     setGenModules((prev) => (prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]));
@@ -697,6 +705,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
       </section>
       ) : null}
 
+      {canSeeLicensing && (
       <section className="space-y-3 rounded-[var(--radius-card)] border border-border bg-surface p-4">
         <div>
           <h2 className="text-sm font-semibold text-text">Licensing</h2>
@@ -757,6 +766,7 @@ export default function Administrator({ role, onOpenHotelDetails, features }: {
           </tbody>
         </DataTable>
       </section>
+      )}
 
       {role === "Developer" && (
         <section className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
