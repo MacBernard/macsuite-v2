@@ -1181,6 +1181,7 @@ pub fn reports_impl(conn: &Connection, payload: Value, token: String) -> crate::
              FROM payments p
              JOIN bookings b ON b.id = p.booking_id AND b.deleted_at IS NULL
              JOIN guests g ON g.id = b.guest_id
+             WHERE p.deleted_at IS NULL
              ORDER BY p.paid_at, p.id",
         )
         .map_err(|e| e.to_string())?;

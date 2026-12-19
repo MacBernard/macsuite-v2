@@ -2143,6 +2143,12 @@ fn license_verify_with(payload: &str, signature: &str, keys: &[ed25519_dalek::Ve
         return keys.iter().any(|key| key.verify(payload.as_bytes(), &parsed).is_ok());
     }
     if sig.len() == 32 {
+        // The HMAC fallback answers only while no Ed25519 keys are
+        // configured; once they are, the baked-in HMAC key must not open
+        // doors an attacker could read out of the binary.
+        if !keys.is_empty() {
+            return false;
+        }
         return license_signature(payload) == sig;
     }
     false
@@ -3142,12 +3148,13 @@ mod license_signing_tests {
     }
 
     #[test]
-    fn an_hmac_signature_is_never_taken_for_ed25519() {
-        // A 128-character signature whose key is not embedded is refused,
-        // and a 32-character signature never touches the Ed25519 path.
-        let sk = SigningKey::from_bytes(&[9u8; 32]);
-        let keys = vec![sk.verifying_key()];
-        assert!(!license_verify_with(PAYLOAD, &hex::encode(sk.sign(PAYLOAD.as_bytes()).to_bytes()), &keys));
+    fn a_signature_from_a_key_outside_the_list_is_refused() {
+        // The configured key is [7u8;32]; a signature from [9u8;32] must be
+        // refused, and an HMAC signature never satisfies an Ed25519-only
+        // configuration.
+        let signer = SigningKey::from_bytes(&[9u8; 32]);
+        let keys = vec![SigningKey::from_bytes(&[7u8; 32]).verifying_key()];
+        assert!(!license_verify_with(PAYLOAD, &hex::encode(signer.sign(PAYLOAD.as_bytes()).to_bytes()), &keys));
         assert!(!license_verify_with(PAYLOAD, &license_signature(PAYLOAD), &keys));
     }
 

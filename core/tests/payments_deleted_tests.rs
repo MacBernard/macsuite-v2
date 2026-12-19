@@ -50,6 +50,8 @@ fn payment(conn: &Connection, id: &str, amount: i64) {
 fn a_deleted_payment_counts_in_no_money_figure() {
     let mut conn = db();
     license(&mut conn);
+    conn.execute("INSERT INTO guests (id, full_name, created_at) VALUES ('g1','Test Guest','2026-12-14T00:00:00Z')", [])
+        .unwrap();
     conn.execute(
         "INSERT INTO bookings (id, code, guest_id, check_in, check_out, nights, created_at) VALUES ('b1','BK-T4','g1','2026-12-14','2026-12-16',2,'2026-12-14T00:00:00Z')",
         [],
