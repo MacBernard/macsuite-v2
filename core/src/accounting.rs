@@ -747,7 +747,7 @@ fn pnl_statement_impl(conn: &Connection, month: &str) -> crate::db::CmdResult<Va
     let mut deposits: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut payouts_kobo: i64 = 0;
     let mut pstmt = conn
-        .prepare("SELECT category, method, amount_kobo, paid_at FROM payments")
+        .prepare("SELECT category, method, amount_kobo, paid_at FROM payments WHERE deleted_at IS NULL")
         .map_err(|e| e.to_string())?;
     let pmapped = pstmt
         .query_map([], |r| {
@@ -877,11 +877,14 @@ pub fn accounting_reconciliation_impl(conn: &Connection, payload: Value, token: 
         .map_err(|e| e.to_string())?;
 
     // Ledger 2: the payments ledger, every kobo the desk took in and paid
-    // back in the month, with no join that could quietly drop a row.
+    // back in the month, with no join that could quietly drop a row. A
+    // deleted payment is gone money: it counts in no figure, the rule the
+    // charges, expenditure and collections ledgers here already follow
+    // (audit fix 4, Benedict, Dec 19 2026).
     let mut deposits_ledger: i64 = 0;
     let mut payouts_ledger: i64 = 0;
     let mut pstmt = conn
-        .prepare("SELECT category, amount_kobo, paid_at FROM payments")
+        .prepare("SELECT category, amount_kobo, paid_at FROM payments WHERE deleted_at IS NULL")
         .map_err(|e| e.to_string())?;
     let pmapped = pstmt
         .query_map([], |r| {
@@ -1092,7 +1095,7 @@ pub fn accounting_kpis_impl(conn: &Connection, payload: Value, token: String) ->
     let mut received: i64 = 0;
     let mut refunded: i64 = 0;
     let mut pstmt = conn
-        .prepare("SELECT category, amount_kobo, paid_at FROM payments")
+        .prepare("SELECT category, amount_kobo, paid_at FROM payments WHERE deleted_at IS NULL")
         .map_err(|e| e.to_string())?;
     let pmapped = pstmt
         .query_map([], |r| {
@@ -1343,7 +1346,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut booking_money: std::collections::BTreeMap<String, (i64, i64, i64, i64, i64, i64)> =
         std::collections::BTreeMap::new(); // deposit, payout, restaurant, bar, laundry, other
     let mut mstmt = conn
-        .prepare("SELECT booking_id, category, amount_kobo FROM payments")
+        .prepare("SELECT booking_id, category, amount_kobo FROM payments WHERE deleted_at IS NULL")
         .map_err(|e| e.to_string())?;
     for row in mstmt.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
@@ -1531,7 +1534,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
     let mut received: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut refunded: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut pstmt = conn
-        .prepare("SELECT category, method, amount_kobo, paid_at FROM payments")
+        .prepare("SELECT category, method, amount_kobo, paid_at FROM payments WHERE deleted_at IS NULL")
         .map_err(|e| e.to_string())?;
     for row in pstmt.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))
@@ -1598,7 +1601,7 @@ pub fn sales_analysis_impl(conn: &Connection, payload: Value, token: String) -> 
         e.1 += count * crate::billing::room_night_charge_kobo(rate, discount, exempt != 0);
     }
     let mut day_dep: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    let mut pstmt = conn.prepare("SELECT category, amount_kobo, paid_at FROM payments").map_err(|e| e.to_string())?;
+    let mut pstmt = conn.prepare("SELECT category, amount_kobo, paid_at FROM payments WHERE deleted_at IS NULL").map_err(|e| e.to_string())?;
     for row in pstmt.query_map([], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
     }).map_err(|e| e.to_string())? {
