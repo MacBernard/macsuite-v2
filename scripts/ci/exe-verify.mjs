@@ -331,6 +331,7 @@ await step("booking gate: no subscription, no booking", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Gate");
   await fillField("Phone", "08099990000");
+  await fillField("Address", "1 CI Way, Gombe");
   await fillField("State", "Gombe");
   await page.getByRole("button", { name: /101 ·/ }).first().click();
   await page.waitForTimeout(300);
@@ -439,17 +440,16 @@ await step("guest chart: party and detail", async () => {
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "New booking" }).first().click();
   await page.waitForTimeout(600);
-  await page.locator("select").first().selectOption("reservation");
+  await page.locator("select").first().selectOption("walk_in");
   await fillField("Full name", "Party Lead");
   await fillField("Phone", "08055556666");
+  await fillField("Address", "1 CI Way, Gombe");
   await page.getByRole("button", { name: /201 \u00b7/ }).first().click();
   await page.waitForTimeout(400);
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
   await page.waitForTimeout(600);
-  // The reservation is for today, so the card offers Check in.
-  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
-  await page.waitForTimeout(1500);
+  // The walk-in checked in as it saved, so the card is already in-house.
   await page.getByRole("button", { name: "Link a guest" }).first().click();
   await page.waitForTimeout(400);
   await page.getByRole("button", { name: "New guest" }).first().click();
@@ -523,6 +523,7 @@ await step("new booking", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Guest");
   await fillField("Phone", "08011112222");
+  await fillField("Address", "1 CI Way, Gombe");
   // Issue 10: the State field suggests Nigeria's 36 states and the FCT as
   // the desk types; opening it on an empty field lists all of them. Pick
   // Gombe from the list and check the value lands in the field.
@@ -533,6 +534,13 @@ await step("new booking", async () => {
   await stateList.getByRole("option", { name: "Gombe", exact: true }).first().click({ timeout: 8000 });
   const stateVal = await page.getByLabel("State", { exact: true }).first().inputValue();
   if (stateVal !== "Gombe") throw new Error(`State autocomplete did not fill Gombe (value: ${stateVal})`);
+  // Date discipline (Benedict, Dec 19 2026): a reservation sits strictly
+  // ahead of today, so the walk books CI Guest for tomorrow and the
+  // check-in step moves the stay onto today.
+  const lagosTomorrow = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
+  const lagosPlus3 = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 3 * 86400000).toISOString().slice(0, 10);
+  await fillField("Check in", lagosTomorrow);
+  await fillField("Check out", lagosPlus3);
   await page.getByRole("button", { name: /101 ·/ }).first().click();
   await page.waitForTimeout(400);
   await shot("new-booking");
@@ -620,6 +628,7 @@ await step("rooms: future booking does not reserve the room", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "CI Future");
   await fillField("Phone", "08033334444");
+  await fillField("Address", "1 CI Way, Gombe");
   await fillField("Check in", lagosTomorrow);
   await fillField("Check out", lagosPlus3);
   await page.getByRole("button", { name: /103 \u00b7/ }).first().click();
@@ -635,7 +644,8 @@ await step("rooms: future booking does not reserve the room", async () => {
   if (!/available/i.test(t103)) throw new Error(`room 103 reads "${t103.slice(0, 60)}" with a booking arriving tomorrow; it must stay Available until the day comes (screenshot rooms-future-booking)`);
   if (!/next: ci future/i.test(t103)) throw new Error(`room 103 lost its next-guest line: "${t103.slice(0, 80)}" (screenshot rooms-future-booking)`);
   const t101 = (await cardOf("101").innerText()).replace(/\s+/g, " ");
-  if (!/reserved/i.test(t101)) throw new Error(`room 101 reads "${t101.slice(0, 60)}" with a guest arriving today; it must read Reserved (screenshot rooms-future-booking)`);
+  if (!/available/i.test(t101)) throw new Error(`room 101 reads "${t101.slice(0, 60)}" with CI Guest arriving tomorrow; it must stay Available until the day comes`);
+  if (!/next: ci guest/i.test(t101)) throw new Error(`room 101 lost its next-guest line: "${t101.slice(0, 80)}"`);
   await shot("rooms-future-booking");
   // Reopen the CI Guest card for the check-in step that follows: this
   // step's Escape closed it, and check-in needs the card's Check in
@@ -660,8 +670,32 @@ await step("check in", async () => {
     await page.waitForTimeout(800);
     await page.getByText("CI Guest", { exact: true }).first().click();
     await page.waitForTimeout(900);
-    await page.getByRole("button", { name: "Check in", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
+    // The card opens while the arrival is still tomorrow, so the wait here
+    // is the card itself; the move below brings the Check in button in.
+    await page.getByRole("button", { name: "Edit details", exact: true }).first().waitFor({ state: "visible", timeout: 8000 });
   };
+  await openCard();
+  // Date discipline (Benedict, Dec 19 2026): a reservation must sit ahead
+  // of today, so the walk moves the stay onto today with the deliberate
+  // move allowance before the check-in lands.
+  await page.getByRole("button", { name: "Move dates" }).first().click();
+  await page.waitForTimeout(400);
+  await page.locator('input[type="date"]').first().fill(lagosToday);
+  await page.getByRole("button", { name: "Save new dates" }).first().click();
+  await page.waitForTimeout(1500);
+  // With the arrival on today the room reads Reserved until the check-in
+  // lands (rack rule, correction 5). Two escapes: the move dialog if it
+  // stayed open, then the card.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Rooms", exact: true }).first().click();
+  await page.waitForTimeout(900);
+  const cardOf101 = page.locator("main .grid > div").filter({ has: page.getByText("101", { exact: true }) }).first();
+  const t101moved = (await cardOf101.innerText()).replace(/\s+/g, " ");
+  if (!/reserved/i.test(t101moved)) throw new Error(`room 101 reads "${t101moved.slice(0, 60)}" after the move put the arrival on today; it must read Reserved until the guest checks in`);
+  await shot("room-reserved-before-checkin");
   await openCard();
   await page.getByRole("button", { name: "Check in", exact: true }).first().click({ timeout: 6000 }).catch(async (err) => {
     console.log("CHECKIN-RETRY:", String(err).slice(0, 160), "PAGE:", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300));
@@ -722,6 +756,7 @@ await step("rack: a future reservation's arrival glows orange", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "Rack Arrival");
   await fillField("Phone", "08099990000");
+  await fillField("Address", "1 CI Way, Gombe");
   await fillField("Check in", lagosPlus3);
   await fillField("Check out", lagosPlus4);
   await page.getByRole("button", { name: /103 \u00b7/ }).first().click();
@@ -1057,30 +1092,24 @@ async function readBar(room) {
 }
 
 async function bookDueOutGuest(room) {
-  // Backdated arrival (yesterday) with check-out today: one night, so the
-  // guest is due out the moment they check in. The desk does this for
-  // walk-ins from the previous night.
+  // Date discipline (Benedict, Dec 19 2026): the desk can no longer
+  // backdate an arrival, so the due-out guest books as a walk-in for today
+  // with a same-day check-out: a day-use stay, checked in the moment it
+  // saves, and due out today all the same.
   await page.getByText("Bookings", { exact: true }).first().click();
   await page.waitForTimeout(700);
   await page.getByRole("button", { name: "New booking" }).first().click();
   await page.waitForTimeout(600);
-  await page.locator("select").first().selectOption("reservation");
+  await page.locator("select").first().selectOption("walk_in");
   await fillField("Full name", "CI Dueout");
   await fillField("Phone", "08022223333");
-  await fillField("Check in", lagosYesterday);
+  await fillField("Address", "1 CI Way, Gombe");
+  await fillField("Check in", lagosToday);
   await fillField("Check out", lagosToday);
   await page.getByRole("button", { name: new RegExp(`${room} \\u00b7`) }).first().click();
   await page.waitForTimeout(400);
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.waitForTimeout(1500);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
-  await page.getByText("Reservations", { exact: true }).first().click();
-  await page.waitForTimeout(700);
-  await page.getByText("CI Dueout", { exact: true }).first().click();
-  await page.waitForTimeout(800);
-  await page.getByRole("button", { name: "Check in", exact: true }).first().click();
-  await page.waitForTimeout(1200);
   const body = await page.locator("body").innerText();
   if (!/Checked in/i.test(body)) throw new Error("the due-out guest did not check in");
   await page.keyboard.press("Escape");
@@ -1098,6 +1127,8 @@ async function bookDueOutGuest(room) {
 // reservation opens its history with Booked; marking the guest a no-show
 // appends "Did not turn up" and frees the room's nights like a cancellation.
 await step("reservation history: booked then no-show", async () => {
+  const lagosTomorrowNs = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
+  const lagosPlus2Ns = new Date(new Date(`${lagosToday}T12:00:00Z`).getTime() + 2 * 86400000).toISOString().slice(0, 10);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
   await page.getByText("Bookings", { exact: true }).first().click();
@@ -1107,12 +1138,36 @@ await step("reservation history: booked then no-show", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "No-show CI");
   await fillField("Phone", "08033334444");
-  await page.getByRole("button", { name: /103 ·/ }).first().click();
+  await fillField("Address", "1 CI Way, Gombe");
+  // Room 102: 103's nights are held by CI Future and Rack Arrival by the
+  // time this step runs.
+  await fillField("Check in", lagosTomorrowNs);
+  await fillField("Check out", lagosPlus2Ns);
+  await page.getByRole("button", { name: /102 ·/ }).first().click();
   await page.waitForTimeout(400);
   await page.getByRole("button", { name: "Save booking" }).first().click();
   await page.waitForTimeout(2000);
   // The save opens the booking's card; the history already reads Booked.
   await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  // Date discipline (Benedict, Dec 19 2026): the walk moves the stay onto
+  // today with the deliberate move allowance, because a no-show needs an
+  // arrival on or before today.
+  await page.getByRole("button", { name: "Move dates" }).first().click();
+  await page.waitForTimeout(400);
+  await page.locator('input[type="date"]').first().fill(lagosToday);
+  await page.getByRole("button", { name: "Save new dates" }).first().click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  if (!(await page.getByRole("button", { name: "Edit details" }).count())) {
+    await page.getByText("Reservations", { exact: true }).first().click();
+    await page.waitForTimeout(800);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    await page.getByText("No-show CI", { exact: true }).first().click();
+    await page.waitForTimeout(900);
+    await page.getByRole("button", { name: "Edit details" }).first().waitFor({ state: "visible", timeout: 8000 });
+  }
   let body = await page.locator("body").innerText();
   if (!/Reservation history/i.test(body)) throw new Error("the booking card does not show the reservation history");
   if (!/Booked/.test(body)) throw new Error("the fresh booking's history does not read Booked");
@@ -1438,6 +1493,7 @@ await step("vat exempt booking pays the net", async () => {
   await page.locator("select").first().selectOption("reservation");
   await fillField("Full name", "Exempt Guest");
   await fillField("Phone", "08055556666");
+  await fillField("Address", "1 CI Way, Gombe");
   await fillField("Check in", lagosPlus2);
   await fillField("Check out", lagosPlus3);
   await page.getByRole("button", { name: /102 \u00b7/ }).first().click();
